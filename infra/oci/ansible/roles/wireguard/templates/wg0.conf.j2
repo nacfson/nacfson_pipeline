@@ -7,3 +7,11 @@ PostUp = wg set %i private-key /etc/wireguard/private.key
 PublicKey = {{ s.public_key }}
 AllowedIPs = 10.201.0.{{ s.slot + 1 }}/32
 {% endfor %}
+{% if inventory_hostname in (wireguard_obs_ui_hosts | default([])) %}
+{% for op in operator_wireguard_peers | default([]) if op.public_key %}
+
+[Peer]
+PublicKey = {{ op.public_key }}
+AllowedIPs = {{ op.address }}
+{% endfor %}
+{% endif %}

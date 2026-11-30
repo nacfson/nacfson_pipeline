@@ -40,6 +40,7 @@ check_pattern "GitHub Fine-Grained PAT" "github_pat_[a-zA-Z0-9_]{82}"
 check_pattern "GitHub OAuth Access Token" "gho_[a-zA-Z0-9]{36}"
 
 check_pattern "Cryptographic Private Key" "-----BEGIN (RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)? ?PRIVATE KEY-----"
+check_pattern "WireGuard Private Key" "(PrivateKey[[:space:]]*=|private_key[[:space:]]*:)[[:space:]]*['\"]?[A-Za-z0-9+/]{43}="
 
 check_pattern "Google API Key" "AIza[-0-9A-Za-z_]{35}"
 

@@ -1,0 +1,14 @@
+- name: export-wg-pubkeys | Gather WireGuard public keys from all OCI brokers
+  hosts: brokers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the VM's WireGuard public key
+      ansible.builtin.shell: wg pubkey < /etc/wireguard/private.key
+      register: wireguard_public_key
+      changed_when: false
+
+    - name: Merge broker WireGuard public key into local build directory
+      ansible.builtin.include_tasks: roles/wireguard/tasks/export-pubkey.yml
+      vars:
+        wireguard_pubkey_export_path: "{{ playbook_dir }}/build/wg-pubkeys.json"

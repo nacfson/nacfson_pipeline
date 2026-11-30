@@ -3,7 +3,7 @@ title = "nacfson_pipeline"
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Documented attack illustrations, not live credentials"
 regexTarget = "secret"
 regexes = [
@@ -20,4 +20,28 @@ regexes = [
   '''standalonebearer789''',
   '''supersecrettoken123''',
   '''sk-secret1234567890abcdef''',
+]
+
+[[allowlists]]
+description = "SSH public keys in Ansible authorized_keys vars"
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''^infra/oci/ansible/group_vars/all/ssh_authorized_keys\.yml$''',
+]
+regexes = [
+  '''^\s*-\s*["']?(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256)\s+[A-Za-z0-9+/]+=*(\s+\S+)?["']?\s*$''',
+]
+
+[[allowlists]]
+description = "WireGuard public keys in declared peer manifests"
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''^infra/wireguard/peers\.yaml$''',
+  '''^infra/oci/ansible/group_vars/all/wireguard\.generated\.yml$''',
+  '''^clusters/gke/oci-link/wg-peers\.json$''',
+]
+regexes = [
+  '''(public_key|publicKey)["']?\s*:\s*["']?[A-Za-z0-9+/]{43}=["']?''',
 ]

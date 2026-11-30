@@ -1,3 +1,18 @@
+- name: Refuse rotating WireGuard keys across multiple brokers at once
+  ansible.builtin.assert:
+    that:
+      - ansible_play_hosts_all | length == 1
+    fail_msg: "rotate_wireguard_key=true must target exactly one broker host (--limit <broker>)"
+  when: rotate_wireguard_key | bool
+
+- name: Install zero-drop WireGuard sync helper
+  ansible.builtin.copy:
+    src: wg-reload-sync
+    dest: /usr/local/sbin/wg-reload-sync
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Create the WireGuard directory
   ansible.builtin.file:
     path: /etc/wireguard
@@ -8,15 +23,27 @@
   ansible.builtin.shell: umask 077 && wg genkey > /etc/wireguard/private.key
   args:
     creates: /etc/wireguard/private.key
+  register: wg_key_generated
+
+- name: Rotate the VM's WireGuard key atomically when requested
+  ansible.builtin.shell: >-
+    umask 077 && wg genkey > /etc/wireguard/private.key.new &&
+    mv /etc/wireguard/private.key.new /etc/wireguard/private.key
+  when: (rotate_wireguard_key | bool) and not (wg_key_generated.changed | default(false))
+  changed_when: true
+  notify: Restart wg0
 
 - name: Read the VM's WireGuard public key
   ansible.builtin.shell: wg pubkey < /etc/wireguard/private.key
   register: wireguard_public_key
   changed_when: false
 
-- name: Show the public key for the wg-peers pull request
+- name: Show the public key for the WireGuard sync pull request
   ansible.builtin.debug:
     msg: "{{ inventory_hostname }} WireGuard public key: {{ wireguard_public_key.stdout }}"
+
+- name: Export broker WireGuard public key to workstation build cache
+  ansible.builtin.include_tasks: export-pubkey.yml
 
 - name: Write wg0.conf
   ansible.builtin.template:

@@ -162,6 +162,15 @@ jobs:
           changed=$(git status --porcelain -- infra/oci/ansible/group_vars/all/kafka.generated.yml tests/kafka/rehearsal/)
           if [ -n "$changed" ]; then echo "$changed"; git diff; exit 1; fi
 
+      - name: Check WireGuard declarations
+        run: python3 scripts/ci/wireguard-declarations.py check
+
+      - name: Committed WireGuard renders are current
+        run: |
+          python3 scripts/ci/wireguard-declarations.py render
+          changed=$(git status --porcelain -- clusters/gke/oci-link/wg-peers.json infra/oci/ansible/group_vars/all/wireguard.generated.yml)
+          if [ -n "$changed" ]; then echo "$changed"; git diff; exit 1; fi
+
   oci-ansible:
     runs-on: ubuntu-latest
     steps:

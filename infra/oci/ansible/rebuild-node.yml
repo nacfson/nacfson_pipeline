@@ -11,17 +11,24 @@
           - inventory_hostname in groups['brokers']
           - inventory_hostname not in groups['controllers']
         fail_msg: "rebuild-node.yml takes exactly one broker-only host (target=micro-1); use replace-controller.yml for a controller"
+    - name: Refuse to rebuild without declared WireGuard slots and SSH keys
+      ansible.builtin.assert:
+        that:
+          - (wireguard_slots | default([]) | length) > 0
+          - (ubuntu_ssh_authorized_keys | default([]) | length) > 0
+        fail_msg: "Run scripts/ops/wg-sync.py pre-ansible before running Ansible"
   roles:
     - role: base
     - role: wireguard
     - role: certs
     - role: kafka
   post_tasks:
-    - name: Remind the operator of the wg-peers pull request
+    - name: Remind the operator of the WireGuard sync pull request
       ansible.builtin.debug:
         msg: >-
-          {{ inventory_hostname }} has a new WireGuard key ({{ wireguard_public_key.stdout }}). GKE reaches this broker
-          again only after clusters/gke/oci-link/wg-peers.json carries it; the other two brokers serve meanwhile.
+          {{ inventory_hostname }} has a new WireGuard key ({{ wireguard_public_key.stdout }}). Run
+          scripts/ops/wg-sync.py sync-oci --open-pr and merge so clusters/gke/oci-link/wg-peers.json carries it;
+          the other two brokers serve meanwhile.
 
     - name: Wait up to 60 minutes until every partition is fully replicated again
       ansible.builtin.include_tasks: tasks/wait-healthy.yml

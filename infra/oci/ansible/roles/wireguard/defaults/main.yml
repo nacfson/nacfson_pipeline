@@ -1,0 +1,2 @@
+rotate_wireguard_key: false
+wireguard_pubkey_export_path: "{{ playbook_dir }}/build/wg-pubkeys.json"

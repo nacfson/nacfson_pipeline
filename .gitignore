@@ -82,5 +82,6 @@ infra/oci/terraform/*.tfstate*
 infra/oci/terraform/tfplan
 infra/oci/terraform/*.tfvars
 infra/oci/ansible/inventory/bastion.local.yml
+infra/oci/ansible/build/
 build/strimzi/
 tests/kafka/rehearsal/.run/

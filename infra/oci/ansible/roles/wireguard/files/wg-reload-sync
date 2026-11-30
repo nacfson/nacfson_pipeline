@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+IFACE="${WG_IFACE:-wg0}"
+CONF="${WG_CONF:-/etc/wireguard/wg0.conf}"
+KEY_FILE="${WG_KEY_FILE:-/etc/wireguard/private.key}"
+
+if ip link show dev "$IFACE" >/dev/null 2>&1; then
+  umask 077
+  priv_key="$(tr -d '[:space:]' < "$KEY_FILE")"
+  if [ -z "$priv_key" ]; then
+    echo "empty private key in $KEY_FILE" >&2
+    exit 1
+  fi
+  stripped="$(wg-quick strip "$CONF")"
+  merged="$(printf '[Interface]\nPrivateKey = %s\n' "$priv_key"; printf '%s\n' "$stripped" | awk '$0 != "[Interface]"')"
+  wg syncconf "$IFACE" <(printf '%s\n' "$merged")
+else
+  systemctl start "wg-quick@${IFACE}"
+fi
