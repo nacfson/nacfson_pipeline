@@ -230,6 +230,7 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
         tasks = yaml.safe_load(WG_TASKS.read_text(encoding="utf-8"))
         assert_tasks = [t for t in tasks if isinstance(t, dict) and "ansible.builtin.assert" in t]
         self.assertTrue(any("ansible_play_hosts_all | length == 1" in str(t) for t in assert_tasks))
+        self.assertTrue(any("wireguard_rotate_key" in str(t) for t in assert_tasks))
         for pb in ("site.yml", "rebuild-node.yml", "replace-controller.yml"):
             text = (REPO_ROOT / "infra" / "oci" / "ansible" / pb).read_text(encoding="utf-8")
             self.assertIn("wireguard_slots | default([]) | length", text, pb)
@@ -336,14 +337,17 @@ class SecretScannerAllowlistTests(unittest.TestCase):
             self.assertTrue(rule.get("paths"))
             self.assertTrue(rule.get("regexes"))
 
-        ssh_line_re = re.compile(ssh_rule["regexes"][0])
+        ssh_regexes = [re.compile(r) for r in ssh_rule["regexes"]]
+        self.assertEqual(len(ssh_regexes), 2)
         ssh_file_text = (REPO_ROOT / "infra" / "oci" / "ansible" / "group_vars" / "all" / "ssh_authorized_keys.yml").read_text(encoding="utf-8")
-        key_lines = [line for line in ssh_file_text.splitlines() if line.strip().startswith("- ")]
-        self.assertGreaterEqual(len(key_lines), 1)
-        for line in key_lines:
-            self.assertIsNotNone(ssh_line_re.search(line), line)
-        self.assertIsNone(ssh_line_re.search("  - -----BEGIN OPENSSH PRIVATE KEY-----"))
-        self.assertIsNone(ssh_line_re.search("  - AIzaSyFakeToken12345678901234567890"))
+        blob_lines = [line for line in ssh_file_text.splitlines() if "AAAAB3NzaC1yc2E" in line]
+        self.assertGreaterEqual(len(blob_lines), 1)
+        for line in blob_lines:
+            self.assertTrue(any(rx.search(line) for rx in ssh_regexes), line)
+        single_line_ed = "  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyDataHere1234567890 operator-1"
+        self.assertTrue(any(rx.search(single_line_ed) for rx in ssh_regexes))
+        self.assertFalse(any(rx.search("  - -----BEGIN OPENSSH PRIVATE KEY-----") for rx in ssh_regexes))
+        self.assertFalse(any(rx.search("  - AIzaSyFakeToken12345678901234567890") for rx in ssh_regexes))
 
         wg_line_re = re.compile(wg_rule["regexes"][0])
         self.assertIsNotNone(wg_line_re.search(f"  public_key: {fake_wg_key(1)}"))

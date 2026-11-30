@@ -164,7 +164,7 @@ The pool is declared in Git (`clusters/gke/oci-link/kustomization.yaml`, the `wg
 1. **Add the new slots.** Add their numbers to `wg-slot-pool` and merge. Flux re-runs the `wg-slot-keygen` Job, which adds keys only for the new slots. Run `python3 scripts/ops/wg-sync.py sync-gke --open-pr`, merge, run `python3 scripts/ops/wg-sync.py pre-ansible`, and apply `site.yml` (which updates peers live via `/usr/local/sbin/wg-reload-sync` without dropping existing tunnels).
 2. **Remove old slots (rotation only).** In a second merge, remove the old numbers from `wg-slot-pool`, run `python3 scripts/ops/wg-sync.py sync-gke --open-pr` (or wait until old Leases drain), and converge OCI. A node holding an old slot releases it and claims a free one, so its Fluent Bit buffers for a few seconds. The keygen Job deletes an old slot's key only once its Lease has no live holder, and retries until then.
 
-To rotate a single OCI broker key explicitly without rebuilding the VM, run `ansible-playbook site.yml --limit <broker> -e rotate_wireguard_key=true` (enforced to 1 broker at a time), then run `python3 scripts/ops/wg-sync.py sync-oci --open-pr`.
+To rotate a single OCI broker key explicitly without rebuilding the VM, run `ansible-playbook site.yml --limit <broker> -e wireguard_rotate_key=true` (enforced to 1 broker at a time), then run `python3 scripts/ops/wg-sync.py sync-oci --open-pr`.
 
 ## Health
 

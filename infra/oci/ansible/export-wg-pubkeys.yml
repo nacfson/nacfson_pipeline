@@ -1,4 +1,4 @@
-- name: export-wg-pubkeys | Gather WireGuard public keys from all OCI brokers
+- name: Gather WireGuard public keys from all OCI brokers
   hosts: brokers
   become: true
   gather_facts: false

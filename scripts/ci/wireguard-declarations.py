@@ -272,6 +272,11 @@ def load_and_validate(root: Path) -> dict:
     }
 
 
+class IndentedSafeDumper(yaml.SafeDumper):
+    def increase_indent(self, flow: bool = False, indentless: bool = False) -> None:
+        return super().increase_indent(flow, False)
+
+
 def render_wg_peers_json(doc: dict) -> str:
     rows = []
     for b in doc["brokers"]:
@@ -305,7 +310,7 @@ def render_ansible_yml(doc: dict) -> str:
         "wireguard_obs_ui_hosts": obs_ui_hosts,
         "wireguard_operator_ports_by_host": ports_by_host,
     }
-    return yaml.safe_dump(payload, sort_keys=False)
+    return yaml.dump(payload, Dumper=IndentedSafeDumper, sort_keys=False)
 
 
 def render_targets(root: Path, target: str) -> list[Path]:

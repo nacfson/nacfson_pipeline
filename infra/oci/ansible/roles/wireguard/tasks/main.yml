@@ -2,8 +2,8 @@
   ansible.builtin.assert:
     that:
       - ansible_play_hosts_all | length == 1
-    fail_msg: "rotate_wireguard_key=true must target exactly one broker host (--limit <broker>)"
-  when: rotate_wireguard_key | bool
+    fail_msg: "wireguard_rotate_key=true must target exactly one broker host (--limit <broker>)"
+  when: wireguard_rotate_key | bool
 
 - name: Install zero-drop WireGuard sync helper
   ansible.builtin.copy:
@@ -23,13 +23,13 @@
   ansible.builtin.shell: umask 077 && wg genkey > /etc/wireguard/private.key
   args:
     creates: /etc/wireguard/private.key
-  register: wg_key_generated
+  register: wireguard_key_generated
 
 - name: Rotate the VM's WireGuard key atomically when requested
   ansible.builtin.shell: >-
     umask 077 && wg genkey > /etc/wireguard/private.key.new &&
     mv /etc/wireguard/private.key.new /etc/wireguard/private.key
-  when: (rotate_wireguard_key | bool) and not (wg_key_generated.changed | default(false))
+  when: (wireguard_rotate_key | bool) and not (wireguard_key_generated.changed | default(false))
   changed_when: true
   notify: Restart wg0
 

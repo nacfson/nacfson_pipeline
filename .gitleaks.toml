@@ -31,6 +31,7 @@ paths = [
 ]
 regexes = [
   '''^\s*-\s*["']?(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256)\s+[A-Za-z0-9+/]+=*(\s+\S+)?["']?\s*$''',
+  '''^\s*(AAAAB3NzaC1yc2E|AAAAC3NzaC1lZDI1NTE5|AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY)[A-Za-z0-9+/]+=*\s*$''',
 ]
 
 [[allowlists]]
