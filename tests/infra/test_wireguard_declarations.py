@@ -185,10 +185,14 @@ class WireGuardReloadSyncTests(unittest.TestCase):
             conf_file = root / "wg0.conf"
             priv_key = fake_wg_key(77)
             key_file.write_text(priv_key + "\n", encoding="utf-8")
+            peer1 = fake_wg_key(10)
+            peer2 = fake_wg_key(11)
             conf_file.write_text(
                 "[Interface]\nListenPort = 51820\nPostUp = wg set %i private-key /etc/wireguard/private.key\n\n[Peer]\nPublicKey = "
-                + fake_wg_key(10)
-                + "\nAllowedIPs = 10.201.0.1/32\n",
+                + peer1
+                + "\nAllowedIPs = 10.201.0.1/32\n\n[Peer]\nPublicKey = "
+                + peer2
+                + "\nAllowedIPs = 10.201.1.1/32\n",
                 encoding="utf-8",
             )
 
@@ -196,11 +200,29 @@ class WireGuardReloadSyncTests(unittest.TestCase):
             self._make_stub(
                 bin_dir,
                 "wg",
-                'echo "wg $1 $2" >> "$STUB_LOG"\ncat "$3" > "$SYNCED_OUT"\n',
+                'if [ "${1:-}" = "syncconf" ]; then\n'
+                '  echo "wg $1 $2" >> "$STUB_LOG"\n'
+                '  cat "$3" > "$SYNCED_OUT"\n'
+                "  exit 0\n"
+                "fi\n"
+                'if [ "${1:-}" = "show" ] && [ "${3:-}" = "allowed-ips" ]; then\n'
+                '  echo "wg $1 $2 $3" >> "$STUB_LOG"\n'
+                '  printf "%s\\t10.201.0.1/32\\n%s\\t10.201.1.1/32\\n" "$PEER1" "$PEER2"\n'
+                "  exit 0\n"
+                "fi\n"
+                "exit 1\n",
             )
             self._make_stub(bin_dir, "systemctl", 'echo "systemctl $*" >> "$STUB_LOG"\n')
 
-            self._make_stub(bin_dir, "ip", 'echo "ip $*" >> "$STUB_LOG"\nexit 0\n')
+            self._make_stub(
+                bin_dir,
+                "ip",
+                'echo "ip $*" >> "$STUB_LOG"\n'
+                'if [ "${1:-}" = "-4" ] && [ "${2:-}" = "route" ] && [ "${3:-}" = "show" ]; then\n'
+                '  printf "10.201.0.1 scope link\\n10.201.1.9 scope link\\n10.200.0.0/24 proto kernel scope link\\n"\n'
+                "fi\n"
+                "exit 0\n",
+            )
             env = {
                 **os.environ,
                 "PATH": f"{bin_dir}:{os.environ['PATH']}",
@@ -209,6 +231,8 @@ class WireGuardReloadSyncTests(unittest.TestCase):
                 "WG_KEY_FILE": str(key_file),
                 "STUB_LOG": str(log_file),
                 "SYNCED_OUT": str(synced_conf),
+                "PEER1": peer1,
+                "PEER2": peer2,
             }
             res_up = subprocess.run([str(RELOAD_SCRIPT)], env=env, capture_output=True, text=True, check=True)
             self.assertEqual(res_up.returncode, 0)
@@ -218,6 +242,11 @@ class WireGuardReloadSyncTests(unittest.TestCase):
             self.assertNotIn("PostUp", synced_text)
             calls_up = log_file.read_text(encoding="utf-8")
             self.assertIn("wg syncconf wg0", calls_up)
+            self.assertIn("ip -4 route replace 10.201.0.1/32 dev wg0", calls_up)
+            self.assertIn("ip -4 route replace 10.201.1.1/32 dev wg0", calls_up)
+            self.assertIn("ip -4 route del 10.201.1.9/32 dev wg0", calls_up)
+            self.assertNotIn("ip -4 route del 10.200.0.0/24", calls_up)
+            self.assertNotIn("ip -4 route del 10.201.0.1/32", calls_up)
             self.assertNotIn("systemctl start", calls_up)
 
             log_file.unlink()
@@ -230,12 +259,21 @@ class WireGuardReloadSyncTests(unittest.TestCase):
 
 
 class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
-    def _make_wg_stub(self, bin_dir: Path, mapping: dict[str, str]) -> None:
+    def _make_wg_stub(self, bin_dir: Path, mapping: dict[str, str], genkey_out: str | None = None) -> None:
         bin_dir.mkdir(parents=True, exist_ok=True)
         cases = "\n".join(f'    "{priv}") printf "%s\\n" "{pub}" ;;' for priv, pub in mapping.items())
+        genkey_block = (
+            'if [ "${1:-}" = "genkey" ]; then\n'
+            f'  printf "%s\\n" "{genkey_out}"\n'
+            "  exit 0\n"
+            "fi\n"
+            if genkey_out is not None
+            else ""
+        )
         script = (
             "#!/usr/bin/env bash\n"
             "set -euo pipefail\n"
+            f"{genkey_block}"
             'if [ "${1:-}" = "pubkey" ]; then\n'
             '  priv="$(tr -d "[:space:]")"\n'
             '  case "$priv" in\n'
@@ -259,10 +297,16 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
         by_name = {t.get("name"): t for t in tasks if isinstance(t, dict)}
         self.assertEqual(by_name["Generate the VM's WireGuard key on the VM"].get("notify"), "Restart wg0")
         self.assertEqual(by_name["Rotate the VM's WireGuard key atomically when requested"].get("notify"), "Restart wg0")
+        self.assertIn("groups['brokers']", str(by_name["Export broker WireGuard public key to workstation build cache"].get("when", "")))
         export_plays = yaml.safe_load(EXPORT_PLAYBOOK.read_text(encoding="utf-8"))
         self.assertEqual(export_plays[0].get("serial"), 1)
         export_tasks = yaml.safe_load(EXPORT_TASK.read_text(encoding="utf-8"))
         self.assertEqual(export_tasks[0].get("throttle"), 1)
+        self.assertIn("groups['brokers']", str(export_tasks[0].get("when", "")))
+        inv = yaml.safe_load((REPO_ROOT / "infra" / "oci" / "ansible" / "inventory" / "oci.yml").read_text(encoding="utf-8"))
+        inv_brokers = sorted(inv["all"]["children"]["brokers"]["hosts"].keys())
+        decl_brokers = sorted(b["vm"] for b in DECL.load_and_validate(REPO_ROOT)["brokers"])
+        self.assertEqual(inv_brokers, decl_brokers)
         for pb in ("site.yml", "rebuild-node.yml", "replace-controller.yml"):
             text = (REPO_ROOT / "infra" / "oci" / "ansible" / pb).read_text(encoding="utf-8")
             self.assertIn("wireguard_slots | default([]) | length", text, pb)
@@ -891,12 +935,17 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
                 {
                     fake_wg_key(61): fake_wg_key(62),
                     fake_wg_key(63): fake_wg_key(64),
+                    fake_wg_key(67): fake_wg_key(68),
                 },
+                genkey_out=fake_wg_key(67),
             )
             key_dir = root / "op-keys"
             key_dir.mkdir()
             (key_dir / "laptop.key").write_text(fake_wg_key(61) + "\n", encoding="utf-8")
-            out_conf = root / "laptop.conf"
+            conf_dir = root / "conf-dir"
+            conf_dir.mkdir()
+            conf_dir.chmod(0o755)
+            out_conf = conf_dir / "laptop.conf"
 
             with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
                 self.assertEqual(
@@ -909,6 +958,7 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
                     ]),
                     0,
                 )
+                self.assertEqual(stat.S_IMODE(conf_dir.stat().st_mode), 0o755)
                 before_peers = (root / DECL.DECLARATIONS).read_bytes()
 
                 self.assertEqual(
@@ -923,6 +973,40 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
                 )
                 enrolled = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))["operators"]
                 self.assertEqual(enrolled, [{"name": "laptop", "address": "10.201.1.1/32", "public_key": fake_wg_key(62)}])
+
+                self.assertEqual(
+                    SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--out-conf", str(out_conf),
+                        "--rotate",
+                    ]),
+                    0,
+                )
+                self.assertEqual((key_dir / "laptop.key").read_text(encoding="utf-8").strip(), fake_wg_key(67))
+                self.assertEqual((key_dir / "laptop.pub").read_text(encoding="utf-8").strip(), fake_wg_key(68))
+                auto_rotated = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))["operators"]
+                self.assertEqual(auto_rotated, [{"name": "laptop", "address": "10.201.1.1/32", "public_key": fake_wg_key(68)}])
+                self.assertIn(f"PrivateKey = {fake_wg_key(67)}", out_conf.read_text(encoding="utf-8"))
+                before_peers = (root / DECL.DECLARATIONS).read_bytes()
+
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_rotate_mismatch = SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--pubkey", fake_wg_key(64),
+                        "--out-conf", str(out_conf),
+                        "--rotate",
+                    ])
+                self.assertEqual(rc_rotate_mismatch, 1)
+                self.assertIn("does not match local private key", err_buf.getvalue())
+                self.assertEqual((key_dir / "laptop.key").read_text(encoding="utf-8").strip(), fake_wg_key(67))
+                self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
 
                 fresh_key_dir = root / "fresh-op-keys"
                 fresh_key_dir.mkdir()

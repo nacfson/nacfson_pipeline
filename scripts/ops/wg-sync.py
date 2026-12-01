@@ -319,11 +319,15 @@ def cmd_sync_oci(
 
 def _write_secure_file(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(path.parent, 0o700)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(content)
-    os.chmod(path, 0o600)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}-", suffix=".tmp", dir=str(path.parent))
+    try:
+        os.chmod(tmp, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        os.replace(tmp, path)
+    except Exception:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _next_operator_address(existing: list[dict]) -> str:
@@ -364,9 +368,13 @@ def _derive_pubkey(priv: str) -> str:
     return pub
 
 
-def _ensure_local_keypair(key_dir: Path, name: str, provided_pubkey: str | None) -> tuple[str | None, str]:
+def _prepare_operator_keypair(
+    key_dir: Path,
+    name: str,
+    provided_pubkey: str | None,
+    rotate: bool,
+) -> tuple[str | None, str, bool]:
     key_path = key_dir / f"{name}.key"
-    pub_path = key_dir / f"{name}.pub"
     if provided_pubkey is not None:
         pub = provided_pubkey.strip()
         DECL.validate_wg_public_key(pub, f"--pubkey ({name})")
@@ -374,21 +382,20 @@ def _ensure_local_keypair(key_dir: Path, name: str, provided_pubkey: str | None)
             priv = key_path.read_text(encoding="utf-8").strip()
             derived = _derive_pubkey(priv)
             if derived != pub:
-                raise SyncError(f"provided --pubkey for {name!r} does not match local private key {key_path}")
-            return priv, pub
-        return None, pub
+                raise SyncError(
+                    f"provided --pubkey for {name!r} does not match local private key {key_path}; update or remove {key_path} before enrolling"
+                )
+            return priv, pub, False
+        return None, pub, False
 
-    if not key_path.exists():
-        key_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(key_dir, 0o700)
+    if rotate or not key_path.exists():
         priv = _run(["wg", "genkey"]).strip()
-        _write_secure_file(key_path, priv + "\n")
-    else:
-        priv = key_path.read_text(encoding="utf-8").strip()
+        pub = _derive_pubkey(priv)
+        return priv, pub, True
 
+    priv = key_path.read_text(encoding="utf-8").strip()
     pub = _derive_pubkey(priv)
-    _write_secure_file(pub_path, pub + "\n")
-    return priv, pub
+    return priv, pub, False
 
 
 def cmd_operator_enroll(
@@ -428,7 +435,9 @@ def cmd_operator_enroll(
                     f"operator {name!r} is already enrolled with a different public_key than {key_path}; pass --rotate to replace it"
                 )
     addr = _next_operator_address(ops) if existing is None else existing.get("address")
-    priv, pub = _ensure_local_keypair(key_dir, name, provided_pubkey)
+    priv, pub, generated = _prepare_operator_keypair(key_dir, name, provided_pubkey, rotate)
+    if existing is not None and rotate and provided_pubkey is None and pub == existing.get("public_key"):
+        raise SyncError(f"rotated key for operator {name!r} matches existing public_key")
     if out_conf is not None and priv is None:
         raise SyncError(f"--out-conf requires local private key {key_dir / f'{name}.key'}")
     if existing is None:
@@ -438,6 +447,13 @@ def cmd_operator_enroll(
     doc["operators"] = ops
     _persist_and_render(root, doc)
 
+    if generated or (priv is not None and provided_pubkey is None):
+        key_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(key_dir, 0o700)
+        if generated:
+            _write_secure_file(key_dir / f"{name}.key", priv + "\n")
+        if provided_pubkey is None:
+            _write_secure_file(key_dir / f"{name}.pub", pub + "\n")
     if priv is not None:
         conf_path = out_conf or (key_dir / f"{name}.conf")
         _write_secure_file(conf_path, _render_operator_conf(priv, addr, obs_ui_broker))

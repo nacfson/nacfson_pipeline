@@ -45,6 +45,7 @@
 
 - name: Export broker WireGuard public key to workstation build cache
   ansible.builtin.include_tasks: export-pubkey.yml
+  when: inventory_hostname in (groups['brokers'] | default([]))
 
 - name: Write wg0.conf
   ansible.builtin.template:

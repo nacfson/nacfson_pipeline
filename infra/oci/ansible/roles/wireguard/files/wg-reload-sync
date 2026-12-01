@@ -15,6 +15,54 @@ if ip link show dev "$IFACE" >/dev/null 2>&1; then
   stripped="$(wg-quick strip "$CONF")"
   merged="$(printf '[Interface]\nPrivateKey = %s\n' "$priv_key"; printf '%s\n' "$stripped" | awk '$0 != "[Interface]"')"
   wg syncconf "$IFACE" <(printf '%s\n' "$merged")
+
+  allowed_ips="$(wg show "$IFACE" allowed-ips)"
+  declare -A desired_v4=()
+  declare -A desired_v6=()
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    read -r _peer rest <<< "$line"
+    for cidr in ${rest:-}; do
+      if [ -z "$cidr" ] || [ "$cidr" = "(none)" ]; then
+        continue
+      fi
+      if [[ "$cidr" == *:* ]]; then
+        desired_v6["$cidr"]=1
+        ip -6 route replace "$cidr" dev "$IFACE"
+      else
+        desired_v4["$cidr"]=1
+        ip -4 route replace "$cidr" dev "$IFACE"
+      fi
+    done
+  done <<< "$allowed_ips"
+
+  current_v4="$(ip -4 route show dev "$IFACE")"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    case "$line" in
+      *" proto kernel "*|default\ *) continue ;;
+    esac
+    prefix="${line%% *}"
+    norm="$prefix"
+    [[ "$norm" == */* ]] || norm="${norm}/32"
+    if [ -z "${desired_v4[$norm]+x}" ]; then
+      ip -4 route del "$norm" dev "$IFACE" || true
+    fi
+  done <<< "$current_v4"
+
+  current_v6="$(ip -6 route show dev "$IFACE" 2>/dev/null || true)"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    case "$line" in
+      *" proto kernel "*|default\ *|fe80::*) continue ;;
+    esac
+    prefix="${line%% *}"
+    norm="$prefix"
+    [[ "$norm" == */* ]] || norm="${norm}/128"
+    if [ -z "${desired_v6[$norm]+x}" ]; then
+      ip -6 route del "$norm" dev "$IFACE" || true
+    fi
+  done <<< "$current_v6"
 else
   systemctl start "wg-quick@${IFACE}"
 fi

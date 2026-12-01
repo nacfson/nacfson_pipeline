@@ -34,3 +34,4 @@
   throttle: 1
   become: false
   changed_when: false
+  when: inventory_hostname in (groups['brokers'] | default([]))
