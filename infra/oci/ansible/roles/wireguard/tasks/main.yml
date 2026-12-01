@@ -24,6 +24,7 @@
   args:
     creates: /etc/wireguard/private.key
   register: wireguard_key_generated
+  notify: Restart wg0
 
 - name: Rotate the VM's WireGuard key atomically when requested
   ansible.builtin.shell: >-

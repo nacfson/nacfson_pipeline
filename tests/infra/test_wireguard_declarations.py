@@ -1,5 +1,7 @@
 import base64
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -11,6 +13,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -21,6 +24,7 @@ RELOAD_SCRIPT = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "wireguard" 
 WG_CONF_J2 = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "wireguard" / "templates" / "wg0.conf.j2"
 NFTABLES_J2 = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "base" / "templates" / "nftables.conf.j2"
 WG_TASKS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "wireguard" / "tasks" / "main.yml"
+EXPORT_PLAYBOOK = REPO_ROOT / "infra" / "oci" / "ansible" / "export-wg-pubkeys.yml"
 EXPORT_TASK = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "wireguard" / "tasks" / "export-pubkey.yml"
 GITLEAKS_TOML = REPO_ROOT / ".gitleaks.toml"
 PRE_COMMIT = REPO_ROOT / ".githooks" / "pre-commit"
@@ -226,11 +230,39 @@ class WireGuardReloadSyncTests(unittest.TestCase):
 
 
 class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
+    def _make_wg_stub(self, bin_dir: Path, mapping: dict[str, str]) -> None:
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        cases = "\n".join(f'    "{priv}") printf "%s\\n" "{pub}" ;;' for priv, pub in mapping.items())
+        script = (
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            'if [ "${1:-}" = "pubkey" ]; then\n'
+            '  priv="$(tr -d "[:space:]")"\n'
+            '  case "$priv" in\n'
+            f"{cases}\n"
+            '    *) echo "unknown test key" >&2; exit 1 ;;\n'
+            "  esac\n"
+            "  exit 0\n"
+            "fi\n"
+            'echo "unsupported wg subcommand: ${1:-}" >&2\n'
+            "exit 1\n"
+        )
+        wg_path = bin_dir / "wg"
+        wg_path.write_text(script, encoding="utf-8")
+        wg_path.chmod(stat.S_IRWXU)
+
     def test_rotation_single_broker_guard_and_fail_closed_pretasks(self):
         tasks = yaml.safe_load(WG_TASKS.read_text(encoding="utf-8"))
         assert_tasks = [t for t in tasks if isinstance(t, dict) and "ansible.builtin.assert" in t]
         self.assertTrue(any("ansible_play_hosts_all | length == 1" in str(t) for t in assert_tasks))
         self.assertTrue(any("wireguard_rotate_key" in str(t) for t in assert_tasks))
+        by_name = {t.get("name"): t for t in tasks if isinstance(t, dict)}
+        self.assertEqual(by_name["Generate the VM's WireGuard key on the VM"].get("notify"), "Restart wg0")
+        self.assertEqual(by_name["Rotate the VM's WireGuard key atomically when requested"].get("notify"), "Restart wg0")
+        export_plays = yaml.safe_load(EXPORT_PLAYBOOK.read_text(encoding="utf-8"))
+        self.assertEqual(export_plays[0].get("serial"), 1)
+        export_tasks = yaml.safe_load(EXPORT_TASK.read_text(encoding="utf-8"))
+        self.assertEqual(export_tasks[0].get("throttle"), 1)
         for pb in ("site.yml", "rebuild-node.yml", "replace-controller.yml"):
             text = (REPO_ROOT / "infra" / "oci" / "ansible" / pb).read_text(encoding="utf-8")
             self.assertIn("wireguard_slots | default([]) | length", text, pb)
@@ -245,6 +277,22 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
             subprocess.run([sys.executable, "-c", py_script, str(out_file), "a1-2", fake_wg_key(2)], check=True)
             data = json.loads(out_file.read_text(encoding="utf-8"))
             self.assertEqual(data, {"a1-1": fake_wg_key(1), "a1-2": fake_wg_key(2)})
+
+            concurrent_file = Path(tmp) / "concurrent" / "wg-pubkeys.json"
+            for round_idx in range(5):
+                expected = {
+                    "a1-1": fake_wg_key(10 + round_idx),
+                    "a1-2": fake_wg_key(20 + round_idx),
+                    "micro-1": fake_wg_key(30 + round_idx),
+                }
+                procs = [
+                    subprocess.Popen([sys.executable, "-c", py_script, str(concurrent_file), vm, key])
+                    for vm, key in expected.items()
+                ]
+                for proc in procs:
+                    self.assertEqual(proc.wait(), 0)
+                merged = json.loads(concurrent_file.read_text(encoding="utf-8"))
+                self.assertEqual(merged, expected)
 
     def test_wg_sync_cli_workflows(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -289,38 +337,176 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
             (root / DECL.DECLARATIONS).write_text(yaml.safe_dump(peers_doc, sort_keys=False), encoding="utf-8")
             DECL.render_targets(root, "all")
 
+            bin_dir = root / "bin"
+            self._make_wg_stub(
+                bin_dir,
+                {
+                    fake_wg_key(61): fake_wg_key(62),
+                    fake_wg_key(63): fake_wg_key(64),
+                },
+            )
             key_dir = root / "op-keys"
             key_dir.mkdir()
             (key_dir / "laptop.key").write_text(fake_wg_key(61) + "\n", encoding="utf-8")
             op_pub = fake_wg_key(62)
             out_conf = root / "laptop.conf"
-            self.assertEqual(
-                SYNC.main([
-                    "--root", str(root),
-                    "operator", "enroll",
-                    "--name", "laptop",
-                    "--key-dir", str(key_dir),
-                    "--pubkey", op_pub,
-                    "--out-conf", str(out_conf),
-                ]),
-                0,
-            )
-            self.assertIn("Address = 10.201.1.1/32", out_conf.read_text(encoding="utf-8"))
-            self.assertIn(f"PublicKey = {new_a1_1}", out_conf.read_text(encoding="utf-8"))
 
-            self.assertEqual(
-                SYNC.main([
-                    "--root", str(root),
-                    "operator", "refresh",
-                    "--name", "laptop",
-                    "--key-dir", str(key_dir),
-                    "--out-conf", str(out_conf),
-                ]),
-                0,
-            )
+            with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_mismatch_enroll = SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--pubkey", fake_wg_key(64),
+                        "--out-conf", str(out_conf),
+                    ])
+                self.assertEqual(rc_mismatch_enroll, 1)
+                self.assertIn("does not match local private key", err_buf.getvalue())
+                self.assertFalse(out_conf.exists())
+                self.assertEqual(
+                    yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8")).get("operators", []),
+                    [],
+                )
+
+                self.assertEqual(
+                    SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--pubkey", op_pub,
+                        "--out-conf", str(out_conf),
+                    ]),
+                    0,
+                )
+                conf_text = out_conf.read_text(encoding="utf-8")
+                self.assertIn("Address = 10.201.1.1/32", conf_text)
+                self.assertIn(f"PrivateKey = {fake_wg_key(61)}", conf_text)
+                self.assertIn(f"PublicKey = {new_a1_1}", conf_text)
+
+                phone_conf = root / "phone.conf"
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_phone_out_conf = SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "phone",
+                        "--key-dir", str(key_dir),
+                        "--pubkey", fake_wg_key(65),
+                        "--out-conf", str(phone_conf),
+                    ])
+                self.assertEqual(rc_phone_out_conf, 1)
+                self.assertIn("requires local private key", err_buf.getvalue())
+                self.assertFalse(phone_conf.exists())
+                self.assertEqual(
+                    [op["name"] for op in yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8")).get("operators", [])],
+                    ["laptop"],
+                )
+
+                self.assertEqual(
+                    SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "phone",
+                        "--key-dir", str(key_dir),
+                        "--pubkey", fake_wg_key(65),
+                    ]),
+                    0,
+                )
+                self.assertFalse((key_dir / "phone.conf").exists())
+                self.assertFalse(phone_conf.exists())
+                enrolled_ops = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))["operators"]
+                self.assertEqual(
+                    [(op["name"], op["address"], op["public_key"]) for op in enrolled_ops],
+                    [
+                        ("laptop", "10.201.1.1/32", op_pub),
+                        ("phone", "10.201.1.2/32", fake_wg_key(65)),
+                    ],
+                )
+
+                self.assertEqual(
+                    SYNC.main([
+                        "--root", str(root),
+                        "operator", "refresh",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--out-conf", str(out_conf),
+                    ]),
+                    0,
+                )
+                saved_conf = out_conf.read_text(encoding="utf-8")
+
+                (key_dir / "laptop.key").write_text(fake_wg_key(63) + "\n", encoding="utf-8")
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_mismatch_refresh = SYNC.main([
+                        "--root", str(root),
+                        "operator", "refresh",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--out-conf", str(out_conf),
+                    ])
+                self.assertEqual(rc_mismatch_refresh, 1)
+                self.assertIn("does not match declared public_key", err_buf.getvalue())
+                self.assertEqual(out_conf.read_text(encoding="utf-8"), saved_conf)
+
             self.assertEqual(SYNC.main(["--root", str(root), "operator", "revoke", "--name", "laptop"]), 0)
+            self.assertEqual(SYNC.main(["--root", str(root), "operator", "revoke", "--name", "phone"]), 0)
             after_doc = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))
             self.assertEqual(after_doc["operators"], [])
+
+    def test_maybe_open_pr_commits_only_synced_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            origin = root / "origin.git"
+            repo = root / "repo"
+            subprocess.run(["git", "init", "--bare", str(origin)], check=True, capture_output=True)
+            subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test User"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", "/dev/null"], check=True)
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(origin)], check=True)
+
+            copy_minimal_repo(repo)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "initial"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "push", "-u", "origin", "main"], check=True, capture_output=True)
+
+            (repo / "unrelated.txt").write_text("unrelated change\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "unrelated.txt"], check=True)
+
+            pubkeys_file = root / "pubkeys.json"
+            pubkeys_file.write_text(json.dumps({"a1-1": fake_wg_key(95)}), encoding="utf-8")
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            gh_stub = bin_dir / "gh"
+            gh_stub.write_text("#!/usr/bin/env bash\necho 'https://example.test/pr/1'\n", encoding="utf-8")
+            gh_stub.chmod(stat.S_IRWXU)
+
+            with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                rc = SYNC.main(["--root", str(repo), "sync-oci", "--pubkeys-file", str(pubkeys_file), "--open-pr"])
+            self.assertEqual(rc, 0)
+
+            committed = subprocess.run(
+                ["git", "-C", str(repo), "show", "--name-only", "--format=", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+            self.assertEqual(sorted(committed), sorted([str(DECL.DECLARATIONS), str(DECL.WG_PEERS_OUT)]))
+            self.assertNotIn("unrelated.txt", committed)
+
+            still_staged = subprocess.run(
+                ["git", "-C", str(repo), "diff", "--cached", "--name-only"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+            self.assertEqual(still_staged, ["unrelated.txt"])
 
 
 class SecretScannerAllowlistTests(unittest.TestCase):

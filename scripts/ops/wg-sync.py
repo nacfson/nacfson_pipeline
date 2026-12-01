@@ -34,14 +34,17 @@ class SyncError(Exception):
 
 
 def _run(cmd: list[str], cwd: Path | None = None, stdin_text: str | None = None) -> str:
-    res = subprocess.run(
-        cmd,
-        cwd=str(cwd) if cwd else None,
-        input=stdin_text,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=str(cwd) if cwd else None,
+            input=stdin_text,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise SyncError(f"required command not found: {cmd[0]}") from exc
     if res.returncode != 0:
         detail = (res.stderr or res.stdout).strip()
         raise SyncError(f"command {' '.join(cmd)} failed ({res.returncode}): {detail}")
@@ -93,7 +96,7 @@ def _maybe_open_pr(root: Path, branch: str, title: str, body: str, files: list[P
     rel_files = [str(p) for p in files]
     _run(["git", "checkout", "-b", branch], cwd=root)
     _run(["git", "add", "--", *rel_files], cwd=root)
-    _run(["git", "commit", "-m", title], cwd=root)
+    _run(["git", "commit", "--only", "-m", title, "--", *rel_files], cwd=root)
     _run(["git", "push", "-u", "origin", branch], cwd=root)
     pr_url = _run(["gh", "pr", "create", "--title", title, "--body", body], cwd=root).strip()
     print(f"opened PR: {pr_url}")
@@ -245,14 +248,27 @@ def _find_obs_ui_broker(doc: dict) -> dict:
     raise SyncError("no broker with role 'obs_ui' in infra/wireguard/peers.yaml")
 
 
+def _derive_pubkey(priv: str) -> str:
+    if not priv:
+        raise SyncError("local private key file is empty")
+    pub = _run(["wg", "pubkey"], stdin_text=priv + "\n").strip()
+    DECL.validate_wg_public_key(pub, "derived wg pubkey")
+    return pub
+
+
 def _ensure_local_keypair(key_dir: Path, name: str, provided_pubkey: str | None) -> tuple[str | None, str]:
     key_path = key_dir / f"{name}.key"
     pub_path = key_dir / f"{name}.pub"
     if provided_pubkey is not None:
         pub = provided_pubkey.strip()
         DECL.validate_wg_public_key(pub, f"--pubkey ({name})")
-        priv = key_path.read_text(encoding="utf-8").strip() if key_path.exists() else None
-        return priv, pub
+        if key_path.exists():
+            priv = key_path.read_text(encoding="utf-8").strip()
+            derived = _derive_pubkey(priv)
+            if derived != pub:
+                raise SyncError(f"provided --pubkey for {name!r} does not match local private key {key_path}")
+            return priv, pub
+        return None, pub
 
     if not key_path.exists():
         key_dir.mkdir(parents=True, exist_ok=True)
@@ -262,7 +278,7 @@ def _ensure_local_keypair(key_dir: Path, name: str, provided_pubkey: str | None)
     else:
         priv = key_path.read_text(encoding="utf-8").strip()
 
-    pub = _run(["wg", "pubkey"], stdin_text=priv + "\n").strip()
+    pub = _derive_pubkey(priv)
     _write_secure_file(pub_path, pub + "\n")
     return priv, pub
 
@@ -275,6 +291,8 @@ def cmd_operator_enroll(
     out_conf: Path | None,
 ) -> int:
     priv, pub = _ensure_local_keypair(key_dir, name, provided_pubkey)
+    if out_conf is not None and priv is None:
+        raise SyncError(f"--out-conf requires local private key {key_dir / f'{name}.key'}")
     doc = _read_peers_yaml(root)
     obs_ui_broker = _find_obs_ui_broker(doc)
     ops = list(doc.get("operators", []))
@@ -308,6 +326,9 @@ def cmd_operator_refresh(root: Path, name: str, key_dir: Path, out_conf: Path | 
     if not key_path.exists():
         raise SyncError(f"missing local private key: {key_path}")
     priv = key_path.read_text(encoding="utf-8").strip()
+    derived = _derive_pubkey(priv)
+    if derived != op["public_key"]:
+        raise SyncError(f"local private key {key_path} does not match declared public_key for operator {name!r}")
     conf_path = out_conf or (key_dir / f"{name}.conf")
     _write_secure_file(conf_path, _render_operator_conf(priv, op["address"], obs_ui_broker))
     print(f"refreshed operator config: {conf_path} -> {obs_ui_broker['vm']} ({obs_ui_broker['address']})")

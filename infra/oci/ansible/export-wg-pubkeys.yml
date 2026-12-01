@@ -1,5 +1,6 @@
 - name: Gather WireGuard public keys from all OCI brokers
   hosts: brokers
+  serial: 1
   become: true
   gather_facts: false
   tasks:
