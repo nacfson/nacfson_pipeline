@@ -7,7 +7,7 @@
     - name: Require slot 0's public key
       ansible.builtin.assert:
         that: spike_slot.public_key | length > 0
-        fail_msg: "Copy slot-0.pub from oci-link/wg-slot-public into group_vars/brokers/wireguard_slots.yml first"
+        fail_msg: "Run scripts/ops/wg-sync.py sync-gke to populate slot 0 in infra/wireguard/peers.yaml first"
 
     - name: Install WireGuard tools
       ansible.builtin.apt:

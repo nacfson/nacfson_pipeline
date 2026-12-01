@@ -1,0 +1,37 @@
+- name: Export broker WireGuard public key to local build directory
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import fcntl, json, os, pathlib, sys, tempfile
+        out = pathlib.Path(sys.argv[1])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = out.with_name(f"{out.name}.lock")
+        with lock_path.open("a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            data = {}
+            if out.exists():
+                try:
+                    loaded = json.loads(out.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        data = loaded
+                except ValueError:
+                    data = {}
+            data[sys.argv[2]] = sys.argv[3].strip()
+            fd, tmp = tempfile.mkstemp(prefix=".wg-pubkeys-", suffix=".tmp", dir=str(out.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(json.dumps(dict(sorted(data.items())), indent=2) + "\n")
+                os.replace(tmp, out)
+            except Exception:
+                pathlib.Path(tmp).unlink(missing_ok=True)
+                raise
+      - "{{ wireguard_pubkey_export_path }}"
+      - "{{ inventory_hostname }}"
+      - "{{ wireguard_public_key.stdout }}"
+  delegate_to: localhost
+  throttle: 1
+  become: false
+  changed_when: false
+  when: inventory_hostname in (groups['brokers'] | default([]))

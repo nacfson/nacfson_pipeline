@@ -1,0 +1,34 @@
+schema: 1
+wireguard_port: 51820
+brokers:
+  - name: broker-1
+    vm: a1-1
+    roles:
+      - kafka
+    endpoint: 158.180.95.47:51820
+    address: 10.200.0.11/32
+    public_key: KdR/Ssap7CvbX9DrZidLokiKRvZWRQB8n9RqgZclAnc=
+  - name: broker-2
+    vm: a1-2
+    roles:
+      - kafka
+    endpoint: 152.69.229.7:51820
+    address: 10.200.0.12/32
+    public_key: jNItNlYZty77YG3OIsCQJeUBZRGIZ5UkCsPtok1oHDA=
+  - name: broker-3
+    vm: micro-1
+    roles:
+      - kafka
+    endpoint: 134.185.111.246:51820
+    address: 10.200.0.13/32
+    public_key: 5yAS0EK8QNqrW3Tv3aDQYeIfcfg5TW5YjlbJGA12DRY=
+gke_slots:
+  - slot: 0
+    public_key: h0ElE95H0JzbrWbtu8bvuOpX4nQ2INQAmougo3sOcFA=
+  - slot: 1
+    public_key: z291NDaIFIGt10EvGUmStbnTzclPUoRc5xYg9AnW0Sk=
+  - slot: 2
+    public_key: SFYGNc1A+z67a0WbOpCgHQcRHAv5S08vW2aKqbZqRnY=
+  - slot: 3
+    public_key: /FcV0xJUsHIcPFbur1+55YyV2J2tSYbKB6FHTSDYFhA=
+operators: []

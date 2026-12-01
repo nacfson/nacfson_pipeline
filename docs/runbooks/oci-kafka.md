@@ -90,19 +90,24 @@ all:
 
 The control center writes the same file for its own runs.
 
-### WireGuard key exchange
+### WireGuard key exchange (workstation SSOT)
 
-1. Copy each pooled slot's `slot-<n>.pub` from `oci-link/wg-slot-public` into `infra/oci/ansible/group_vars/brokers/wireguard_slots.yml`.
-2. Start `kafka.site` from the control center. The `wireguard` role prints each broker's public key.
-3. Put each broker's public key, reserved public IP (`terraform output broker_public_ips`) with port `51820`, and its `/32` VCN address into `clusters/gke/oci-link/wg-peers.json`, and merge. The DaemonSet rolls, and each node's tunnel comes up. The agent refuses the whole file if any entry is malformed: the key must be base64 of 32 bytes, the endpoint an IP and port (no hostname), and the address a `/32` inside `10.200.0.0/24`.
+All WireGuard public keys, endpoints, and role tags are declared once in `infra/wireguard/peers.yaml` (never private keys). Run `scripts/ops/wg-sync.py` from your workstation:
 
-   ```json
-   [
-     {"name": "broker-1", "publicKey": "<wg pubkey of a1-1>", "endpoint": "<a1-1 public IP>:51820", "address": "10.200.0.11/32"},
-     {"name": "broker-2", "publicKey": "<wg pubkey of a1-2>", "endpoint": "<a1-2 public IP>:51820", "address": "10.200.0.12/32"},
-     {"name": "broker-3", "publicKey": "<wg pubkey of micro-1>", "endpoint": "<micro-1 public IP>:51820", "address": "10.200.0.13/32"}
-   ]
+1. Pull GKE's pooled slot public keys (`oci-link/wg-slot-public`) into `infra/wireguard/peers.yaml`, render `infra/oci/ansible/group_vars/all/wireguard.generated.yml`, and commit/merge:
+   ```bash
+   python3 scripts/ops/wg-sync.py sync-gke --open-pr
    ```
+2. Before any Ansible run, validate checkout freshness, live `wg-slot-public` parity, and rendered vars:
+   ```bash
+   python3 scripts/ops/wg-sync.py pre-ansible
+   ```
+3. Run Ansible (`site.yml`, `rebuild-node.yml`, or `replace-controller.yml`) over Bastion. `roles/wireguard` generates each VM's local `/etc/wireguard/private.key`, loads peers via `/usr/local/sbin/wg-reload-sync` (`wg syncconf` without dropping live tunnels), and merge-exports only broker public keys into gitignored `infra/oci/ansible/build/wg-pubkeys.json`.
+4. Sync the exported OCI broker public keys back into `infra/wireguard/peers.yaml`, render `clusters/gke/oci-link/wg-peers.json`, and open a PR for Flux to roll `DaemonSet/wg-slot-agent`:
+   ```bash
+   python3 scripts/ops/wg-sync.py sync-oci --open-pr
+   ```
+   Use `--from-terraform` on initial bootstrap or Reserved IP changes to refresh `endpoint` IPs from `terraform output -json broker_public_ips`. `wg-slot-agent` refuses malformed entries: keys must be 32-byte canonical base64, endpoints raw `IPv4:51820`, and addresses `/32` inside `10.200.0.0/24`.
 
 ### Run the build
 
@@ -156,8 +161,10 @@ How long the buffer lasts at the measured rate: `256 MiB รท (raw bytes per day ร
 
 The pool is declared in Git (`clusters/gke/oci-link/kustomization.yaml`, the `wg-slot-pool` literal) and works like a connection pool. Keep at least the GKE maximum node count plus one slot.
 
-1. **Add the new slots.** Add their numbers to `wg-slot-pool` and merge. Flux re-runs the `wg-slot-keygen` Job, which adds keys only for the new slots. Copy each new `slot-<n>.pub` from `oci-link/wg-slot-public` into `infra/oci/ansible/group_vars/brokers/wireguard_slots.yml` and merge. The automated `kafka.site` run adds the peers on the brokers.
-2. **Remove old slots (rotation only).** In a second merge, remove the old numbers from `wg-slot-pool` and `wireguard_slots.yml`. A node holding an old slot releases it and claims a free one, so its Fluent Bit buffers for a few seconds. The keygen Job deletes an old slot's key only once its Lease has no live holder, and retries until then.
+1. **Add the new slots.** Add their numbers to `wg-slot-pool` and merge. Flux re-runs the `wg-slot-keygen` Job, which adds keys only for the new slots. Run `python3 scripts/ops/wg-sync.py sync-gke --open-pr`, merge, run `python3 scripts/ops/wg-sync.py pre-ansible`, and apply `site.yml` (which updates peers live via `/usr/local/sbin/wg-reload-sync` without dropping existing tunnels).
+2. **Remove old slots (rotation only).** In a second merge, remove the old numbers from `wg-slot-pool`, run `python3 scripts/ops/wg-sync.py sync-gke --open-pr` (or wait until old Leases drain), and converge OCI. A node holding an old slot releases it and claims a free one, so its Fluent Bit buffers for a few seconds. The keygen Job deletes an old slot's key only once its Lease has no live holder, and retries until then.
+
+To rotate a single OCI broker key explicitly without rebuilding the VM, run `ansible-playbook site.yml --limit <broker> -e wireguard_rotate_key=true` (enforced to 1 broker at a time), then run `python3 scripts/ops/wg-sync.py sync-oci --open-pr`.
 
 ## Health
 
@@ -267,8 +274,8 @@ Rebuild one VM at a time. While a VM is out, the cluster runs on 2 of 3 brokers 
    terraform apply tfplan
    ```
    The reserved public IP is kept (`prevent_destroy`) and reattaches to the new VNIC.
-2. Start `kafka.rebuild-node` with `limit: micro-1`. It runs `rebuild-node.yml`, which formats the empty disk with the committed cluster ID and `node.id` 3 and never with `--initial-controllers`, refuses a disk that belongs to another cluster, starts Kafka, and waits up to 60 minutes for full replication.
-3. The broker has a new WireGuard key. Put the printed public key into `clusters/gke/oci-link/wg-peers.json` and merge. Until then, GKE reaches the other two brokers, which is enough for writes.
+2. Run `python3 scripts/ops/wg-sync.py pre-ansible`, then run `rebuild-node.yml` with `-e target=micro-1`. It formats the empty disk with the committed cluster ID and `node.id` 3 and never with `--initial-controllers`, refuses a disk that belongs to another cluster, generates a fresh local WireGuard key, exports its public key to `infra/oci/ansible/build/wg-pubkeys.json`, starts Kafka, and waits up to 60 minutes for full replication.
+3. Run `python3 scripts/ops/wg-sync.py sync-oci --open-pr` and merge so `clusters/gke/oci-link/wg-peers.json` carries the new public key. Until then, GKE reaches the other two brokers, which is enough for writes.
 
 ### Controller VM (micro-2, or an A1 VM)
 
@@ -321,7 +328,7 @@ The relay message names the playbook, the commit, and for a failure the VM and t
 ### What stays manual
 
 - Terraform (Clarification 2.4.1).
-- The WireGuard key exchange: slot public keys into `wireguard_slots.yml`, broker public keys into `wg-peers.json`.
+- Running workstation `scripts/ops/wg-sync.py` (`sync-gke`, `pre-ansible`, `sync-oci`) and merging the generated WireGuard PRs.
 - Pinning the slot agent and relay image digests after CI builds them.
 
 ### Runner keys

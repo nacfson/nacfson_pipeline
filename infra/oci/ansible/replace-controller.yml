@@ -58,6 +58,13 @@
   hosts: "{{ target | default('none') }}"
   any_errors_fatal: true
   become: true
+  pre_tasks:
+    - name: Refuse to rebuild without declared WireGuard slots and SSH keys
+      ansible.builtin.assert:
+        that:
+          - (wireguard_slots | default([]) | length) > 0
+          - (ubuntu_ssh_authorized_keys | default([]) | length) > 0
+        fail_msg: "Run scripts/ops/wg-sync.py pre-ansible before running Ansible"
   roles:
     - role: base
     - role: wireguard
