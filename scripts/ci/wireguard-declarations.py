@@ -91,11 +91,7 @@ def _load_declared_brokers(root: Path) -> dict[str, dict]:
     return brokers
 
 
-def load_and_validate(root: Path) -> dict:
-    decl_path = root / DECLARATIONS
-    if not decl_path.exists():
-        raise WireGuardDeclarationError(f"missing {DECLARATIONS}")
-    doc = yaml.safe_load(decl_path.read_text(encoding="utf-8"))
+def validate_doc(root: Path, doc: object) -> dict:
     if not isinstance(doc, dict):
         raise WireGuardDeclarationError(f"{DECLARATIONS}: top-level must be a mapping")
     _reject_forbidden_fields(doc, str(DECLARATIONS))
@@ -270,6 +266,14 @@ def load_and_validate(root: Path) -> dict:
         "gke_slots": validated_slots,
         "operators": validated_ops,
     }
+
+
+def load_and_validate(root: Path) -> dict:
+    decl_path = root / DECLARATIONS
+    if not decl_path.exists():
+        raise WireGuardDeclarationError(f"missing {DECLARATIONS}")
+    doc = yaml.safe_load(decl_path.read_text(encoding="utf-8"))
+    return validate_doc(root, doc)
 
 
 class IndentedSafeDumper(yaml.SafeDumper):

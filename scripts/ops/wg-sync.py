@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -63,7 +65,22 @@ def _read_peers_yaml(root: Path) -> dict:
 
 def _write_peers_yaml(root: Path, doc: dict) -> None:
     path = root / DECL.DECLARATIONS
-    path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    content = yaml.dump(doc, Dumper=DECL.IndentedSafeDumper, sort_keys=False)
+    fd, tmp = tempfile.mkstemp(prefix=".peers-", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        os.replace(tmp, path)
+    except Exception:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _persist_and_render(root: Path, doc: dict) -> tuple[int, int, int]:
+    validated = DECL.validate_doc(root, doc)
+    _write_peers_yaml(root, validated)
+    DECL.render_targets(root, "all")
+    return DECL.check_all(root)
 
 
 def _load_slot_public_map(kube_context: str | None, from_file: Path | None) -> list[dict]:
@@ -92,13 +109,43 @@ def _load_slot_public_map(kube_context: str | None, from_file: Path | None) -> l
     return [{"slot": slot, "public_key": pub} for slot, pub in parsed]
 
 
-def _maybe_open_pr(root: Path, branch: str, title: str, body: str, files: list[Path]) -> None:
+def _ref_exists(root: Path, ref: str) -> bool:
+    try:
+        res = subprocess.run(
+            ["git", "show-ref", "--verify", "--quiet", ref],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise SyncError("required command not found: git") from exc
+    return res.returncode == 0
+
+
+def _unique_branch_name(root: Path, prefix: str) -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    base = f"{prefix}-{stamp}"
+    candidate = base
+    suffix = 2
+    while _ref_exists(root, f"refs/heads/{candidate}") or _ref_exists(root, f"refs/remotes/origin/{candidate}"):
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+def _maybe_open_pr(root: Path, branch_prefix: str, title: str, body: str, files: list[Path]) -> None:
     rel_files = [str(p) for p in files]
+    changed = _run(["git", "status", "--porcelain", "--", *rel_files], cwd=root).strip()
+    if not changed:
+        print("no WireGuard changes to commit; skipping PR")
+        return
+    branch = _unique_branch_name(root, branch_prefix)
     _run(["git", "checkout", "-b", branch], cwd=root)
     _run(["git", "add", "--", *rel_files], cwd=root)
     _run(["git", "commit", "--only", "-m", title, "--", *rel_files], cwd=root)
     _run(["git", "push", "-u", "origin", branch], cwd=root)
-    pr_url = _run(["gh", "pr", "create", "--title", title, "--body", body], cwd=root).strip()
+    pr_url = _run(["gh", "pr", "create", "--head", branch, "--title", title, "--body", body], cwd=root).strip()
     print(f"opened PR: {pr_url}")
 
 
@@ -106,9 +153,7 @@ def cmd_sync_gke(root: Path, kube_context: str | None, from_file: Path | None, o
     slots = _load_slot_public_map(kube_context, from_file)
     doc = _read_peers_yaml(root)
     doc["gke_slots"] = slots
-    _write_peers_yaml(root, doc)
-    DECL.render_targets(root, "all")
-    brokers, slot_count, op_count = DECL.check_all(root)
+    brokers, slot_count, op_count = _persist_and_render(root, doc)
     print(f"synced gke_slots ({slot_count} slots; {brokers} brokers; {op_count} operators)")
     if open_pr:
         _maybe_open_pr(
@@ -183,7 +228,10 @@ def cmd_sync_oci(
     doc = _read_peers_yaml(root)
     port = int(doc.get("wireguard_port", 51820))
     updated: list[str] = []
-    for broker in doc.get("brokers", []):
+    raw_brokers = doc.get("brokers", [])
+    for broker in raw_brokers if isinstance(raw_brokers, list) else []:
+        if not isinstance(broker, dict):
+            continue
         vm = broker.get("vm")
         if vm in vm_keys:
             pub = str(vm_keys[vm]).strip()
@@ -194,9 +242,7 @@ def cmd_sync_oci(
         if tf_ips is not None and vm in tf_ips:
             broker["endpoint"] = f"{tf_ips[vm]}:{port}"
 
-    _write_peers_yaml(root, doc)
-    DECL.render_targets(root, "all")
-    brokers, slot_count, op_count = DECL.check_all(root)
+    brokers, slot_count, op_count = _persist_and_render(root, doc)
     print(f"synced OCI brokers (updated keys: {updated or ['none']}; {brokers} brokers, {slot_count} slots, {op_count} ops)")
     if open_pr:
         _maybe_open_pr(
@@ -219,7 +265,7 @@ def _write_secure_file(path: Path, content: str) -> None:
 
 
 def _next_operator_address(existing: list[dict]) -> str:
-    used = {op["address"] for op in existing}
+    used = {op.get("address") for op in existing if isinstance(op, dict)}
     for host_num in range(1, 15):
         candidate = f"10.201.1.{host_num}/32"
         if candidate not in used:
@@ -290,23 +336,25 @@ def cmd_operator_enroll(
     provided_pubkey: str | None,
     out_conf: Path | None,
 ) -> int:
+    if not isinstance(name, str) or not DECL.OPERATOR_NAME_RE.match(name):
+        raise DECL.WireGuardDeclarationError(f"{DECL.DECLARATIONS}.operators: invalid operator name {name!r}")
+    doc = _read_peers_yaml(root)
+    obs_ui_broker = _find_obs_ui_broker(doc)
+    raw_ops = doc.get("operators", [])
+    if not isinstance(raw_ops, list) or not all(isinstance(op, dict) for op in raw_ops):
+        raise DECL.WireGuardDeclarationError(f"{DECL.DECLARATIONS}.operators: must be a list of mappings")
+    ops = [dict(op) for op in raw_ops]
+    existing = next((op for op in ops if op.get("name") == name), None)
+    addr = _next_operator_address(ops) if existing is None else existing.get("address")
     priv, pub = _ensure_local_keypair(key_dir, name, provided_pubkey)
     if out_conf is not None and priv is None:
         raise SyncError(f"--out-conf requires local private key {key_dir / f'{name}.key'}")
-    doc = _read_peers_yaml(root)
-    obs_ui_broker = _find_obs_ui_broker(doc)
-    ops = list(doc.get("operators", []))
-    existing = next((op for op in ops if op.get("name") == name), None)
     if existing is None:
-        addr = _next_operator_address(ops)
         ops.append({"name": name, "address": addr, "public_key": pub})
     else:
-        addr = existing["address"]
         existing["public_key"] = pub
     doc["operators"] = ops
-    _write_peers_yaml(root, doc)
-    DECL.render_targets(root, "all")
-    DECL.check_all(root)
+    _persist_and_render(root, doc)
 
     if priv is not None:
         conf_path = out_conf or (key_dir / f"{name}.conf")
@@ -337,14 +385,15 @@ def cmd_operator_refresh(root: Path, name: str, key_dir: Path, out_conf: Path | 
 
 def cmd_operator_revoke(root: Path, name: str) -> int:
     doc = _read_peers_yaml(root)
-    ops = list(doc.get("operators", []))
-    target = next((item for item in ops if item.get("name") == name), None)
+    raw_ops = doc.get("operators", [])
+    if not isinstance(raw_ops, list):
+        raise DECL.WireGuardDeclarationError(f"{DECL.DECLARATIONS}.operators: must be a list")
+    ops = list(raw_ops)
+    target = next((item for item in ops if isinstance(item, dict) and item.get("name") == name), None)
     if target is None:
         raise SyncError(f"operator {name!r} not found in infra/wireguard/peers.yaml")
-    doc["operators"] = [item for item in ops if item.get("name") != name]
-    _write_peers_yaml(root, doc)
-    DECL.render_targets(root, "all")
-    DECL.check_all(root)
+    doc["operators"] = [item for item in ops if not (isinstance(item, dict) and item.get("name") == name)]
+    _persist_and_render(root, doc)
     print(f"revoked operator {name} in peers.yaml; run immediately on obs_ui host:")
     print(f"sudo wg set wg0 peer {target['public_key']} remove")
     return 0

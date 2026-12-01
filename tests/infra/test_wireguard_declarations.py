@@ -508,6 +508,281 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
             ).stdout.splitlines()
             self.assertEqual(still_staged, ["unrelated.txt"])
 
+    def test_maybe_open_pr_repeatable_with_unique_branches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            origin = root / "origin.git"
+            repo = root / "repo"
+            subprocess.run(["git", "init", "--bare", str(origin)], check=True, capture_output=True)
+            subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test User"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", "/dev/null"], check=True)
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(origin)], check=True)
+
+            copy_minimal_repo(repo)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "initial"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "push", "-u", "origin", "main"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "branch", "chore/wg-sync-oci"], check=True)
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            gh_log = root / "gh-calls.log"
+            gh_stub = bin_dir / "gh"
+            gh_stub.write_text(
+                f"#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> '{gh_log}'\necho 'https://example.test/pr/1'\n",
+                encoding="utf-8",
+            )
+            gh_stub.chmod(stat.S_IRWXU)
+
+            pubkeys_file = root / "pubkeys.json"
+            pubkeys_file.write_text(json.dumps({"a1-1": fake_wg_key(95)}), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                self.assertEqual(
+                    SYNC.main(["--root", str(repo), "sync-oci", "--pubkeys-file", str(pubkeys_file), "--open-pr"]),
+                    0,
+                )
+            branch1 = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            self.assertTrue(branch1.startswith("chore/wg-sync-oci-"), branch1)
+            subprocess.run(
+                ["git", "-C", str(origin), "show-ref", "--verify", "--quiet", f"refs/heads/{branch1}"],
+                check=True,
+            )
+
+            noop_out = io.StringIO()
+            with contextlib.redirect_stdout(noop_out), mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                self.assertEqual(
+                    SYNC.main(["--root", str(repo), "sync-oci", "--pubkeys-file", str(pubkeys_file), "--open-pr"]),
+                    0,
+                )
+            self.assertIn("skipping PR", noop_out.getvalue())
+            self.assertEqual(
+                subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip(),
+                branch1,
+            )
+
+            subprocess.run(["git", "-C", str(repo), "checkout", "main"], check=True, capture_output=True)
+            pubkeys_file.write_text(json.dumps({"a1-1": fake_wg_key(96)}), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                self.assertEqual(
+                    SYNC.main(["--root", str(repo), "sync-oci", "--pubkeys-file", str(pubkeys_file), "--open-pr"]),
+                    0,
+                )
+            branch2 = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            self.assertTrue(branch2.startswith("chore/wg-sync-oci-"), branch2)
+            self.assertNotEqual(branch2, branch1)
+            subprocess.run(
+                ["git", "-C", str(origin), "show-ref", "--verify", "--quiet", f"refs/heads/{branch2}"],
+                check=True,
+            )
+            committed = subprocess.run(
+                ["git", "-C", str(repo), "show", "--name-only", "--format=", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+            self.assertEqual(sorted(committed), sorted([str(DECL.DECLARATIONS), str(DECL.WG_PEERS_OUT)]))
+
+            subprocess.run(["git", "-C", str(repo), "checkout", "main"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "branch", "chore/wg-sync-gke"], check=True)
+            slot_cm = root / "slot-cm.json"
+            gke_branches = []
+            for base_val in (71, 75):
+                slot_cm.write_text(
+                    json.dumps({
+                        "data": {
+                            "slot-0.pub": fake_wg_key(base_val),
+                            "slot-1.pub": fake_wg_key(base_val + 1),
+                            "slot-2.pub": fake_wg_key(base_val + 2),
+                            "slot-3.pub": fake_wg_key(base_val + 3),
+                        }
+                    }),
+                    encoding="utf-8",
+                )
+                with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                    self.assertEqual(
+                        SYNC.main(["--root", str(repo), "sync-gke", "--from-file", str(slot_cm), "--open-pr"]),
+                        0,
+                    )
+                gke_branch = subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                self.assertTrue(gke_branch.startswith("chore/wg-sync-gke-"), gke_branch)
+                subprocess.run(
+                    ["git", "-C", str(origin), "show-ref", "--verify", "--quiet", f"refs/heads/{gke_branch}"],
+                    check=True,
+                )
+                gke_branches.append(gke_branch)
+                subprocess.run(["git", "-C", str(repo), "checkout", "main"], check=True, capture_output=True)
+            self.assertNotEqual(gke_branches[0], gke_branches[1])
+
+            gh_calls = gh_log.read_text(encoding="utf-8")
+            for expected_branch in (branch1, branch2, gke_branches[0], gke_branches[1]):
+                self.assertIn(f"--head {expected_branch}", gh_calls)
+
+    def test_wg_sync_validation_failure_leaves_ssot_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy_minimal_repo(root)
+            peers_doc = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))
+            peers_doc["brokers"][0]["roles"] = ["kafka", "obs_ui"]
+            (root / DECL.DECLARATIONS).write_text(yaml.dump(peers_doc, Dumper=DECL.IndentedSafeDumper, sort_keys=False), encoding="utf-8")
+            DECL.render_targets(root, "all")
+
+            before_peers = (root / DECL.DECLARATIONS).read_bytes()
+            before_gke = (root / DECL.WG_PEERS_OUT).read_bytes()
+            before_ans = (root / DECL.ANSIBLE_OUT).read_bytes()
+
+            bad_slot_cm = root / "bad-slot-cm.json"
+            bad_slot_cm.write_text(
+                json.dumps({
+                    "data": {
+                        "slot-0.pub": fake_wg_key(10),
+                        "slot-1.pub": fake_wg_key(11),
+                        "slot-2.pub": fake_wg_key(12),
+                        "slot-99.pub": fake_wg_key(88),
+                    }
+                }),
+                encoding="utf-8",
+            )
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                rc_gke = SYNC.main(["--root", str(root), "sync-gke", "--from-file", str(bad_slot_cm)])
+            self.assertEqual(rc_gke, 1)
+            self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+            self.assertEqual((root / DECL.WG_PEERS_OUT).read_bytes(), before_gke)
+            self.assertEqual((root / DECL.ANSIBLE_OUT).read_bytes(), before_ans)
+
+            dup_slot_cm = root / "dup-slot-cm.json"
+            dup_slot_cm.write_text(
+                json.dumps({
+                    "data": {
+                        "slot-0.pub": fake_wg_key(10),
+                        "slot-00.pub": fake_wg_key(11),
+                        "slot-1.pub": fake_wg_key(12),
+                        "slot-2.pub": fake_wg_key(13),
+                    }
+                }),
+                encoding="utf-8",
+            )
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                rc_dup_slot = SYNC.main(["--root", str(root), "sync-gke", "--from-file", str(dup_slot_cm)])
+            self.assertEqual(rc_dup_slot, 1)
+            self.assertIn("duplicate slot 0", err_buf.getvalue())
+            self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+            self.assertEqual((root / DECL.WG_PEERS_OUT).read_bytes(), before_gke)
+            self.assertEqual((root / DECL.ANSIBLE_OUT).read_bytes(), before_ans)
+
+            pubkeys_file = root / "pubkeys.json"
+            pubkeys_file.write_text(json.dumps({"a1-1": fake_wg_key(91)}), encoding="utf-8")
+            bad_tf_file = root / "bad-tf.json"
+            bad_tf_file.write_text(json.dumps({"a1-1": "not-an-ip"}), encoding="utf-8")
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                rc_oci = SYNC.main([
+                    "--root", str(root),
+                    "sync-oci",
+                    "--pubkeys-file", str(pubkeys_file),
+                    "--tf-output-file", str(bad_tf_file),
+                ])
+            self.assertEqual(rc_oci, 1)
+            self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+            self.assertEqual((root / DECL.WG_PEERS_OUT).read_bytes(), before_gke)
+            self.assertEqual((root / DECL.ANSIBLE_OUT).read_bytes(), before_ans)
+
+            dup_pubkeys_file = root / "dup-pubkeys.json"
+            dup_pubkeys_file.write_text(json.dumps({"a1-1": peers_doc["brokers"][1]["public_key"]}), encoding="utf-8")
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                rc_oci_dup = SYNC.main([
+                    "--root", str(root),
+                    "sync-oci",
+                    "--pubkeys-file", str(dup_pubkeys_file),
+                ])
+            self.assertEqual(rc_oci_dup, 1)
+            self.assertIn("duplicate public_key", err_buf.getvalue())
+            self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+            self.assertEqual((root / DECL.WG_PEERS_OUT).read_bytes(), before_gke)
+            self.assertEqual((root / DECL.ANSIBLE_OUT).read_bytes(), before_ans)
+
+            key_dir = root / "op-keys"
+            key_dir.mkdir()
+            for bad_name in ("Bad Name!", "../evil"):
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_bad_name = SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", bad_name,
+                        "--key-dir", str(key_dir),
+                        "--pubkey", fake_wg_key(65),
+                    ])
+                self.assertEqual(rc_bad_name, 1)
+                self.assertIn("invalid operator name", err_buf.getvalue())
+                self.assertEqual(list(key_dir.iterdir()), [])
+                self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+                self.assertEqual((root / DECL.WG_PEERS_OUT).read_bytes(), before_gke)
+                self.assertEqual((root / DECL.ANSIBLE_OUT).read_bytes(), before_ans)
+
+            broker_pub = peers_doc["brokers"][0]["public_key"]
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                rc_dup_key = SYNC.main([
+                    "--root", str(root),
+                    "operator", "enroll",
+                    "--name", "laptop",
+                    "--key-dir", str(key_dir),
+                    "--pubkey", broker_pub,
+                ])
+            self.assertEqual(rc_dup_key, 1)
+            self.assertIn("duplicate public_key", err_buf.getvalue())
+            self.assertEqual(list(key_dir.iterdir()), [])
+            self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+            self.assertEqual((root / DECL.WG_PEERS_OUT).read_bytes(), before_gke)
+            self.assertEqual((root / DECL.ANSIBLE_OUT).read_bytes(), before_ans)
+
+            bin_dir = root / "bin"
+            self._make_wg_stub(bin_dir, {fake_wg_key(61): broker_pub})
+            (key_dir / "laptop.key").write_text(fake_wg_key(61) + "\n", encoding="utf-8")
+            out_conf = root / "laptop-dup.conf"
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf), mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                rc_dup_local = SYNC.main([
+                    "--root", str(root),
+                    "operator", "enroll",
+                    "--name", "laptop",
+                    "--key-dir", str(key_dir),
+                    "--pubkey", broker_pub,
+                    "--out-conf", str(out_conf),
+                ])
+            self.assertEqual(rc_dup_local, 1)
+            self.assertIn("duplicate public_key", err_buf.getvalue())
+            self.assertFalse(out_conf.exists())
+            self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+            self.assertEqual((root / DECL.WG_PEERS_OUT).read_bytes(), before_gke)
+            self.assertEqual((root / DECL.ANSIBLE_OUT).read_bytes(), before_ans)
+
 
 class SecretScannerAllowlistTests(unittest.TestCase):
     def test_gitleaks_toml_scopes_public_keys_strictly(self):
