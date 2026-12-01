@@ -490,9 +490,30 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
                 rc = SYNC.main(["--root", str(repo), "sync-oci", "--pubkeys-file", str(pubkeys_file), "--open-pr"])
             self.assertEqual(rc, 0)
+            self.assertEqual(
+                subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip(),
+                "main",
+            )
+            branches = subprocess.run(
+                ["git", "-C", str(repo), "for-each-ref", "--format=%(refname:short)", "refs/heads/chore/wg-sync-oci-*"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+            self.assertEqual(len(branches), 1)
+            pr_branch = branches[0]
+            self.assertEqual(
+                subprocess.run(["git", "-C", str(repo), "rev-parse", f"{pr_branch}^"], check=True, capture_output=True, text=True).stdout.strip(),
+                subprocess.run(["git", "-C", str(repo), "rev-parse", "origin/main"], check=True, capture_output=True, text=True).stdout.strip(),
+            )
 
             committed = subprocess.run(
-                ["git", "-C", str(repo), "show", "--name-only", "--format=", "HEAD"],
+                ["git", "-C", str(repo), "show", "--name-only", "--format=", pr_branch],
                 check=True,
                 capture_output=True,
                 text=True,
@@ -544,18 +565,30 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
                     SYNC.main(["--root", str(repo), "sync-oci", "--pubkeys-file", str(pubkeys_file), "--open-pr"]),
                     0,
                 )
-            branch1 = subprocess.run(
-                ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+            self.assertEqual(
+                subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip(),
+                "main",
+            )
+            oci_branches = subprocess.run(
+                ["git", "-C", str(repo), "for-each-ref", "--format=%(refname:short)", "refs/heads/chore/wg-sync-oci-*"],
                 check=True,
                 capture_output=True,
                 text=True,
-            ).stdout.strip()
-            self.assertTrue(branch1.startswith("chore/wg-sync-oci-"), branch1)
+            ).stdout.splitlines()
+            self.assertEqual(len(oci_branches), 1)
+            branch1 = oci_branches[0]
             subprocess.run(
                 ["git", "-C", str(origin), "show-ref", "--verify", "--quiet", f"refs/heads/{branch1}"],
                 check=True,
             )
 
+            subprocess.run(["git", "-C", str(repo), "push", "origin", f"{branch1}:main"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "reset", "--hard", "origin/main"], check=True, capture_output=True)
             noop_out = io.StringIO()
             with contextlib.redirect_stdout(noop_out), mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
                 self.assertEqual(
@@ -570,40 +603,56 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
                     capture_output=True,
                     text=True,
                 ).stdout.strip(),
-                branch1,
+                "main",
+            )
+            self.assertEqual(
+                subprocess.run(
+                    ["git", "-C", str(repo), "for-each-ref", "--format=%(refname:short)", "refs/heads/chore/wg-sync-oci-*"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.splitlines(),
+                [branch1],
             )
 
-            subprocess.run(["git", "-C", str(repo), "checkout", "main"], check=True, capture_output=True)
             pubkeys_file.write_text(json.dumps({"a1-1": fake_wg_key(96)}), encoding="utf-8")
             with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
                 self.assertEqual(
                     SYNC.main(["--root", str(repo), "sync-oci", "--pubkeys-file", str(pubkeys_file), "--open-pr"]),
                     0,
                 )
-            branch2 = subprocess.run(
-                ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+            self.assertEqual(
+                subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip(),
+                "main",
+            )
+            oci_branches_after = subprocess.run(
+                ["git", "-C", str(repo), "for-each-ref", "--format=%(refname:short)", "refs/heads/chore/wg-sync-oci-*"],
                 check=True,
                 capture_output=True,
                 text=True,
-            ).stdout.strip()
-            self.assertTrue(branch2.startswith("chore/wg-sync-oci-"), branch2)
-            self.assertNotEqual(branch2, branch1)
+            ).stdout.splitlines()
+            self.assertEqual(len(oci_branches_after), 2)
+            branch2 = next(b for b in oci_branches_after if b != branch1)
             subprocess.run(
                 ["git", "-C", str(origin), "show-ref", "--verify", "--quiet", f"refs/heads/{branch2}"],
                 check=True,
             )
             committed = subprocess.run(
-                ["git", "-C", str(repo), "show", "--name-only", "--format=", "HEAD"],
+                ["git", "-C", str(repo), "show", "--name-only", "--format=", branch2],
                 check=True,
                 capture_output=True,
                 text=True,
             ).stdout.splitlines()
             self.assertEqual(sorted(committed), sorted([str(DECL.DECLARATIONS), str(DECL.WG_PEERS_OUT)]))
 
-            subprocess.run(["git", "-C", str(repo), "checkout", "main"], check=True, capture_output=True)
             subprocess.run(["git", "-C", str(repo), "branch", "chore/wg-sync-gke"], check=True)
             slot_cm = root / "slot-cm.json"
-            gke_branches = []
+            gke_branches: list[str] = []
             for base_val in (71, 75):
                 slot_cm.write_text(
                     json.dumps({
@@ -621,24 +670,34 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
                         SYNC.main(["--root", str(repo), "sync-gke", "--from-file", str(slot_cm), "--open-pr"]),
                         0,
                     )
-                gke_branch = subprocess.run(
-                    ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                self.assertEqual(
+                    subprocess.run(
+                        ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    ).stdout.strip(),
+                    "main",
+                )
+                found_gke = subprocess.run(
+                    ["git", "-C", str(repo), "for-each-ref", "--format=%(refname:short)", "refs/heads/chore/wg-sync-gke-*"],
                     check=True,
                     capture_output=True,
                     text=True,
-                ).stdout.strip()
-                self.assertTrue(gke_branch.startswith("chore/wg-sync-gke-"), gke_branch)
+                ).stdout.splitlines()
+                new_gke = [b for b in found_gke if b not in gke_branches]
+                self.assertEqual(len(new_gke), 1)
+                gke_branch = new_gke[0]
                 subprocess.run(
                     ["git", "-C", str(origin), "show-ref", "--verify", "--quiet", f"refs/heads/{gke_branch}"],
                     check=True,
                 )
                 gke_branches.append(gke_branch)
-                subprocess.run(["git", "-C", str(repo), "checkout", "main"], check=True, capture_output=True)
             self.assertNotEqual(gke_branches[0], gke_branches[1])
 
             gh_calls = gh_log.read_text(encoding="utf-8")
             for expected_branch in (branch1, branch2, gke_branches[0], gke_branches[1]):
-                self.assertIn(f"--head {expected_branch}", gh_calls)
+                self.assertIn(f"--base main --head {expected_branch}", gh_calls)
 
     def test_wg_sync_validation_failure_leaves_ssot_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -782,6 +841,337 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
             self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
             self.assertEqual((root / DECL.WG_PEERS_OUT).read_bytes(), before_gke)
             self.assertEqual((root / DECL.ANSIBLE_OUT).read_bytes(), before_ans)
+
+            unknown_pubkeys_file = root / "unknown-pubkeys.json"
+            unknown_pubkeys_file.write_text(
+                json.dumps({"a1-1": fake_wg_key(91), "unknown-vm": fake_wg_key(92)}),
+                encoding="utf-8",
+            )
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                rc_unknown_vm = SYNC.main([
+                    "--root", str(root),
+                    "sync-oci",
+                    "--pubkeys-file", str(unknown_pubkeys_file),
+                ])
+            self.assertEqual(rc_unknown_vm, 1)
+            self.assertIn("unknown broker vm", err_buf.getvalue())
+            self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+            self.assertEqual((root / DECL.WG_PEERS_OUT).read_bytes(), before_gke)
+            self.assertEqual((root / DECL.ANSIBLE_OUT).read_bytes(), before_ans)
+
+            unknown_tf_file = root / "unknown-tf.json"
+            unknown_tf_file.write_text(json.dumps({"unknown-vm": "203.0.113.10"}), encoding="utf-8")
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                rc_unknown_tf = SYNC.main([
+                    "--root", str(root),
+                    "sync-oci",
+                    "--pubkeys-file", str(pubkeys_file),
+                    "--tf-output-file", str(unknown_tf_file),
+                ])
+            self.assertEqual(rc_unknown_tf, 1)
+            self.assertIn("unknown broker vm", err_buf.getvalue())
+            self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+            self.assertEqual((root / DECL.WG_PEERS_OUT).read_bytes(), before_gke)
+            self.assertEqual((root / DECL.ANSIBLE_OUT).read_bytes(), before_ans)
+
+    def test_operator_enroll_protects_existing_key_without_rotate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy_minimal_repo(root)
+            peers_doc = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))
+            peers_doc["brokers"][0]["roles"] = ["kafka", "obs_ui"]
+            (root / DECL.DECLARATIONS).write_text(yaml.dump(peers_doc, Dumper=DECL.IndentedSafeDumper, sort_keys=False), encoding="utf-8")
+            DECL.render_targets(root, "all")
+
+            bin_dir = root / "bin"
+            self._make_wg_stub(
+                bin_dir,
+                {
+                    fake_wg_key(61): fake_wg_key(62),
+                    fake_wg_key(63): fake_wg_key(64),
+                },
+            )
+            key_dir = root / "op-keys"
+            key_dir.mkdir()
+            (key_dir / "laptop.key").write_text(fake_wg_key(61) + "\n", encoding="utf-8")
+            out_conf = root / "laptop.conf"
+
+            with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                self.assertEqual(
+                    SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--out-conf", str(out_conf),
+                    ]),
+                    0,
+                )
+                before_peers = (root / DECL.DECLARATIONS).read_bytes()
+
+                self.assertEqual(
+                    SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--out-conf", str(out_conf),
+                    ]),
+                    0,
+                )
+                enrolled = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))["operators"]
+                self.assertEqual(enrolled, [{"name": "laptop", "address": "10.201.1.1/32", "public_key": fake_wg_key(62)}])
+
+                fresh_key_dir = root / "fresh-op-keys"
+                fresh_key_dir.mkdir()
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_missing_key = SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(fresh_key_dir),
+                    ])
+                self.assertEqual(rc_missing_key, 1)
+                self.assertIn("--rotate", err_buf.getvalue())
+                self.assertEqual(list(fresh_key_dir.iterdir()), [])
+                self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_mismatch_pub = SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(fresh_key_dir),
+                        "--pubkey", fake_wg_key(64),
+                    ])
+                self.assertEqual(rc_mismatch_pub, 1)
+                self.assertIn("--rotate", err_buf.getvalue())
+                self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+
+                (key_dir / "laptop.key").write_text(fake_wg_key(63) + "\n", encoding="utf-8")
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_different_local = SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--out-conf", str(out_conf),
+                    ])
+                self.assertEqual(rc_different_local, 1)
+                self.assertIn("--rotate", err_buf.getvalue())
+                self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+
+                self.assertEqual(
+                    SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--pubkey", fake_wg_key(64),
+                        "--out-conf", str(out_conf),
+                        "--rotate",
+                    ]),
+                    0,
+                )
+                rotated = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))["operators"]
+                self.assertEqual(rotated, [{"name": "laptop", "address": "10.201.1.1/32", "public_key": fake_wg_key(64)}])
+                self.assertIn(f"PrivateKey = {fake_wg_key(63)}", out_conf.read_text(encoding="utf-8"))
+
+    def test_open_pr_bases_on_origin_main_and_restores_head(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            origin = root / "origin.git"
+            repo = root / "repo"
+            subprocess.run(["git", "init", "--bare", str(origin)], check=True, capture_output=True)
+            subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test User"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", "/dev/null"], check=True)
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(origin)], check=True)
+
+            copy_minimal_repo(repo)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "initial"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "push", "-u", "origin", "main"], check=True, capture_output=True)
+            main_sha = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "origin/main"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+            subprocess.run(["git", "-C", str(repo), "checkout", "-b", "feat/unrelated"], check=True, capture_output=True)
+            (repo / "feature.txt").write_text("unrelated feature commit\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "feature.txt"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "unrelated feature"], check=True, capture_output=True)
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            gh_stub = bin_dir / "gh"
+            gh_stub.write_text("#!/usr/bin/env bash\necho 'https://example.test/pr/1'\n", encoding="utf-8")
+            gh_stub.chmod(stat.S_IRWXU)
+
+            pubkeys_file = root / "pubkeys.json"
+            pubkeys_file.write_text(json.dumps({"a1-1": fake_wg_key(95)}), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                self.assertEqual(
+                    SYNC.main(["--root", str(repo), "sync-oci", "--pubkeys-file", str(pubkeys_file), "--open-pr"]),
+                    0,
+                )
+            self.assertEqual(
+                subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip(),
+                "feat/unrelated",
+            )
+            branches = subprocess.run(
+                ["git", "-C", str(repo), "for-each-ref", "--format=%(refname:short)", "refs/heads/chore/wg-sync-oci-*"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+            self.assertEqual(len(branches), 1)
+            pr_branch = branches[0]
+            self.assertEqual(
+                subprocess.run(["git", "-C", str(repo), "rev-parse", f"{pr_branch}^"], check=True, capture_output=True, text=True).stdout.strip(),
+                main_sha,
+            )
+            tree_files = subprocess.run(
+                ["git", "-C", str(repo), "ls-tree", "-r", "--name-only", pr_branch],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+            self.assertNotIn("feature.txt", tree_files)
+
+            peers_path = repo / DECL.DECLARATIONS
+            saved_peers = peers_path.read_text(encoding="utf-8")
+            peers_path.write_text(saved_peers + "\n", encoding="utf-8")
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf), mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                rc_dirty = SYNC.main(["--root", str(repo), "sync-oci", "--pubkeys-file", str(pubkeys_file), "--open-pr"])
+            self.assertEqual(rc_dirty, 1)
+            self.assertIn("uncommitted WireGuard changes", err_buf.getvalue())
+            self.assertEqual(peers_path.read_text(encoding="utf-8"), saved_peers + "\n")
+            self.assertEqual(
+                subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip(),
+                "feat/unrelated",
+            )
+            peers_path.write_text(saved_peers, encoding="utf-8")
+
+            gh_stub.write_text("#!/usr/bin/env bash\necho 'gh error' >&2\nexit 1\n", encoding="utf-8")
+            pubkeys_file.write_text(json.dumps({"a1-1": fake_wg_key(96)}), encoding="utf-8")
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf), mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                rc_gh_fail = SYNC.main(["--root", str(repo), "sync-oci", "--pubkeys-file", str(pubkeys_file), "--open-pr"])
+            self.assertEqual(rc_gh_fail, 1)
+            self.assertEqual(
+                subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip(),
+                "feat/unrelated",
+            )
+
+            gh_stub.write_text("#!/usr/bin/env bash\necho 'https://example.test/pr/2'\n", encoding="utf-8")
+            pre_receive = origin / "hooks" / "pre-receive"
+            pre_receive.write_text("#!/usr/bin/env bash\necho 'push rejected' >&2\nexit 1\n", encoding="utf-8")
+            pre_receive.chmod(stat.S_IRWXU)
+            pubkeys_file.write_text(json.dumps({"a1-1": fake_wg_key(97)}), encoding="utf-8")
+            before_branches = set(
+                subprocess.run(
+                    ["git", "-C", str(repo), "for-each-ref", "--format=%(refname:short)", "refs/heads/chore/wg-sync-oci-*"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.splitlines()
+            )
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf), mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                rc_push_fail = SYNC.main(["--root", str(repo), "sync-oci", "--pubkeys-file", str(pubkeys_file), "--open-pr"])
+            self.assertEqual(rc_push_fail, 1)
+            self.assertEqual(
+                subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip(),
+                "feat/unrelated",
+            )
+            after_branches = set(
+                subprocess.run(
+                    ["git", "-C", str(repo), "for-each-ref", "--format=%(refname:short)", "refs/heads/chore/wg-sync-oci-*"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.splitlines()
+            )
+            self.assertEqual(after_branches, before_branches)
+
+            pre_receive.unlink()
+            hooks_dir = root / "hooks"
+            hooks_dir.mkdir()
+            pre_commit = hooks_dir / "pre-commit"
+            pre_commit.write_text("#!/usr/bin/env bash\necho 'pre-commit rejected' >&2\nexit 1\n", encoding="utf-8")
+            pre_commit.chmod(stat.S_IRWXU)
+            subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", str(hooks_dir)], check=True)
+            pubkeys_file.write_text(json.dumps({"a1-1": fake_wg_key(98)}), encoding="utf-8")
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf), mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                rc_commit_fail = SYNC.main(["--root", str(repo), "sync-oci", "--pubkeys-file", str(pubkeys_file), "--open-pr"])
+            self.assertEqual(rc_commit_fail, 1)
+            self.assertEqual(
+                subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip(),
+                "feat/unrelated",
+            )
+            after_commit_fail_branches = set(
+                subprocess.run(
+                    ["git", "-C", str(repo), "for-each-ref", "--format=%(refname:short)", "refs/heads/chore/wg-sync-oci-*"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.splitlines()
+            )
+            self.assertEqual(after_commit_fail_branches, before_branches)
+            synced_status = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(repo),
+                    "status",
+                    "--porcelain",
+                    "--",
+                    str(DECL.DECLARATIONS),
+                    str(DECL.WG_PEERS_OUT),
+                    str(DECL.ANSIBLE_OUT),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            self.assertEqual(synced_status, "")
 
 
 class SecretScannerAllowlistTests(unittest.TestCase):

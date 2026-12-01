@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -134,35 +135,80 @@ def _unique_branch_name(root: Path, prefix: str) -> str:
     return candidate
 
 
-def _maybe_open_pr(root: Path, branch_prefix: str, title: str, body: str, files: list[Path]) -> None:
+def _sync_and_open_pr(
+    root: Path,
+    branch_prefix: str,
+    title: str,
+    body: str,
+    files: list[Path],
+    apply_sync: Callable[[], None],
+) -> None:
     rel_files = [str(p) for p in files]
-    changed = _run(["git", "status", "--porcelain", "--", *rel_files], cwd=root).strip()
-    if not changed:
-        print("no WireGuard changes to commit; skipping PR")
-        return
+    dirty = _run(["git", "status", "--porcelain", "--", *rel_files], cwd=root).strip()
+    if dirty:
+        raise SyncError(f"uncommitted WireGuard changes present; commit or revert before --open-pr:\n{dirty}")
+    _run(["git", "fetch", "origin", "main", "--quiet"], cwd=root)
+    if not _ref_exists(root, "refs/remotes/origin/main"):
+        raise SyncError("missing origin/main; fetch origin/main before --open-pr")
+
+    sym = subprocess.run(
+        ["git", "symbolic-ref", "--short", "-q", "HEAD"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if sym.returncode == 0 and sym.stdout.strip():
+        start_cmd = ["git", "checkout", sym.stdout.strip()]
+    else:
+        start_sha = _run(["git", "rev-parse", "HEAD"], cwd=root).strip()
+        start_cmd = ["git", "checkout", "--detach", start_sha]
+
     branch = _unique_branch_name(root, branch_prefix)
-    _run(["git", "checkout", "-b", branch], cwd=root)
-    _run(["git", "add", "--", *rel_files], cwd=root)
-    _run(["git", "commit", "--only", "-m", title, "--", *rel_files], cwd=root)
-    _run(["git", "push", "-u", "origin", branch], cwd=root)
-    pr_url = _run(["gh", "pr", "create", "--head", branch, "--title", title, "--body", body], cwd=root).strip()
-    print(f"opened PR: {pr_url}")
+    checked_out = False
+    pushed = False
+    try:
+        _run(["git", "checkout", "-b", branch, "origin/main"], cwd=root)
+        checked_out = True
+        apply_sync()
+        changed = _run(["git", "status", "--porcelain", "--", *rel_files], cwd=root).strip()
+        if not changed:
+            print("no WireGuard changes to commit; skipping PR")
+            return
+        _run(["git", "add", "--", *rel_files], cwd=root)
+        _run(["git", "commit", "--only", "-m", title, "--", *rel_files], cwd=root)
+        _run(["git", "push", "-u", "origin", branch], cwd=root)
+        pushed = True
+        pr_url = _run(["gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body], cwd=root).strip()
+        print(f"opened PR: {pr_url}")
+    finally:
+        if checked_out:
+            subprocess.run(["git", "checkout", "HEAD", "--", *rel_files], cwd=str(root), capture_output=True, text=True, check=False)
+            _run(start_cmd, cwd=root)
+            if not pushed:
+                subprocess.run(["git", "branch", "-D", branch], cwd=str(root), capture_output=True, text=True, check=False)
 
 
 def cmd_sync_gke(root: Path, kube_context: str | None, from_file: Path | None, open_pr: bool) -> int:
     slots = _load_slot_public_map(kube_context, from_file)
-    doc = _read_peers_yaml(root)
-    doc["gke_slots"] = slots
-    brokers, slot_count, op_count = _persist_and_render(root, doc)
-    print(f"synced gke_slots ({slot_count} slots; {brokers} brokers; {op_count} operators)")
+
+    def apply_sync() -> None:
+        doc = _read_peers_yaml(root)
+        doc["gke_slots"] = slots
+        brokers, slot_count, op_count = _persist_and_render(root, doc)
+        print(f"synced gke_slots ({slot_count} slots; {brokers} brokers; {op_count} operators)")
+
     if open_pr:
-        _maybe_open_pr(
+        _sync_and_open_pr(
             root,
             "chore/wg-sync-gke",
             "chore(wireguard): sync GKE slot public keys",
             "Updates infra/wireguard/peers.yaml and rendered WireGuard manifests from oci-link/wg-slot-public.",
             [DECL.DECLARATIONS, DECL.WG_PEERS_OUT, DECL.ANSIBLE_OUT],
+            apply_sync,
         )
+    else:
+        apply_sync()
     return 0
 
 
@@ -225,33 +271,49 @@ def cmd_sync_oci(
 
     tf_ips = _load_tf_broker_ips(root, tf_output_file) if (from_terraform or tf_output_file is not None) else None
 
-    doc = _read_peers_yaml(root)
-    port = int(doc.get("wireguard_port", 51820))
-    updated: list[str] = []
-    raw_brokers = doc.get("brokers", [])
-    for broker in raw_brokers if isinstance(raw_brokers, list) else []:
-        if not isinstance(broker, dict):
-            continue
-        vm = broker.get("vm")
-        if vm in vm_keys:
-            pub = str(vm_keys[vm]).strip()
-            DECL.validate_wg_public_key(pub, f"pubkeys[{vm}]")
-            if broker.get("public_key") != pub:
-                broker["public_key"] = pub
-                updated.append(vm)
-        if tf_ips is not None and vm in tf_ips:
-            broker["endpoint"] = f"{tf_ips[vm]}:{port}"
+    def apply_sync() -> None:
+        doc = _read_peers_yaml(root)
+        port = int(doc.get("wireguard_port", 51820))
+        raw_brokers = doc.get("brokers", [])
+        brokers_list = [b for b in (raw_brokers if isinstance(raw_brokers, list) else []) if isinstance(b, dict)]
+        declared_vms = {b.get("vm") for b in brokers_list if isinstance(b.get("vm"), str)}
+        unknown_pubkeys = sorted(str(vm) for vm in vm_keys if vm not in declared_vms)
+        if unknown_pubkeys:
+            raise SyncError(
+                f"{pk_path}: unknown broker vm(s) not declared in {DECL.DECLARATIONS}: {', '.join(unknown_pubkeys)}"
+            )
+        if tf_ips is not None:
+            unknown_tf = sorted(str(vm) for vm in tf_ips if vm not in declared_vms)
+            if unknown_tf:
+                raise SyncError(
+                    f"terraform broker_public_ips contains unknown broker vm(s) not declared in {DECL.DECLARATIONS}: {', '.join(unknown_tf)}"
+                )
+        updated: list[str] = []
+        for broker in brokers_list:
+            vm = broker.get("vm")
+            if vm in vm_keys:
+                pub = str(vm_keys[vm]).strip()
+                DECL.validate_wg_public_key(pub, f"pubkeys[{vm}]")
+                if broker.get("public_key") != pub:
+                    broker["public_key"] = pub
+                    updated.append(vm)
+            if tf_ips is not None and vm in tf_ips:
+                broker["endpoint"] = f"{tf_ips[vm]}:{port}"
 
-    brokers, slot_count, op_count = _persist_and_render(root, doc)
-    print(f"synced OCI brokers (updated keys: {updated or ['none']}; {brokers} brokers, {slot_count} slots, {op_count} ops)")
+        brokers, slot_count, op_count = _persist_and_render(root, doc)
+        print(f"synced OCI brokers (updated keys: {updated or ['none']}; {brokers} brokers, {slot_count} slots, {op_count} ops)")
+
     if open_pr:
-        _maybe_open_pr(
+        _sync_and_open_pr(
             root,
             "chore/wg-sync-oci",
             "chore(wireguard): sync OCI broker public keys",
             "Updates infra/wireguard/peers.yaml and rendered WireGuard manifests from exported OCI broker public keys.",
             [DECL.DECLARATIONS, DECL.WG_PEERS_OUT, DECL.ANSIBLE_OUT],
+            apply_sync,
         )
+    else:
+        apply_sync()
     return 0
 
 
@@ -335,6 +397,7 @@ def cmd_operator_enroll(
     key_dir: Path,
     provided_pubkey: str | None,
     out_conf: Path | None,
+    rotate: bool = False,
 ) -> int:
     if not isinstance(name, str) or not DECL.OPERATOR_NAME_RE.match(name):
         raise DECL.WireGuardDeclarationError(f"{DECL.DECLARATIONS}.operators: invalid operator name {name!r}")
@@ -345,6 +408,25 @@ def cmd_operator_enroll(
         raise DECL.WireGuardDeclarationError(f"{DECL.DECLARATIONS}.operators: must be a list of mappings")
     ops = [dict(op) for op in raw_ops]
     existing = next((op for op in ops if op.get("name") == name), None)
+    if existing is not None and not rotate:
+        declared_pub = existing.get("public_key")
+        key_path = key_dir / f"{name}.key"
+        if provided_pubkey is not None:
+            candidate_pub = provided_pubkey.strip()
+            DECL.validate_wg_public_key(candidate_pub, f"--pubkey ({name})")
+            if candidate_pub != declared_pub:
+                raise SyncError(f"operator {name!r} is already enrolled with a different public_key; pass --rotate to replace it")
+        elif not key_path.exists():
+            raise SyncError(
+                f"operator {name!r} is already enrolled and local private key {key_path} is missing; pass --rotate to generate a new key"
+            )
+        else:
+            local_priv = key_path.read_text(encoding="utf-8").strip()
+            derived_pub = _derive_pubkey(local_priv)
+            if derived_pub != declared_pub:
+                raise SyncError(
+                    f"operator {name!r} is already enrolled with a different public_key than {key_path}; pass --rotate to replace it"
+                )
     addr = _next_operator_address(ops) if existing is None else existing.get("address")
     priv, pub = _ensure_local_keypair(key_dir, name, provided_pubkey)
     if out_conf is not None and priv is None:
@@ -429,6 +511,7 @@ def main(argv: list[str] | None = None) -> int:
     p_enroll.add_argument("--key-dir", type=Path, default=Path.home() / ".config" / "wireguard")
     p_enroll.add_argument("--pubkey", default=None)
     p_enroll.add_argument("--out-conf", type=Path, default=None)
+    p_enroll.add_argument("--rotate", action="store_true")
 
     p_refresh = op_sub.add_parser("refresh")
     p_refresh.add_argument("--name", required=True)
@@ -448,7 +531,7 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_sync_oci(args.root, args.pubkeys_file, args.from_terraform, args.tf_output_file, args.open_pr)
         if args.cmd == "operator":
             if args.op_cmd == "enroll":
-                return cmd_operator_enroll(args.root, args.name, args.key_dir, args.pubkey, args.out_conf)
+                return cmd_operator_enroll(args.root, args.name, args.key_dir, args.pubkey, args.out_conf, args.rotate)
             if args.op_cmd == "refresh":
                 return cmd_operator_refresh(args.root, args.name, args.key_dir, args.out_conf)
             if args.op_cmd == "revoke":
