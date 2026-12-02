@@ -295,6 +295,7 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
         self.assertTrue(any("ansible_play_hosts_all | length == 1" in str(t) for t in assert_tasks))
         self.assertTrue(any("wireguard_rotate_key" in str(t) for t in assert_tasks))
         by_name = {t.get("name"): t for t in tasks if isinstance(t, dict)}
+        self.assertEqual(by_name["Install zero-drop WireGuard sync helper"].get("notify"), "Restart wg0")
         self.assertEqual(by_name["Generate the VM's WireGuard key on the VM"].get("notify"), "Restart wg0")
         self.assertEqual(by_name["Rotate the VM's WireGuard key atomically when requested"].get("notify"), "Restart wg0")
         self.assertIn("groups['brokers']", str(by_name["Export broker WireGuard public key to workstation build cache"].get("when", "")))
@@ -340,10 +341,13 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
 
     def test_wg_sync_cli_workflows(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            work_dir = Path(tmp) / "workstation"
+            work_dir.mkdir()
             copy_minimal_repo(root)
 
-            slot_cm = root / "slot-cm.json"
+            slot_cm = work_dir / "slot-cm.json"
             new_slot0 = fake_wg_key(88)
             slot_cm.write_text(
                 json.dumps({
@@ -381,7 +385,7 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
             (root / DECL.DECLARATIONS).write_text(yaml.safe_dump(peers_doc, sort_keys=False), encoding="utf-8")
             DECL.render_targets(root, "all")
 
-            bin_dir = root / "bin"
+            bin_dir = work_dir / "bin"
             self._make_wg_stub(
                 bin_dir,
                 {
@@ -389,11 +393,11 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
                     fake_wg_key(63): fake_wg_key(64),
                 },
             )
-            key_dir = root / "op-keys"
+            key_dir = work_dir / "op-keys"
             key_dir.mkdir()
             (key_dir / "laptop.key").write_text(fake_wg_key(61) + "\n", encoding="utf-8")
             op_pub = fake_wg_key(62)
-            out_conf = root / "laptop.conf"
+            out_conf = work_dir / "laptop.conf"
 
             with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
                 err_buf = io.StringIO()
@@ -430,7 +434,7 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
                 self.assertIn(f"PrivateKey = {fake_wg_key(61)}", conf_text)
                 self.assertIn(f"PublicKey = {new_a1_1}", conf_text)
 
-                phone_conf = root / "phone.conf"
+                phone_conf = work_dir / "phone.conf"
                 err_buf = io.StringIO()
                 with contextlib.redirect_stderr(err_buf):
                     rc_phone_out_conf = SYNC.main([
@@ -745,7 +749,10 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
 
     def test_wg_sync_validation_failure_leaves_ssot_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            work_dir = Path(tmp) / "workstation"
+            work_dir.mkdir()
             copy_minimal_repo(root)
             peers_doc = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))
             peers_doc["brokers"][0]["roles"] = ["kafka", "obs_ui"]
@@ -829,7 +836,7 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
             self.assertEqual((root / DECL.WG_PEERS_OUT).read_bytes(), before_gke)
             self.assertEqual((root / DECL.ANSIBLE_OUT).read_bytes(), before_ans)
 
-            key_dir = root / "op-keys"
+            key_dir = work_dir / "op-keys"
             key_dir.mkdir()
             for bad_name in ("Bad Name!", "../evil"):
                 err_buf = io.StringIO()
@@ -865,10 +872,10 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
             self.assertEqual((root / DECL.WG_PEERS_OUT).read_bytes(), before_gke)
             self.assertEqual((root / DECL.ANSIBLE_OUT).read_bytes(), before_ans)
 
-            bin_dir = root / "bin"
+            bin_dir = work_dir / "bin"
             self._make_wg_stub(bin_dir, {fake_wg_key(61): broker_pub})
             (key_dir / "laptop.key").write_text(fake_wg_key(61) + "\n", encoding="utf-8")
-            out_conf = root / "laptop-dup.conf"
+            out_conf = work_dir / "laptop-dup.conf"
             err_buf = io.StringIO()
             with contextlib.redirect_stderr(err_buf), mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
                 rc_dup_local = SYNC.main([
@@ -922,14 +929,17 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
 
     def test_operator_enroll_protects_existing_key_without_rotate(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            work_dir = Path(tmp) / "workstation"
+            work_dir.mkdir()
             copy_minimal_repo(root)
             peers_doc = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))
             peers_doc["brokers"][0]["roles"] = ["kafka", "obs_ui"]
             (root / DECL.DECLARATIONS).write_text(yaml.dump(peers_doc, Dumper=DECL.IndentedSafeDumper, sort_keys=False), encoding="utf-8")
             DECL.render_targets(root, "all")
 
-            bin_dir = root / "bin"
+            bin_dir = work_dir / "bin"
             self._make_wg_stub(
                 bin_dir,
                 {
@@ -939,10 +949,10 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
                 },
                 genkey_out=fake_wg_key(67),
             )
-            key_dir = root / "op-keys"
+            key_dir = work_dir / "op-keys"
             key_dir.mkdir()
             (key_dir / "laptop.key").write_text(fake_wg_key(61) + "\n", encoding="utf-8")
-            conf_dir = root / "conf-dir"
+            conf_dir = work_dir / "conf-dir"
             conf_dir.mkdir()
             conf_dir.chmod(0o755)
             out_conf = conf_dir / "laptop.conf"
@@ -1008,7 +1018,7 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
                 self.assertEqual((key_dir / "laptop.key").read_text(encoding="utf-8").strip(), fake_wg_key(67))
                 self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
 
-                fresh_key_dir = root / "fresh-op-keys"
+                fresh_key_dir = work_dir / "fresh-op-keys"
                 fresh_key_dir.mkdir()
                 err_buf = io.StringIO()
                 with contextlib.redirect_stderr(err_buf):
@@ -1065,6 +1075,200 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
                 rotated = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))["operators"]
                 self.assertEqual(rotated, [{"name": "laptop", "address": "10.201.1.1/32", "public_key": fake_wg_key(64)}])
                 self.assertIn(f"PrivateKey = {fake_wg_key(63)}", out_conf.read_text(encoding="utf-8"))
+
+    def test_operator_guards_repo_root_private_key_and_relative_from_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            work_dir = Path(tmp) / "workstation"
+            work_dir.mkdir()
+            copy_minimal_repo(root)
+            peers_doc = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))
+            peers_doc["brokers"][0]["roles"] = ["kafka", "obs_ui"]
+            (root / DECL.DECLARATIONS).write_text(yaml.dump(peers_doc, Dumper=DECL.IndentedSafeDumper, sort_keys=False), encoding="utf-8")
+            DECL.render_targets(root, "all")
+
+            bin_dir = work_dir / "bin"
+            self._make_wg_stub(
+                bin_dir,
+                {
+                    fake_wg_key(61): fake_wg_key(62),
+                    fake_wg_key(63): fake_wg_key(64),
+                },
+                genkey_out=fake_wg_key(63),
+            )
+            in_repo_key_dir = root / "infra" / "wireguard"
+            before_wg_files = sorted(p.name for p in in_repo_key_dir.iterdir())
+            before_peers = (root / DECL.DECLARATIONS).read_bytes()
+
+            with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_in_repo_dir = SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(in_repo_key_dir),
+                    ])
+                self.assertEqual(rc_in_repo_dir, 1)
+                self.assertIn("must be outside repository root", err_buf.getvalue())
+                self.assertEqual(sorted(p.name for p in in_repo_key_dir.iterdir()), before_wg_files)
+                self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+
+                key_dir = work_dir / "op-keys"
+                key_dir.mkdir()
+                in_repo_conf = root / "laptop.conf"
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_in_repo_conf = SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--out-conf", str(in_repo_conf),
+                    ])
+                self.assertEqual(rc_in_repo_conf, 1)
+                self.assertIn("must be outside repository root", err_buf.getvalue())
+                self.assertFalse(in_repo_conf.exists())
+                self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+
+                symlink_dir = work_dir / "repo-link"
+                symlink_dir.symlink_to(in_repo_key_dir)
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_symlink = SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(symlink_dir),
+                    ])
+                self.assertEqual(rc_symlink, 1)
+                self.assertIn("must be outside repository root", err_buf.getvalue())
+                self.assertEqual(sorted(p.name for p in in_repo_key_dir.iterdir()), before_wg_files)
+                self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), before_peers)
+
+                (key_dir / "laptop.key").write_text(fake_wg_key(61) + "\n", encoding="utf-8")
+                out_conf = work_dir / "laptop.conf"
+                self.assertEqual(
+                    SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--out-conf", str(out_conf),
+                    ]),
+                    0,
+                )
+                enrolled_peers = (root / DECL.DECLARATIONS).read_bytes()
+
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_refresh_dir = SYNC.main([
+                        "--root", str(root),
+                        "operator", "refresh",
+                        "--name", "laptop",
+                        "--key-dir", str(root / "op-keys"),
+                    ])
+                self.assertEqual(rc_refresh_dir, 1)
+                self.assertIn("must be outside repository root", err_buf.getvalue())
+
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_refresh_conf = SYNC.main([
+                        "--root", str(root),
+                        "operator", "refresh",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--out-conf", str(in_repo_conf),
+                    ])
+                self.assertEqual(rc_refresh_conf, 1)
+                self.assertIn("must be outside repository root", err_buf.getvalue())
+                self.assertFalse(in_repo_conf.exists())
+
+                for argv in (
+                    [
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "phone",
+                        "--key-dir", str(key_dir),
+                        "--pubkey", fake_wg_key(61),
+                    ],
+                    [
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--pubkey", fake_wg_key(61),
+                    ],
+                    [
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--pubkey", fake_wg_key(61),
+                        "--rotate",
+                    ],
+                ):
+                    err_buf = io.StringIO()
+                    with contextlib.redirect_stderr(err_buf):
+                        rc_priv_as_pub = SYNC.main(argv)
+                    self.assertEqual(rc_priv_as_pub, 1)
+                    self.assertIn("private key material", err_buf.getvalue())
+                    self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), enrolled_peers)
+
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_same_rotate = SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "laptop",
+                        "--key-dir", str(key_dir),
+                        "--pubkey", fake_wg_key(62),
+                        "--rotate",
+                    ])
+                self.assertEqual(rc_same_rotate, 1)
+                self.assertIn("matches existing public_key", err_buf.getvalue())
+                self.assertEqual((root / DECL.DECLARATIONS).read_bytes(), enrolled_peers)
+
+                sibling_key_dir = Path(tmp) / "repo-keys"
+                self.assertEqual(
+                    SYNC.main([
+                        "--root", str(root),
+                        "operator", "enroll",
+                        "--name", "sibling",
+                        "--key-dir", str(sibling_key_dir),
+                    ]),
+                    0,
+                )
+                self.assertTrue((sibling_key_dir / "sibling.key").exists())
+
+            (root / "slots.json").write_text(
+                json.dumps({
+                    "data": {
+                        "slot-0.pub": fake_wg_key(88),
+                        "slot-1.pub": fake_wg_key(11),
+                        "slot-2.pub": fake_wg_key(12),
+                        "slot-3.pub": fake_wg_key(13),
+                    }
+                }),
+                encoding="utf-8",
+            )
+            old_cwd = Path.cwd()
+            try:
+                os.chdir(work_dir)
+                self.assertEqual(
+                    SYNC.main(["--root", str(root), "sync-gke", "--from-file", "slots.json"]),
+                    0,
+                )
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_missing_file = SYNC.main(["--root", str(root), "sync-gke", "--from-file", "missing.json"])
+                self.assertEqual(rc_missing_file, 1)
+                self.assertIn("missing slot public keys file", err_buf.getvalue())
+            finally:
+                os.chdir(old_cwd)
+            updated_slots = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))["gke_slots"]
+            self.assertEqual(updated_slots[0]["public_key"], fake_wg_key(88))
 
     def test_open_pr_bases_on_origin_main_and_restores_head(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1313,6 +1517,42 @@ class SecretScannerAllowlistTests(unittest.TestCase):
             subprocess.run(["grep", "-E", "-q", "-e", ere], input=f"public_key: {fake_wg_key(5)}\n", text=True).returncode,
             0,
         )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            hook_repo = Path(tmp) / "hook-repo"
+            hook_repo.mkdir()
+            subprocess.run(["git", "init", "-b", "main", str(hook_repo)], check=True, capture_output=True)
+            scripts_dir = hook_repo / "scripts" / "hooks"
+            scripts_dir.mkdir(parents=True)
+            arch_stub = scripts_dir / "check-arch-doc-sync.py"
+            arch_stub.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n", encoding="utf-8")
+            arch_stub.chmod(stat.S_IRWXU)
+
+            wg_dir = hook_repo / "infra" / "wireguard"
+            wg_dir.mkdir(parents=True)
+            hook_env = {**os.environ, "SKIP_REVIEW_GATE": "1"}
+
+            key_file = wg_dir / "laptop.key"
+            key_file.write_text(fake_wg_key(5) + "\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(hook_repo), "add", "-f", "infra/wireguard/laptop.key"], check=True)
+            res_bare_key = subprocess.run([str(PRE_COMMIT)], cwd=str(hook_repo), env=hook_env, capture_output=True, text=True)
+            self.assertNotEqual(res_bare_key.returncode, 0)
+            self.assertIn("Bare WireGuard Key", res_bare_key.stderr)
+
+            subprocess.run(["git", "-C", str(hook_repo), "reset"], check=True, capture_output=True)
+            conf_file = hook_repo / "laptop.conf"
+            conf_file.write_text(f"[Interface]\nPrivateKey = {fake_wg_key(5)}\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(hook_repo), "add", "-f", "laptop.conf"], check=True)
+            res_conf = subprocess.run([str(PRE_COMMIT)], cwd=str(hook_repo), env=hook_env, capture_output=True, text=True)
+            self.assertNotEqual(res_conf.returncode, 0)
+            self.assertIn("WireGuard Private Key", res_conf.stderr)
+
+            subprocess.run(["git", "-C", str(hook_repo), "reset"], check=True, capture_output=True)
+            peers_file = wg_dir / "peers.yaml"
+            peers_file.write_text(f"operators:\n  - public_key: {fake_wg_key(5)}\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(hook_repo), "add", "infra/wireguard/peers.yaml"], check=True)
+            res_pub = subprocess.run([str(PRE_COMMIT)], cwd=str(hook_repo), env=hook_env, capture_output=True, text=True)
+            self.assertEqual(res_pub.returncode, 0, res_pub.stderr)
 
 
 if __name__ == "__main__":

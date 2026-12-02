@@ -12,6 +12,7 @@
     owner: root
     group: root
     mode: "0755"
+  notify: Restart wg0
 
 - name: Create the WireGuard directory
   ansible.builtin.file:
