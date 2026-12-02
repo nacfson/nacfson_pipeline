@@ -1,0 +1,15 @@
+apiVersion: 1
+
+datasources:
+  - name: Blog Analytics DuckDB
+    type: motherduck-duckdb-datasource
+    uid: blog-analytics-duckdb
+    access: proxy
+    isDefault: false
+    editable: false
+    jsonData:
+      path: "${BLOG_ANALYTICS_DUCKDB_PATH}"
+      readOnly: true
+      maxOpenConns: 4
+      homeDirectory: "${BLOG_ANALYTICS_DUCKDB_HOME}"
+      initSql: "SET enable_external_access = false; SET lock_configuration = true;"
