@@ -84,9 +84,12 @@ def _persist_and_render(root: Path, doc: dict) -> tuple[int, int, int]:
     return DECL.check_all(root)
 
 
-def _load_slot_public_map(kube_context: str | None, from_file: Path | None) -> list[dict]:
+def _load_slot_public_map(root: Path, kube_context: str | None, from_file: Path | None) -> list[dict]:
     if from_file is not None:
-        raw = json.loads(from_file.read_text(encoding="utf-8"))
+        src_path = from_file if from_file.is_absolute() else root / from_file
+        if not src_path.exists():
+            raise SyncError(f"missing slot public keys file: {src_path}")
+        raw = json.loads(src_path.read_text(encoding="utf-8"))
     else:
         cmd = ["kubectl"]
         if kube_context:
@@ -190,7 +193,7 @@ def _sync_and_open_pr(
 
 
 def cmd_sync_gke(root: Path, kube_context: str | None, from_file: Path | None, open_pr: bool) -> int:
-    slots = _load_slot_public_map(kube_context, from_file)
+    slots = _load_slot_public_map(root, kube_context, from_file)
 
     def apply_sync() -> None:
         doc = _read_peers_yaml(root)
@@ -233,7 +236,7 @@ def cmd_pre_ansible(
 
     doc = DECL.load_and_validate(root)
     if not skip_gke_check:
-        live_slots = _load_slot_public_map(kube_context, from_file)
+        live_slots = _load_slot_public_map(root, kube_context, from_file)
         if live_slots != doc["gke_slots"]:
             raise SyncError("live oci-link/wg-slot-public differs from infra/wireguard/peers.yaml; run wg-sync.py sync-gke first")
 
@@ -245,7 +248,10 @@ def cmd_pre_ansible(
 
 def _load_tf_broker_ips(root: Path, tf_output_file: Path | None) -> dict[str, str]:
     if tf_output_file is not None:
-        raw = json.loads(tf_output_file.read_text(encoding="utf-8"))
+        tf_path = tf_output_file if tf_output_file.is_absolute() else root / tf_output_file
+        if not tf_path.exists():
+            raise SyncError(f"missing terraform output file: {tf_path}")
+        raw = json.loads(tf_path.read_text(encoding="utf-8"))
     else:
         raw = json.loads(_run(["terraform", "-chdir=infra/oci/terraform", "output", "-json", "broker_public_ips"], cwd=root))
     if isinstance(raw, dict) and "value" in raw and isinstance(raw["value"], dict):
@@ -315,6 +321,33 @@ def cmd_sync_oci(
     else:
         apply_sync()
     return 0
+
+
+def _ensure_outside_repo(root: Path, path: Path, flag: str) -> Path:
+    expanded = path.expanduser()
+    resolved = expanded.resolve()
+    repo_root = root.resolve()
+    if resolved.is_relative_to(repo_root):
+        raise SyncError(
+            f"{flag} ({path}) must be outside repository root {repo_root} to prevent committing WireGuard private keys"
+        )
+    return expanded
+
+
+def _reject_private_key_as_pubkey(key_dir: Path, name: str, candidate_pub: str) -> None:
+    if not key_dir.is_dir():
+        return
+    for candidate_key in sorted(key_dir.glob("*.key")):
+        if not candidate_key.is_file():
+            continue
+        try:
+            key_text = candidate_key.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if key_text and key_text == candidate_pub:
+            raise SyncError(
+                f"provided --pubkey for {name!r} equals private key material in {candidate_key}; never declare a WireGuard private key as public_key"
+            )
 
 
 def _write_secure_file(path: Path, content: str) -> None:
@@ -408,6 +441,13 @@ def cmd_operator_enroll(
 ) -> int:
     if not isinstance(name, str) or not DECL.OPERATOR_NAME_RE.match(name):
         raise DECL.WireGuardDeclarationError(f"{DECL.DECLARATIONS}.operators: invalid operator name {name!r}")
+    key_dir = _ensure_outside_repo(root, key_dir, "--key-dir")
+    if out_conf is not None:
+        out_conf = _ensure_outside_repo(root, out_conf, "--out-conf")
+    if provided_pubkey is not None:
+        candidate_pub = provided_pubkey.strip()
+        DECL.validate_wg_public_key(candidate_pub, f"--pubkey ({name})")
+        _reject_private_key_as_pubkey(key_dir, name, candidate_pub)
     doc = _read_peers_yaml(root)
     obs_ui_broker = _find_obs_ui_broker(doc)
     raw_ops = doc.get("operators", [])
@@ -436,7 +476,7 @@ def cmd_operator_enroll(
                 )
     addr = _next_operator_address(ops) if existing is None else existing.get("address")
     priv, pub, generated = _prepare_operator_keypair(key_dir, name, provided_pubkey, rotate)
-    if existing is not None and rotate and provided_pubkey is None and pub == existing.get("public_key"):
+    if existing is not None and rotate and pub == existing.get("public_key"):
         raise SyncError(f"rotated key for operator {name!r} matches existing public_key")
     if out_conf is not None and priv is None:
         raise SyncError(f"--out-conf requires local private key {key_dir / f'{name}.key'}")
@@ -463,6 +503,9 @@ def cmd_operator_enroll(
 
 
 def cmd_operator_refresh(root: Path, name: str, key_dir: Path, out_conf: Path | None) -> int:
+    key_dir = _ensure_outside_repo(root, key_dir, "--key-dir")
+    if out_conf is not None:
+        out_conf = _ensure_outside_repo(root, out_conf, "--out-conf")
     doc = DECL.load_and_validate(root)
     obs_ui_broker = _find_obs_ui_broker(doc)
     op = next((item for item in doc["operators"] if item["name"] == name), None)
@@ -472,6 +515,8 @@ def cmd_operator_refresh(root: Path, name: str, key_dir: Path, out_conf: Path | 
     if not key_path.exists():
         raise SyncError(f"missing local private key: {key_path}")
     priv = key_path.read_text(encoding="utf-8").strip()
+    if priv == op["public_key"]:
+        raise SyncError(f"declared public_key for operator {name!r} equals private key material in {key_path}")
     derived = _derive_pubkey(priv)
     if derived != op["public_key"]:
         raise SyncError(f"local private key {key_path} does not match declared public_key for operator {name!r}")

@@ -42,6 +42,19 @@ check_pattern "GitHub OAuth Access Token" "gho_[a-zA-Z0-9]{36}"
 check_pattern "Cryptographic Private Key" "-----BEGIN (RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)? ?PRIVATE KEY-----"
 check_pattern "WireGuard Private Key" "(PrivateKey[[:space:]]*=|private_key[[:space:]]*:)[[:space:]]*['\"]?[A-Za-z0-9+/]{43}="
 
+STAGED_KEY_FILES=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '\.(key|conf)$' || true)
+if [ -n "$STAGED_KEY_FILES" ]; then
+  while IFS= read -r key_file; do
+    [ -n "$key_file" ] || continue
+    bare_wg_key=$(git diff --cached --unified=0 -- "$key_file" | grep -E "^\+[[:space:]]*[A-Za-z0-9+/]{43}=[[:space:]]*$" || true)
+    if [ -n "$bare_wg_key" ]; then
+      echo -e "${RED}[BLOCKED] Potential Bare WireGuard Key detected in staged file $key_file:${NC}" >&2
+      echo "$bare_wg_key" | head -n 5 >&2
+      LEAKS_FOUND=1
+    fi
+  done <<< "$STAGED_KEY_FILES"
+fi
+
 check_pattern "Google API Key" "AIza[-0-9A-Za-z_]{35}"
 
 check_pattern "AWS Access Key ID" "AKIA[0-9A-Z]{16}"
