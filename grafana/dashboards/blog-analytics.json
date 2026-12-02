@@ -1,0 +1,289 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": false,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {
+        "type": "motherduck-duckdb-datasource",
+        "uid": "blog-analytics-duckdb"
+      },
+      "description": "Daily site-wide views and deduplicated unique visitors from persistent DuckDB rollups (UTC).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "motherduck-duckdb-datasource",
+            "uid": "blog-analytics-duckdb"
+          },
+          "editorMode": "code",
+          "format": 0,
+          "rawQuery": true,
+          "rawSql": "SELECT CAST(analytics_day AS TIMESTAMP) AS \"time\", views, unique_visitors FROM blog_analytics_daily WHERE rollup_grain = 'site' AND page_kind = 'site' AND analytics_day >= CAST(SUBSTR($__timeFrom(), 1, 10) AS DATE) AND analytics_day <= CAST(SUBSTR($__timeTo(), 1, 10) AS DATE) ORDER BY 1",
+          "refId": "A"
+        }
+      ],
+      "title": "Site Daily Views & Unique Visitors",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "motherduck-duckdb-datasource",
+        "uid": "blog-analytics-duckdb"
+      },
+      "description": "Most viewed posts in the selected UTC range. Daily uniques are averaged across all UTC days in the selected range (counting zero-view days as 0) alongside the peak daily value.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 14,
+        "x": 0,
+        "y": 8
+      },
+      "id": 2,
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "desc": true,
+            "displayName": "views"
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "motherduck-duckdb-datasource",
+            "uid": "blog-analytics-duckdb"
+          },
+          "editorMode": "code",
+          "format": 1,
+          "rawQuery": true,
+          "rawSql": "WITH date_spine AS (SELECT CAST(gs.day_ts AS DATE) AS analytics_day FROM generate_series(CAST(SUBSTR($__timeFrom(), 1, 10) AS DATE), CAST(SUBSTR($__timeTo(), 1, 10) AS DATE), INTERVAL 1 DAY) AS gs(day_ts)), post_rows AS (SELECT analytics_day, page_slug, page_topic, views, unique_visitors FROM blog_analytics_daily WHERE rollup_grain = 'post' AND analytics_day >= CAST(SUBSTR($__timeFrom(), 1, 10) AS DATE) AND analytics_day <= CAST(SUBSTR($__timeTo(), 1, 10) AS DATE)), posts AS (SELECT DISTINCT page_slug, page_topic FROM post_rows), expanded AS (SELECT posts.page_slug AS page_slug, posts.page_topic AS page_topic, COALESCE(post_rows.views, 0) AS views, COALESCE(post_rows.unique_visitors, 0) AS unique_visitors FROM posts CROSS JOIN date_spine LEFT JOIN post_rows ON post_rows.analytics_day = date_spine.analytics_day AND post_rows.page_slug = posts.page_slug AND post_rows.page_topic = posts.page_topic) SELECT page_slug, page_topic, CAST(SUM(views) AS BIGINT) AS views, CAST(ROUND(AVG(unique_visitors), 1) AS DOUBLE) AS avg_daily_uniques, CAST(MAX(unique_visitors) AS BIGINT) AS peak_daily_uniques FROM expanded GROUP BY page_slug, page_topic ORDER BY views DESC, peak_daily_uniques DESC, page_slug ASC LIMIT 50",
+          "refId": "A"
+        }
+      ],
+      "title": "Top Posts",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "motherduck-duckdb-datasource",
+        "uid": "blog-analytics-duckdb"
+      },
+      "description": "Post views and peak daily unique visitors per topic over the selected UTC range.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 10,
+        "x": 14,
+        "y": 8
+      },
+      "id": 3,
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "desc": true,
+            "displayName": "views"
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "motherduck-duckdb-datasource",
+            "uid": "blog-analytics-duckdb"
+          },
+          "editorMode": "code",
+          "format": 1,
+          "rawQuery": true,
+          "rawSql": "SELECT page_topic, CAST(SUM(views) AS BIGINT) AS views, MAX(unique_visitors) AS peak_daily_uniques FROM blog_analytics_daily WHERE rollup_grain = 'topic' AND analytics_day >= CAST(SUBSTR($__timeFrom(), 1, 10) AS DATE) AND analytics_day <= CAST(SUBSTR($__timeTo(), 1, 10) AS DATE) GROUP BY page_topic ORDER BY views DESC, page_topic ASC",
+          "refId": "A"
+        }
+      ],
+      "title": "Topic Breakdown",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "motherduck-duckdb-datasource",
+        "uid": "blog-analytics-duckdb"
+      },
+      "description": "Deduplicated daily unique visitors by topic from the topic rollup grain (UTC).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 17
+      },
+      "id": 4,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "motherduck-duckdb-datasource",
+            "uid": "blog-analytics-duckdb"
+          },
+          "editorMode": "code",
+          "format": 0,
+          "rawQuery": true,
+          "rawSql": "SELECT CAST(analytics_day AS TIMESTAMP) AS \"time\", page_topic AS metric, unique_visitors FROM blog_analytics_daily WHERE rollup_grain = 'topic' AND analytics_day >= CAST(SUBSTR($__timeFrom(), 1, 10) AS DATE) AND analytics_day <= CAST(SUBSTR($__timeTo(), 1, 10) AS DATE) ORDER BY 1, 2",
+          "refId": "A"
+        }
+      ],
+      "title": "Topic Breakdown \u2014 Daily Unique Visitors",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "motherduck-duckdb-datasource",
+        "uid": "blog-analytics-duckdb"
+      },
+      "description": "Daily views and deduplicated unique visitors split by page kind (home vs all posts, UTC).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 17
+      },
+      "id": 5,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "motherduck-duckdb-datasource",
+            "uid": "blog-analytics-duckdb"
+          },
+          "editorMode": "code",
+          "format": 0,
+          "rawQuery": true,
+          "rawSql": "SELECT CAST(analytics_day AS TIMESTAMP) AS \"time\", page_kind || ' views' AS metric, views FROM blog_analytics_daily WHERE rollup_grain IN ('home', 'all_posts') AND analytics_day >= CAST(SUBSTR($__timeFrom(), 1, 10) AS DATE) AND analytics_day <= CAST(SUBSTR($__timeTo(), 1, 10) AS DATE) ORDER BY 1, 2",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "motherduck-duckdb-datasource",
+            "uid": "blog-analytics-duckdb"
+          },
+          "editorMode": "code",
+          "format": 0,
+          "rawQuery": true,
+          "rawSql": "SELECT CAST(analytics_day AS TIMESTAMP) AS \"time\", page_kind || ' unique visitors' AS metric, unique_visitors FROM blog_analytics_daily WHERE rollup_grain IN ('home', 'all_posts') AND analytics_day >= CAST(SUBSTR($__timeFrom(), 1, 10) AS DATE) AND analytics_day <= CAST(SUBSTR($__timeTo(), 1, 10) AS DATE) ORDER BY 1, 2",
+          "refId": "B"
+        }
+      ],
+      "title": "Page Kinds",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "",
+  "schemaVersion": 39,
+  "tags": [
+    "blog",
+    "analytics",
+    "duckdb"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "utc",
+  "title": "Blog Analytics",
+  "uid": "blog-analytics",
+  "version": 1
+}
