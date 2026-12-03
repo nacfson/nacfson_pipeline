@@ -73,6 +73,27 @@ LOKI_ADDR="http://127.0.0.1:3100" LOKI_ORG_ID="proj" \
   --print-summary
 ```
 
+Run against an mTLS-authenticated Loki endpoint such as OCI `A1-2` (`client_auth_type: RequireAndVerifyClientCert`) using [`mtls_forwarder.py`](./mtls_forwarder.py), or initialize an empty schema-compatible `.duckdb` file before the first refresh:
+
+```bash
+.venv/bin/python analytics/duckdb/refresh.py \
+  --init-empty \
+  --db /var/lib/blog-analytics/analytics.duckdb
+
+.venv/bin/python analytics/duckdb/refresh.py \
+  --loki-url https://10.200.0.12:3100 \
+  --loki-tenant proj \
+  --loki-ca /etc/grafana/tls/ca.crt \
+  --loki-cert /etc/grafana/tls/grafana-a1-1.crt \
+  --loki-key /etc/grafana/tls/grafana-a1-1.key \
+  --db /var/lib/blog-analytics/analytics.duckdb \
+  --print-summary
+```
+
+Environment equivalents (`LOKI_ADDR`, `LOKI_ORG_ID`, `LOKI_CA_FILE`, `LOKI_CERT_FILE`, `LOKI_KEY_FILE`) are also accepted when CLI flags are omitted. Because [`mtls_forwarder.py`](./mtls_forwarder.py) binds strictly to `127.0.0.1:0`, enforces a per-run bearer token (`Authorization: Bearer ...` stripped before upstream forwarding), rejects non-`GET` methods (`405`), and allows only Loki read endpoints (`/ready`, `/loki/api/v1/query_range`, `/loki/api/v1/query`, `/loki/api/v1/labels`, `/loki/api/v1/series`), `prochac/duckdb-loki` `v2.0.0` queries mTLS Loki cleanly with zero plaintext secrets or persistent sockets.
+
+OCI `A1-1` deployment is packaged in [`infra/oci/ansible/roles/grafana/`](../../infra/oci/ansible/roles/grafana/tasks/main.yml), which provisions Grafana (`docker.io/grafana/grafana:12.0.0-ubuntu`), installs the verified DuckDB datasource plugin, provisions `Loki (proj)` / `Loki (quarantine)` / `Loki (ops)` alongside [`duckdb.yml`](../../grafana/provisioning/datasources/duckdb.yml) and [`blog-analytics.json`](../../grafana/dashboards/blog-analytics.json), initializes `/var/lib/blog-analytics/analytics.duckdb`, and runs `blog-analytics-refresh.timer` every `15min` under a hardened systemd unit (`MemoryMax=256M`, `InaccessiblePaths=/etc/grafana/admin-password`).
+
 Key behaviors of `refresh.py`:
 
 * **Adaptive window splitting and fail-loud truncation guard.** Default `--limit` is `2000` to match OCI Loki's `max_entries_limit_per_query: 2000`. If any window returns `>= limit` raw rows, `refresh.py` splits that window in half recursively down to `1 ms`; if a `<= 1 ms` window still hits `limit`, it aborts with `RuntimeError` before modifying the database so truncated counts are never persisted.
@@ -88,7 +109,11 @@ Key behaviors of `refresh.py`:
 4. **glibc Linux requirement.** Upstream plugin releases link against glibc and fail on Alpine (`musl`) containers. Deploy on Debian or Ubuntu hosts/images.
 5. **Grafana 12.4+ `homeDirectory` requirement.** Newer Grafana releases stop forwarding `GF_PATHS_DATA` to plugin subprocesses, so [duckdb.yml](../../grafana/provisioning/datasources/duckdb.yml) sets `jsonData.homeDirectory: "${BLOG_ANALYTICS_DUCKDB_HOME}"` explicitly.
 6. **Binary `format` enum in dashboard queries.** `grafana-plugin-sdk-go` `v0.274.0` defines `sqlutil.Query.Format` as an unsigned integer (`0` for timeseries, `1` for table) with no string unmarshaler, so [blog-analytics.json](../../grafana/dashboards/blog-analytics.json) uses integer `"format": 0` and `"format": 1`.
-7. **Production Loki mTLS and Grafana role gaps (pre-deploy blockers).** `prochac/duckdb-loki` `v2.0.0` supports HTTPS via OpenSSL but does not accept client mTLS certificates yet, while OCI `A1-2` Loki enforces `client_auth_type: RequireAndVerifyClientCert`. Production deployment requires a local mTLS sidecar/forwarder plus creating a new `infra/oci/ansible/roles/grafana/` role (since `infra/oci/ansible/site.yml` currently deploys only `loki`, `vector`, and `error_detector` on `a1-2`) to deploy [duckdb.yml](../../grafana/provisioning/datasources/duckdb.yml) and [blog-analytics.json](../../grafana/dashboards/blog-analytics.json) after explicit operator approval.
+7. **Pre-deploy operator prerequisites (`DEPLOY REQUIRES NINUX'S EXPLICIT OK.`).** `mtls_forwarder.py` and [`infra/oci/ansible/roles/grafana/`](../../infra/oci/ansible/roles/grafana/tasks/main.yml) resolve the Loki mTLS transport and Ansible role wiring. Before live rollout to `a1-1`, the operator still must:
+   - Ensure `/etc/grafana/admin-password` exists on `a1-1` with mode `0400` and owner `472:472` (enforced by fail-loud precheck and `[Unit] AssertPathExists`).
+   - Apply `infra/oci/terraform/network.tf` (allowing `10.200.0.11/32` -> TCP `3100`) if not yet applied in OCI VCN.
+   - Enroll any operator WireGuard peer public key via `python3 scripts/ops/wg-sync.py operator enroll` so `10.201.1.0/28` can reach `10.200.0.11:3000`.
+   - Amend `nacfson_blog/docs/analytics-contract.md` in the `nacfson_blog` repository to reflect the `256 MiB` DuckDB storage-threshold retention cap below.
 
 ## File-size retention policy
 

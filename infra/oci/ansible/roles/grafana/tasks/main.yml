@@ -1,0 +1,326 @@
+- name: Create the grafana group
+  ansible.builtin.group:
+    name: grafana
+    gid: "{{ grafana_uid }}"
+    system: true
+
+- name: Create the grafana user
+  ansible.builtin.user:
+    name: grafana
+    uid: "{{ grafana_uid }}"
+    group: grafana
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Stat Grafana admin password file
+  ansible.builtin.stat:
+    path: "{{ grafana_admin_password_file }}"
+  register: grafana_password_stat
+
+- name: Require host-local Grafana admin password file with 0400 mode owned by 472:472
+  ansible.builtin.assert:
+    that:
+      - grafana_password_stat.stat.exists
+      - grafana_password_stat.stat.isreg
+      - (grafana_password_stat.stat.uid | int) == (grafana_uid | int)
+      - (grafana_password_stat.stat.gid | int) == (grafana_uid | int)
+      - grafana_password_stat.stat.mode == '0400'
+    fail_msg: "Seed {{ grafana_admin_password_file }} (0400, 472:472) on {{ inventory_hostname }} before running site.yml"
+
+- name: Create Grafana config and plugin directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/grafana, owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0755"}
+    - {path: /etc/grafana/provisioning, owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0755"}
+    - {path: /etc/grafana/provisioning/datasources, owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0755"}
+    - {path: /etc/grafana/provisioning/dashboards, owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0755"}
+    - {path: /etc/grafana/dashboards, owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0755"}
+    - {path: "{{ grafana_plugins_dir }}", owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0755"}
+    - {path: "{{ blog_analytics_db_dir }}", owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0750"}
+    - {path: "{{ blog_analytics_app_dir }}", owner: root, group: "{{ grafana_uid }}", mode: "0755"}
+    - {path: "{{ blog_analytics_app_dir }}/.duckdb", owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0755"}
+
+- name: Install Python venv package for blog analytics refresh
+  ansible.builtin.apt:
+    name:
+      - python3-venv
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Copy blog analytics refresh runner modules
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ blog_analytics_app_dir }}/{{ item.dest }}"
+    owner: root
+    group: "{{ grafana_uid }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: "{{ playbook_dir }}/../../../analytics/duckdb/refresh.py", dest: refresh.py, mode: "0750"}
+    - {src: "{{ playbook_dir }}/../../../analytics/duckdb/mtls_forwarder.py", dest: mtls_forwarder.py, mode: "0640"}
+
+- name: Create blog analytics Python virtualenv
+  ansible.builtin.command:
+    argv: [python3, -m, venv, "{{ blog_analytics_app_dir }}/.venv"]
+    creates: "{{ blog_analytics_app_dir }}/.venv/bin/python"
+
+- name: Check installed duckdb Python package version
+  ansible.builtin.command:
+    argv:
+      - "{{ blog_analytics_app_dir }}/.venv/bin/python"
+      - -c
+      - "import importlib.metadata; print(importlib.metadata.version('duckdb'))"
+  register: blog_analytics_duckdb_installed
+  changed_when: false
+  failed_when: false
+
+- name: Install pinned duckdb package into virtualenv
+  ansible.builtin.command:
+    argv:
+      - "{{ blog_analytics_app_dir }}/.venv/bin/pip"
+      - install
+      - "--no-cache-dir"
+      - "duckdb=={{ blog_analytics_duckdb_version }}"
+  when: blog_analytics_duckdb_installed.rc != 0 or (blog_analytics_duckdb_installed.stdout | trim) != blog_analytics_duckdb_version
+  changed_when: true
+
+- name: Check whether DuckDB loki community extension is installed
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - grafana
+      - --
+      - env
+      - "HOME={{ blog_analytics_app_dir }}"
+      - "{{ blog_analytics_app_dir }}/.venv/bin/python"
+      - -c
+      - "import duckdb; c = duckdb.connect(':memory:'); c.execute('LOAD loki;')"
+  register: blog_analytics_loki_ext_check
+  changed_when: false
+  failed_when: false
+
+- name: Pre-install DuckDB loki community extension for grafana user
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - grafana
+      - --
+      - env
+      - "HOME={{ blog_analytics_app_dir }}"
+      - "{{ blog_analytics_app_dir }}/.venv/bin/python"
+      - -c
+      - "import duckdb; c = duckdb.connect(':memory:'); c.execute('INSTALL loki FROM community; LOAD loki;')"
+  when: blog_analytics_loki_ext_check.rc != 0
+  changed_when: true
+
+- name: Initialize empty blog analytics DuckDB database if absent
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - grafana
+      - --
+      - env
+      - "HOME={{ blog_analytics_app_dir }}"
+      - "{{ blog_analytics_app_dir }}/.venv/bin/python"
+      - "{{ blog_analytics_app_dir }}/refresh.py"
+      - --init-empty
+      - --db
+      - "{{ blog_analytics_db_path }}"
+    creates: "{{ blog_analytics_db_path }}"
+
+- name: Download MotherDuck DuckDB Grafana datasource plugin archive
+  ansible.builtin.get_url:
+    url: "{{ grafana_duckdb_plugin_url }}"
+    dest: "/var/cache/grafana-duckdb-plugin-{{ grafana_duckdb_plugin_version }}.zip"
+    checksum: "sha256:{{ grafana_duckdb_plugin_sha256 }}"
+    mode: "0644"
+
+- name: Read installed MotherDuck DuckDB Grafana plugin version marker
+  ansible.builtin.slurp:
+    src: "{{ grafana_plugins_dir }}/{{ grafana_duckdb_plugin_id }}/.installed-version"
+  register: grafana_plugin_marker
+  failed_when: false
+
+- name: Evaluate whether DuckDB Grafana plugin install or upgrade is needed
+  ansible.builtin.set_fact:
+    grafana_plugin_expected_marker: "{{ grafana_duckdb_plugin_version }}-{{ grafana_duckdb_plugin_sha256 }}"
+    grafana_plugin_needs_install: >-
+      {{ not (grafana_plugin_marker.content is defined
+              and (grafana_plugin_marker.content | b64decode | trim) == (grafana_duckdb_plugin_version ~ '-' ~ grafana_duckdb_plugin_sha256)) }}
+
+- name: Install or upgrade MotherDuck DuckDB Grafana datasource plugin
+  when: grafana_plugin_needs_install | bool
+  block:
+    - name: Remove previous DuckDB Grafana datasource plugin directory
+      ansible.builtin.file:
+        path: "{{ grafana_plugins_dir }}/{{ grafana_duckdb_plugin_id }}"
+        state: absent
+      notify: Restart grafana
+
+    - name: Extract MotherDuck DuckDB Grafana datasource plugin
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -m
+          - zipfile
+          - -e
+          - "/var/cache/grafana-duckdb-plugin-{{ grafana_duckdb_plugin_version }}.zip"
+          - "{{ grafana_plugins_dir }}"
+      changed_when: true
+      notify: Restart grafana
+
+    - name: Write DuckDB Grafana datasource plugin version marker
+      ansible.builtin.copy:
+        content: "{{ grafana_plugin_expected_marker }}\n"
+        dest: "{{ grafana_plugins_dir }}/{{ grafana_duckdb_plugin_id }}/.installed-version"
+        owner: "{{ grafana_uid }}"
+        group: "{{ grafana_uid }}"
+        mode: "0644"
+      notify: Restart grafana
+
+- name: Set ownership on DuckDB Grafana datasource plugin directory
+  ansible.builtin.file:
+    path: "{{ grafana_plugins_dir }}/{{ grafana_duckdb_plugin_id }}"
+    state: directory
+    owner: "{{ grafana_uid }}"
+    group: "{{ grafana_uid }}"
+    recurse: true
+
+- name: Find DuckDB Grafana plugin executables
+  ansible.builtin.find:
+    paths: "{{ grafana_plugins_dir }}/{{ grafana_duckdb_plugin_id }}"
+    patterns: "gpx_*"
+  register: grafana_plugin_bins
+
+- name: Mark DuckDB Grafana plugin executables runnable
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: "{{ grafana_uid }}"
+    group: "{{ grafana_uid }}"
+    mode: "0755"
+  loop: "{{ grafana_plugin_bins.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Write Grafana configuration
+  ansible.builtin.template:
+    src: grafana.ini.j2
+    dest: /etc/grafana/grafana.ini
+    owner: "{{ grafana_uid }}"
+    group: "{{ grafana_uid }}"
+    mode: "0640"
+  notify: Restart grafana
+
+- name: Write Grafana Loki datasource provisioning
+  ansible.builtin.template:
+    src: datasources.yaml.j2
+    dest: /etc/grafana/provisioning/datasources/loki.yml
+    owner: "{{ grafana_uid }}"
+    group: "{{ grafana_uid }}"
+    mode: "0640"
+  notify: Restart grafana
+
+- name: Install Grafana DuckDB datasource provisioning
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../../grafana/provisioning/datasources/duckdb.yml"
+    dest: /etc/grafana/provisioning/datasources/duckdb.yml
+    owner: "{{ grafana_uid }}"
+    group: "{{ grafana_uid }}"
+    mode: "0640"
+  notify: Restart grafana
+
+- name: Install Grafana dashboard provider config
+  ansible.builtin.copy:
+    src: dashboards.yaml
+    dest: /etc/grafana/provisioning/dashboards/dashboards.yml
+    owner: "{{ grafana_uid }}"
+    group: "{{ grafana_uid }}"
+    mode: "0644"
+  notify: Restart grafana
+
+- name: Install blog analytics Grafana dashboard
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../../grafana/dashboards/blog-analytics.json"
+    dest: /etc/grafana/dashboards/blog-analytics.json
+    owner: "{{ grafana_uid }}"
+    group: "{{ grafana_uid }}"
+    mode: "0644"
+  notify: Restart grafana
+
+- name: Check whether the Grafana image is cached
+  ansible.builtin.command:
+    argv: [podman, image, exists, "{{ grafana_image }}"]
+  register: grafana_image_present
+  changed_when: false
+  failed_when: false
+
+- name: Pre-pull the Grafana image outside its MemoryMax cgroup
+  ansible.builtin.command:
+    argv: [podman, pull, "{{ grafana_image }}"]
+  when: grafana_image_present.rc != 0
+  changed_when: true
+
+- name: Write the Grafana Quadlet unit
+  ansible.builtin.template:
+    src: grafana.container.j2
+    dest: /etc/containers/systemd/grafana.container
+    mode: "0644"
+  notify:
+    - Reload systemd for Grafana
+    - Restart grafana
+
+- name: Stat current Grafana certificate for change tracking
+  ansible.builtin.stat:
+    path: "{{ grafana_tls_dir }}/{{ grafana_identity }}.crt"
+    checksum_algorithm: sha256
+  register: grafana_cert_stat
+
+- name: Record current Grafana certificate checksum to trigger restart on rotation
+  ansible.builtin.copy:
+    content: "{{ grafana_cert_stat.stat.checksum }}\n"
+    dest: /etc/grafana/cert.sha256
+    owner: "{{ grafana_uid }}"
+    group: "{{ grafana_uid }}"
+    mode: "0640"
+  when: grafana_cert_stat.stat.exists | default(false)
+  notify: Restart grafana
+
+- name: Apply unit changes before starting Grafana
+  ansible.builtin.meta: flush_handlers
+
+- name: Start Grafana
+  ansible.builtin.systemd_service:
+    name: grafana
+    state: started
+
+- name: Install blog analytics refresh systemd service
+  ansible.builtin.template:
+    src: blog-analytics-refresh.service.j2
+    dest: /etc/systemd/system/blog-analytics-refresh.service
+    mode: "0644"
+  notify: Reload systemd for blog analytics refresh
+
+- name: Install blog analytics refresh systemd timer
+  ansible.builtin.template:
+    src: blog-analytics-refresh.timer.j2
+    dest: /etc/systemd/system/blog-analytics-refresh.timer
+    mode: "0644"
+  notify: Reload systemd for blog analytics refresh
+
+- name: Flush systemd unit reloads before enabling blog analytics timer
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start blog analytics refresh timer
+  ansible.builtin.systemd_service:
+    name: blog-analytics-refresh.timer
+    enabled: true
+    state: started

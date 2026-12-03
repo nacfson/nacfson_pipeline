@@ -1,0 +1,36 @@
+[Unit]
+Description=Private Grafana observability and blog analytics UI
+Wants=network-online.target
+After=network-online.target
+AssertPathExists={{ grafana_admin_password_file }}
+
+[Container]
+Image={{ grafana_image }}
+ContainerName=grafana
+Network=host
+User={{ grafana_uid }}
+Group={{ grafana_uid }}
+ReadOnly=true
+Tmpfs=/tmp:rw,size=64m
+Tmpfs=/var/lib/grafana:rw,size=128m
+Volume=/etc/grafana:/etc/grafana:ro
+Volume={{ grafana_tls_dir }}:{{ grafana_tls_dir }}:ro
+Volume={{ grafana_admin_password_file }}:/run/secrets/admin_password:ro
+Volume={{ grafana_plugins_dir }}:/var/lib/grafana/plugins:ro
+Volume={{ blog_analytics_db_dir }}:{{ blog_analytics_db_dir }}:ro
+Environment=GF_PATHS_CONFIG=/etc/grafana/grafana.ini
+Environment=GF_PATHS_PLUGINS=/var/lib/grafana/plugins
+Environment=GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS={{ grafana_duckdb_plugin_id }}
+Environment=GF_SECURITY_ADMIN_USER={{ grafana_admin_user }}
+Environment=GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/admin_password
+Environment=BLOG_ANALYTICS_DUCKDB_PATH={{ blog_analytics_db_path }}
+Environment=BLOG_ANALYTICS_DUCKDB_HOME=/var/lib/grafana/duckdb-home
+
+[Service]
+Restart=always
+MemoryMax={{ grafana_memory_max }}
+OOMScoreAdjust=600
+CPUWeight=100
+
+[Install]
+WantedBy=multi-user.target

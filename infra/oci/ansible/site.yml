@@ -54,6 +54,13 @@
     - role: vector
     - role: error_detector
 
+- name: Deploy private Grafana and blog analytics on A1-1
+  hosts: a1-1
+  any_errors_fatal: true
+  become: true
+  roles:
+    - role: grafana
+
 - name: Record cluster build and applied commit
   hosts: controllers:brokers
   become: true

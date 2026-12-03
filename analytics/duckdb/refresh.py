@@ -77,6 +77,22 @@ def load_mock_loki_module():
     return module
 
 
+def load_mtls_forwarder_module():
+    module_name = "blog_analytics_mtls_forwarder"
+    if module_name in sys.modules:
+        return sys.modules[module_name]
+    forwarder_path = Path(__file__).resolve().with_name("mtls_forwarder.py")
+    if not forwarder_path.is_file():
+        raise RuntimeError(f"Loki mTLS forwarder module not found at {forwarder_path}")
+    spec = importlib.util.spec_from_file_location(module_name, forwarder_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Failed to load Loki mTLS forwarder module from {forwarder_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def validate_days(days: list[str]) -> None:
     for day_str in days:
         if not DAY_RE.match(day_str):
@@ -110,22 +126,27 @@ def configure_live_loki_secret(
     con: duckdb.DuckDBPyConnection,
     loki_url: str,
     loki_tenant: str | None,
+    token_override: str | None = None,
 ) -> None:
     clauses = ["TYPE loki", "PROVIDER config", "ENDPOINT ?"]
     params: list[object] = [loki_url]
     if loki_tenant:
         clauses.append("TENANT ?")
         params.append(loki_tenant)
-    token = os.environ.get("LOKI_BEARER_TOKEN", "")
-    if token:
+    if token_override is not None:
         clauses.append("TOKEN ?")
-        params.append(token)
-    username = os.environ.get("LOKI_USERNAME", "")
-    password = os.environ.get("LOKI_PASSWORD", "")
-    if username and password:
-        clauses.append("USERNAME ?")
-        clauses.append("PASSWORD ?")
-        params.extend([username, password])
+        params.append(token_override)
+    else:
+        token = os.environ.get("LOKI_BEARER_TOKEN", "")
+        if token:
+            clauses.append("TOKEN ?")
+            params.append(token)
+        username = os.environ.get("LOKI_USERNAME", "")
+        password = os.environ.get("LOKI_PASSWORD", "")
+        if username and password:
+            clauses.append("USERNAME ?")
+            clauses.append("PASSWORD ?")
+            params.extend([username, password])
     con.execute(f"CREATE OR REPLACE SECRET loki_live ({', '.join(clauses)});", params)
 
 
@@ -544,6 +565,48 @@ def write_daily_rollups(
         )
 
 
+def init_empty_db(db_path: Path, storage_version: str) -> RefreshSummary:
+    db_wal = Path(f"{db_path}.wal")
+    if db_path.is_symlink() or db_wal.is_symlink():
+        raise RuntimeError(f"Refusing to read or write symlinked database path: {db_path}")
+    with db_exclusive_lock(db_path):
+        if db_path.exists():
+            return RefreshSummary(
+                days_requested=[],
+                days_refreshed=[],
+                days_skipped_empty=[],
+                days_pruned=[],
+                rows_written=0,
+                db_bytes=db_path.stat().st_size,
+                storage_version=storage_version,
+            )
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=f".{db_path.name}.init.", dir=db_path.parent) as stage_dir:
+            tmp_path = Path(stage_dir) / "staging.duckdb"
+            con = duckdb.connect(
+                str(tmp_path),
+                config={"storage_compatibility_version": storage_version},
+            )
+            try:
+                con.execute("SET TimeZone = 'UTC';")
+                con.execute(CREATE_DAILY_TABLE_SQL)
+                con.execute("CHECKPOINT;")
+            finally:
+                con.close()
+            assert_no_wal(tmp_path)
+            unlink_if_exists(db_wal)
+            os.replace(tmp_path, db_path)
+        return RefreshSummary(
+            days_requested=[],
+            days_refreshed=[],
+            days_skipped_empty=[],
+            days_pruned=[],
+            rows_written=0,
+            db_bytes=db_path.stat().st_size,
+            storage_version=storage_version,
+        )
+
+
 def default_live_days() -> list[str]:
     today = dt.datetime.now(dt.timezone.utc).date()
     yesterday = today - dt.timedelta(days=1)
@@ -562,9 +625,24 @@ def run_refresh(
     storage_version: str,
     max_bytes: int,
     allow_empty_overwrite: bool,
+    loki_ca: Path | None = None,
+    loki_cert: Path | None = None,
+    loki_key: Path | None = None,
+    init_empty: bool = False,
 ) -> RefreshSummary:
     validate_refresh_params(days, limit, spillover_minutes, max_bytes)
+    mtls_paths = (loki_ca, loki_cert, loki_key)
+    has_any_mtls = any(p is not None for p in mtls_paths)
+    has_all_mtls = all(p is not None for p in mtls_paths)
+    if has_any_mtls and not has_all_mtls:
+        raise ValueError("Provide all three mTLS paths: --loki-ca, --loki-cert, and --loki-key")
+    if init_empty:
+        if fixture_path is not None or days or has_any_mtls:
+            raise ValueError("--init-empty cannot be combined with --fixture, --day, or Loki mTLS flags")
+        return init_empty_db(db_path=db_path, storage_version=storage_version)
     if fixture_path is not None:
+        if has_any_mtls:
+            raise ValueError("--fixture cannot be combined with --loki-ca, --loki-cert, or --loki-key")
         mock_loki = load_mock_loki_module()
         records = mock_loki.load_fixture_records(fixture_path)
         target_days = sorted(set(days)) if days else mock_loki.infer_days_from_fixture(records)
@@ -586,6 +664,24 @@ def run_refresh(
     if not resolved_url:
         raise ValueError("Provide --loki-url, set LOKI_ADDR, or pass --fixture")
     target_days = sorted(set(days)) if days else default_live_days()
+    if has_all_mtls:
+        assert loki_ca is not None and loki_cert is not None and loki_key is not None
+        forwarder = load_mtls_forwarder_module()
+        with forwarder.run_mtls_forwarder(resolved_url, loki_ca, loki_cert, loki_key) as (proxy_url, proxy_token):
+            return execute_against_loki(
+                db_path=db_path,
+                days=target_days,
+                loki_url=proxy_url,
+                loki_tenant=loki_tenant,
+                selector=selector,
+                limit=limit,
+                spillover_minutes=spillover_minutes,
+                storage_version=storage_version,
+                max_bytes=max_bytes,
+                allow_empty_overwrite=allow_empty_overwrite,
+                allow_env_auth=True,
+                token_override=proxy_token,
+            )
     return execute_against_loki(
         db_path=db_path,
         days=target_days,
@@ -613,6 +709,7 @@ def execute_against_loki(
     max_bytes: int,
     allow_empty_overwrite: bool,
     allow_env_auth: bool = True,
+    token_override: str | None = None,
 ) -> RefreshSummary:
     validate_refresh_params(days, limit, spillover_minutes, max_bytes)
     with db_exclusive_lock(db_path):
@@ -622,7 +719,12 @@ def execute_against_loki(
             loki_con.execute("SET TimeZone = 'UTC';")
             ensure_loki_loaded(loki_con)
             if allow_env_auth:
-                configure_live_loki_secret(loki_con, loki_url, loki_tenant)
+                configure_live_loki_secret(
+                    loki_con,
+                    loki_url,
+                    loki_tenant,
+                    token_override=token_override,
+                )
             for day_str in days:
                 day_rollups[day_str] = query_day_rollup_rows(
                     con=loki_con,
@@ -677,6 +779,26 @@ def build_parser() -> argparse.ArgumentParser:
         "--loki-tenant",
         default=os.environ.get("LOKI_ORG_ID") or "proj",
         help="X-Scope-OrgID tenant sent to Loki (default: $LOKI_ORG_ID or proj).",
+    )
+    parser.add_argument(
+        "--loki-ca",
+        default=os.environ.get("LOKI_CA_FILE") or None,
+        help="CA certificate file for verifying upstream Loki HTTPS server.",
+    )
+    parser.add_argument(
+        "--loki-cert",
+        default=os.environ.get("LOKI_CERT_FILE") or None,
+        help="Client certificate file for upstream Loki mTLS authentication.",
+    )
+    parser.add_argument(
+        "--loki-key",
+        default=os.environ.get("LOKI_KEY_FILE") or None,
+        help="Client private key file for upstream Loki mTLS authentication.",
+    )
+    parser.add_argument(
+        "--init-empty",
+        action="store_true",
+        help="Create an empty schema-compatible DuckDB database if missing and exit.",
     )
     parser.add_argument(
         "--selector",
@@ -736,6 +858,10 @@ def main(argv: list[str] | None = None) -> int:
         storage_version=args.storage_version,
         max_bytes=args.max_bytes,
         allow_empty_overwrite=args.allow_empty_overwrite,
+        loki_ca=Path(args.loki_ca) if args.loki_ca else None,
+        loki_cert=Path(args.loki_cert) if args.loki_cert else None,
+        loki_key=Path(args.loki_key) if args.loki_key else None,
+        init_empty=args.init_empty,
     )
     if args.print_summary:
         print(

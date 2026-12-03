@@ -16,6 +16,7 @@
         renew_vector: "{{ ('vector-' ~ inventory_hostname) in (certs_renewed_identities | default([])) }}"
         renew_error_detector: "{{ ('error-detector-' ~ inventory_hostname) in (certs_renewed_identities | default([])) }}"
         renew_loki: "{{ ('loki-' ~ inventory_hostname) in (certs_renewed_identities | default([])) }}"
+        renew_grafana: "{{ ('grafana-' ~ inventory_hostname) in (certs_renewed_identities | default([])) }}"
 
     - name: Check which Quadlet service units are installed
       ansible.builtin.stat:
@@ -25,6 +26,7 @@
         - vector
         - error-detector
         - loki
+        - grafana
       register: renew_obs_units
 
     - name: Map installed Quadlet units by name
@@ -81,6 +83,28 @@
         name: loki
         state: restarted
       when: renew_loki | bool and (renew_obs_installed['loki'] | default(false))
+
+    - name: Stat renewed Grafana certificate for checksum tracking
+      ansible.builtin.stat:
+        path: "/etc/grafana/tls/grafana-{{ inventory_hostname }}.crt"
+        checksum_algorithm: sha256
+      register: renew_grafana_cert_stat
+      when: renew_grafana | bool and (renew_obs_installed['grafana'] | default(false))
+
+    - name: Record renewed Grafana certificate checksum
+      ansible.builtin.copy:
+        content: "{{ renew_grafana_cert_stat.stat.checksum }}\n"
+        dest: /etc/grafana/cert.sha256
+        owner: "472"
+        group: "472"
+        mode: "0640"
+      when: renew_grafana | bool and (renew_obs_installed['grafana'] | default(false)) and (renew_grafana_cert_stat.stat.exists | default(false))
+
+    - name: Restart Grafana on renewal
+      ansible.builtin.systemd_service:
+        name: grafana
+        state: restarted
+      when: renew_grafana | bool and (renew_obs_installed['grafana'] | default(false))
 
     - name: Wait for full replication after a Kafka restart
       ansible.builtin.include_tasks: tasks/wait-healthy.yml

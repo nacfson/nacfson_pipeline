@@ -1,0 +1,12 @@
+- name: Reload systemd for Grafana
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Restart grafana
+  ansible.builtin.systemd_service:
+    name: grafana
+    state: restarted
+
+- name: Reload systemd for blog analytics refresh
+  ansible.builtin.systemd_service:
+    daemon_reload: true

@@ -358,10 +358,25 @@ If a key leaks, treat it as a compromise of all four Kafka VMs. The runner's OCI
 ## Spec 014 handoff
 
 - **Disk**: each A1 VM has about 14 GB left for Spec 014 after the OS, Kafka's 20 GB budget, and 20% free space (research R12). The micro VMs have nothing to spare.
-- **Memory**: per research R16, A1-2 carries headless Loki (`MemoryMax=1800M`), Vector (`256M`) and error-detector (`96M`) inside the 3 GB reservation; A1-1 stays idle until the Grafana follow-up. Kafka's own `MemoryMin` equals its `MemoryMax`, so it cannot be squeezed.
+- **Memory**: per research R16, A1-2 carries headless Loki (`MemoryMax=1800M`), Vector (`256M`) and error-detector (`96M`) inside the 3 GB reservation; A1-1 runs private Grafana (`512M`, `roles/grafana`) plus the periodic `blog-analytics-refresh.timer` (`MemoryMax=256M`, every `15min`) updating `/var/lib/blog-analytics/analytics.duckdb` via `analytics/duckdb/mtls_forwarder.py`. Kafka's own `MemoryMin` equals its `MemoryMax`, so it cannot be squeezed.
 - **CPU and OOM**: Spec 014 units must set `OOMScoreAdjust` of 500 or more and `CPUWeight=100`; Kafka has `-900` and `1000`.
 - **Consumer identities**: add each consumer to `identities` in `infra/kafka/cluster.yaml` with read-only grants, `key_location` on its VM or in-cluster Secret. `kafka-declarations.py check` and the `kafka_declared` module do the rest.
 - **Kafka client**: `services/error-pipeline/internal/kafkaclient` (franz-go) is shared; `error-detector` now reads `logs.proj.*` directly from Kafka through `internal/kafka` and no longer uses VictoriaLogs.
+
+### Private Grafana & Blog Analytics on A1-1
+
+DEPLOY REQUIRES NINUX'S EXPLICIT OK. Before running `site.yml` to bring up `grafana.service` and `blog-analytics-refresh.timer` on `a1-1`:
+
+1. Confirm `infra/oci/terraform/network.tf` (`10.200.0.11/32` -> TCP `3100` on `oci_core_security_list.kafka`) has been applied via a reviewed `terraform plan` / `terraform apply`.
+2. Seed `/etc/grafana/admin-password` on `a1-1` (`sudo install -d -m 0755 /etc/grafana` if needed, write password to `/etc/grafana/admin-password`, `sudo chown 472:472 /etc/grafana/admin-password`, `sudo chmod 0400 /etc/grafana/admin-password`). `roles/grafana` fails loudly if that file or ownership/mode is missing.
+3. Enroll at least one operator WireGuard public key in `infra/wireguard/peers.yaml` via `python3 scripts/ops/wg-sync.py operator enroll --name <device> ...` and merge before `site.yml` so `a1-1` `wg0` and `nftables` admit `10.201.1.0/28` to `10.200.0.11:3000` (while keeping `:9092`, `:9093`, and `:22` dropped).
+4. Note the separate `nacfson_blog/docs/analytics-contract.md` doc update (replacing the 30-day retention note with the `256 MiB` DuckDB storage cap described in `analytics/duckdb/README.md`).
+
+Post-deploy smoke checks (run by the operator after `site.yml` converges):
+
+- On `a1-1`: confirm `systemctl status grafana.service blog-analytics-refresh.timer`, and test `sudo systemctl start blog-analytics-refresh.service` + `journalctl -u blog-analytics-refresh.service -n 20`.
+- From `a1-1`: verify `curl -sS https://10.200.0.12:3100/ready` without client certs fails TLS handshake, while using `/etc/grafana/tls/ca.crt`, `grafana-a1-1.crt`, and `grafana-a1-1.key` returns HTTP `200`.
+- Over the operator WireGuard tunnel: verify `http://10.200.0.11:3000/api/health` returns HTTP `200`, sign in, inspect the **Blog Analytics** dashboard and Loki datasources, and confirm `nc -zv -w3 10.200.0.11 9092` and `:22` time out / drop.
 
 ## Moving Kafka into GKE (FR-025 point 6)
 

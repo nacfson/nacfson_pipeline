@@ -320,7 +320,7 @@ Any manual deployment outside the authorized break-glass workflow is strictly bl
 
 ---
 
-## 15. Project Log History & Headless OCI Observability (`local-k3s` VictoriaLogs, `gke` Kafka Sink, OCI `A1-2` Loki & `#errors`)
+## 15. Project Log History & OCI Observability (`local-k3s` VictoriaLogs, `gke` Kafka Sink, OCI `A1-1`/`A1-2` Loki, Grafana & `#errors`)
 
 Stored history covers `proj-*` stdout and stderr only; platform namespaces remain live-only (`kubectl logs` or Headlamp).
 
@@ -329,21 +329,13 @@ Stored history covers `proj-*` stdout and stderr only; platform namespaces remai
 Across both `local-k3s` and `gke`, `DaemonSet/fluent-bit` replaces the retired single-node `fluent-bit-state` RWO PVC with per-node `hostPath` `/var/lib/fluent-bit-state` (`type: DirectoryOrCreate`, mounted `readOnly: false` at `/state` per Constitution Amendment `2.3.0`):
 - `/state/tail.db` (SQLite WAL) checkpoints byte offsets per `/var/log/pods` file on the same node disk.
 - `/state/chunks` persists in-flight multiline, `rewrite_tag`, and output chunks to disk, strictly capped at `256 MiB` per node (`256M` single HTTP sink on `local-k3s`; `192M` `logs.proj.valid` + `64M` `logs.proj.quarantine` on `gke` `[OUTPUT] kafka` to OCI WireGuard brokers `10.200.0.11..13:9092`).
-- On `gke`, in-cluster `StatefulSet/victorialogs`, `Deployment/error-detector`, `PVC/error-detector-state`, `ServiceAccount/error-detector`, and `NetworkPolicy/error-detector-egress` are deleted (reclaiming `25m / 64 MiB` on GKE and freeing a `318m / 783 MiB` per-project budget). Headless OCI `A1-2` (`10.200.0.12`) runs `loki.service` (`127.0.0.1:3100` mTLS, `10 GiB` loopback ext4 `/var/lib/loki.img` at `/var/lib/loki`, 14d retention, no Grafana web UI), `vector.service` (consuming `logs.proj.*` and `ops.platform.*` into Loki), and `error-detector.service` (consuming `logs.proj.*` and emitting `#errors` alerts to `alerts.errors` with `GRAFANA_BASE_URL` unset). GKE `ops-relay` consumes `alerts.errors` (`ALERTS_ERRORS_TOPIC=alerts.errors`) and posts to Discord `#errors` via `vault-notify-proxy` (`NOTIFY_GRANTS` includes `errors:observability:ops-relay` alongside `kafka:observability:ops-relay`).
+- On `gke`, in-cluster `StatefulSet/victorialogs`, `Deployment/error-detector`, `PVC/error-detector-state`, `ServiceAccount/error-detector`, and `NetworkPolicy/error-detector-egress` are deleted (reclaiming `25m / 64 MiB` on GKE and freeing a `318m / 783 MiB` per-project budget). OCI `A1-2` (`10.200.0.12`) runs `loki.service` (`0.0.0.0:3100` mTLS restricted by `nftables` to loopback and `10.200.0.11/32`, `10 GiB` loopback ext4 `/var/lib/loki.img` at `/var/lib/loki`, 14d retention), `vector.service` (consuming `logs.proj.*` and `ops.platform.*` into Loki), and `error-detector.service` (consuming `logs.proj.*` and emitting `#errors` alerts to `alerts.errors` with `GRAFANA_BASE_URL` unset). OCI `A1-1` (`10.200.0.11`) runs private `grafana.service` (`docker.io/grafana/grafana:12.0.0-ubuntu`, `512M` cap, `/etc/grafana/admin-password` `0400`/`472:472`, `obs_ui` WireGuard `10.201.1.0/28` -> `10.200.0.11:3000`) plus `blog-analytics-refresh.timer` (`15min`, `MemoryMax=256M`, querying `A1-2` Loki over mTLS via `analytics/duckdb/mtls_forwarder.py`). GKE `ops-relay` consumes `alerts.errors` (`ALERTS_ERRORS_TOPIC=alerts.errors`) and posts to Discord `#errors` via `vault-notify-proxy` (`NOTIFY_GRANTS` includes `errors:observability:ops-relay` alongside `kafka:observability:ops-relay`).
 
-### Headless OCI `A1-2` Observability Verification & Recovery
+### OCI `A1-1` / `A1-2` Observability Verification & Recovery
 
-1. **Pre-rollout `__consumer_offsets` check**: before deploying `vector` or `error-detector` on `a1-2`, confirm `__consumer_offsets` reports exactly `PartitionCount: 3` (not Kafka's unpinned default of 50) with RF=3, so consumer-group commits spread across brokers and the 20 GiB disk budget holds.
-2. **Loopback disk & mTLS query on `A1-2`**: verify `/var/lib/loki` is mounted from `/var/lib/loki.img` (`findmnt /var/lib/loki` and `ops-sample.sh` `loki.disk.free_ratio` / `loki.disk.ok`), then query Loki directly over loopback mTLS (`127.0.0.1:3100`, no Grafana UI):
-   ```bash
-   sudo curl -fsS --cacert /etc/loki/tls/ca.crt \
-     --cert /etc/loki/tls/loki-a1-2.crt --key /etc/loki/tls/loki-a1-2.key \
-     -H 'X-Scope-OrgID: proj' \
-     --get --data-urlencode 'query={topic="logs.proj.valid"}' \
-     'https://127.0.0.1:3100/loki/api/v1/query_range'
-   ```
-   Use `-H 'X-Scope-OrgID: ops'` for `ops.platform.*` metrics/events or `quarantine` for quarantined records.
-3. **Scoped cert renewal & post-`replace-controller.yml` recovery**: `ops-certs.sh` scans both `/etc/kafka/tls/*.crt` and `/etc/loki/tls/*.crt`, and `renew-certs.yml` restarts only units whose identity certificates rotated (`vector`, `loki`, `error-detector` do not restart `kafka.service`). After running `infra/oci/ansible/replace-controller.yml`, re-run `infra/oci/ansible/site.yml` to re-converge `a1-2` observability units, TLS copies, and `/etc/nacfson/applied-commit`.
+1. **Pre-rollout `__consumer_offsets`, VCN & `/etc/grafana/admin-password` checks**: before deploying `vector` or `error-detector` on `a1-2`, confirm `__consumer_offsets` reports exactly `PartitionCount: 3` (not Kafka's unpinned default of 50) with RF=3, so consumer-group commits spread across brokers and the 20 GiB disk budget holds. Before deploying `grafana` on `a1-1` (`DEPLOY REQUIRES NINUX'S EXPLICIT OK.`), ensure `infra/oci/terraform/network.tf` (`10.200.0.11/32` -> TCP `3100`) is applied, `/etc/grafana/admin-password` exists on `a1-1` (`0400`, owned `472:472`), and operator WireGuard peers are enrolled via `scripts/ops/wg-sync.py`.
+2. **Loopback disk, mTLS Loki & `A1-1` Grafana/DuckDB checks**: verify `/var/lib/loki` is mounted from `/var/lib/loki.img` (`findmnt /var/lib/loki` and `ops-sample.sh` `loki.disk.free_ratio` / `loki.disk.ok`), verify `10.200.0.12:3100` mTLS (`https://10.200.0.12:3100/ready`) from `a1-1` using `/etc/grafana/tls/{ca.crt,grafana-a1-1.crt,grafana-a1-1.key}`, check `systemctl status grafana.service blog-analytics-refresh.timer` on `a1-1`, and verify `http://10.200.0.11:3000/api/health` over operator WireGuard (`10.201.1.0/28`).
+3. **Scoped cert renewal & post-`replace-controller.yml` recovery**: `ops-certs.sh` scans `/etc/kafka/tls/*.crt`, `/etc/loki/tls/*.crt`, and `/etc/grafana/tls/*.crt`, and `renew-certs.yml` restarts only units whose identity certificates rotated (`vector`, `loki`, `error-detector`, `grafana` do not restart `kafka.service`). After running `infra/oci/ansible/replace-controller.yml`, reseed `/etc/grafana/admin-password` (`0400`, `472:472`) on `a1-1` if replaced and re-run `infra/oci/ansible/site.yml` to re-converge observability units, TLS copies, and `/etc/nacfson/applied-commit`.
 4. **Offline headless end-to-end rehearsal**:
    ```bash
    ./scripts/ops/kafka-rehearsal.sh up --with-observability

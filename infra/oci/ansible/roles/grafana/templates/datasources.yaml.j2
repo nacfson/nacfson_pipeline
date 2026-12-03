@@ -1,0 +1,56 @@
+apiVersion: 1
+
+datasources:
+  - name: Loki (proj)
+    type: loki
+    uid: loki-proj
+    access: proxy
+    url: "{{ grafana_loki_url }}"
+    isDefault: true
+    editable: false
+    jsonData:
+      httpHeaderName1: X-Scope-OrgID
+      tlsAuth: true
+      tlsAuthWithCACert: true
+      tlsSkipVerify: false
+    secureJsonData:
+      httpHeaderValue1: proj
+      tlsCACert: "{{ '$__file{' ~ grafana_tls_dir ~ '/ca.crt}' }}"
+      tlsClientCert: "{{ '$__file{' ~ grafana_tls_dir ~ '/' ~ grafana_identity ~ '.crt}' }}"
+      tlsClientKey: "{{ '$__file{' ~ grafana_tls_dir ~ '/' ~ grafana_identity ~ '.key}' }}"
+
+  - name: Loki (quarantine)
+    type: loki
+    uid: loki-quarantine
+    access: proxy
+    url: "{{ grafana_loki_url }}"
+    isDefault: false
+    editable: false
+    jsonData:
+      httpHeaderName1: X-Scope-OrgID
+      tlsAuth: true
+      tlsAuthWithCACert: true
+      tlsSkipVerify: false
+    secureJsonData:
+      httpHeaderValue1: quarantine
+      tlsCACert: "{{ '$__file{' ~ grafana_tls_dir ~ '/ca.crt}' }}"
+      tlsClientCert: "{{ '$__file{' ~ grafana_tls_dir ~ '/' ~ grafana_identity ~ '.crt}' }}"
+      tlsClientKey: "{{ '$__file{' ~ grafana_tls_dir ~ '/' ~ grafana_identity ~ '.key}' }}"
+
+  - name: Loki (ops)
+    type: loki
+    uid: loki-ops
+    access: proxy
+    url: "{{ grafana_loki_url }}"
+    isDefault: false
+    editable: false
+    jsonData:
+      httpHeaderName1: X-Scope-OrgID
+      tlsAuth: true
+      tlsAuthWithCACert: true
+      tlsSkipVerify: false
+    secureJsonData:
+      httpHeaderValue1: ops
+      tlsCACert: "{{ '$__file{' ~ grafana_tls_dir ~ '/ca.crt}' }}"
+      tlsClientCert: "{{ '$__file{' ~ grafana_tls_dir ~ '/' ~ grafana_identity ~ '.crt}' }}"
+      tlsClientKey: "{{ '$__file{' ~ grafana_tls_dir ~ '/' ~ grafana_identity ~ '.key}' }}"

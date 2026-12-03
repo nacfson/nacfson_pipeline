@@ -14,6 +14,9 @@ table inet nacfson {
 {% endfor %}
 		iifname "wg0" drop
 		ip saddr {{ kafka_vcn_cidr }} tcp dport { 22, {{ kafka_client_port }}, {{ kafka_controller_port }} } accept
+{% if inventory_hostname == 'a1-2' %}
+		ip saddr 10.200.0.11/32 ip daddr {{ ansible_host }} tcp dport {{ loki_http_port | default(3100) }} accept
+{% endif %}
 {% if inventory_hostname in groups['brokers'] %}
 		udp dport {{ wireguard_port }} accept
 {% endif %}

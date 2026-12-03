@@ -176,6 +176,64 @@ class SamplerTests(unittest.TestCase):
                 text=True,
             )
 
+    def test_cert_sampler_scans_grafana_dir_and_tolerates_missing(self):
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            kafka_tls = tmp / "kafka-tls"
+            loki_tls = tmp / "loki-tls"
+            grafana_tls = tmp / "grafana-tls"
+            kafka_tls.mkdir()
+            loki_tls.mkdir()
+            grafana_tls.mkdir()
+            for directory, name, days in (
+                (kafka_tls, "broker-1", 60),
+                (grafana_tls, "grafana-a1-1", 4),
+            ):
+                subprocess.run(
+                    [
+                        "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                        "-nodes", "-days", str(days),
+                        "-keyout", str(directory / f"{name}.key"),
+                        "-out", str(directory / f"{name}.crt"),
+                        "-subj", f"/CN={name}",
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+            (grafana_tls / "ca.crt").write_text((kafka_tls / "broker-1.crt").read_text(encoding="utf-8"), encoding="utf-8")
+
+            env = {
+                **os.environ,
+                "OPS_VM": "a1-1",
+                "OPS_SAMPLES": str(tmp / "samples"),
+                "OPS_STATE": str(tmp / "state"),
+                "OPS_TLS_DIR": str(kafka_tls),
+                "OPS_LOKI_TLS_DIR": str(loki_tls),
+                "OPS_GRAFANA_TLS_DIR": str(grafana_tls),
+            }
+            subprocess.run(["sh", str(CERT_SAMPLER)], env=env, check=True, capture_output=True, text=True)
+            events = [
+                json.loads(line)
+                for line in (tmp / "samples" / "events.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0]["kind"], "cert.expiring")
+            self.assertEqual(events[0]["subject"], "cert/a1-1/grafana-a1-1")
+            metrics = [
+                json.loads(line)
+                for line in (tmp / "samples" / "metrics.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(metrics[0]["metric"], "cert.days_left.min")
+            self.assertLessEqual(metrics[0]["value"], 4)
+
+            subprocess.run(
+                ["sh", str(CERT_SAMPLER)],
+                env={**env, "OPS_GRAFANA_TLS_DIR": str(tmp / "missing-grafana-tls")},
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

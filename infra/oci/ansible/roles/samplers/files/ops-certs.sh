@@ -6,12 +6,13 @@ OUT=${OPS_SAMPLES:-/var/lib/ops-agent/samples}
 STATE=${OPS_STATE:-/var/lib/ops-agent/state}
 TLS=${OPS_TLS_DIR:-/etc/kafka/tls}
 LOKI_TLS=${OPS_LOKI_TLS_DIR:-/etc/loki/tls}
+GRAFANA_TLS=${OPS_GRAFANA_TLS_DIR:-/etc/grafana/tls}
 WARN_DAYS=${OPS_CERT_WARN_DAYS:-14}
 
 mkdir -p "$OUT" "$STATE"
 now=$(date +%s)
 min=""
-for dir in "$TLS" "$LOKI_TLS"; do
+for dir in "$TLS" "$LOKI_TLS" "$GRAFANA_TLS"; do
 	if [ -z "$dir" ] || [ ! -d "$dir" ]; then
 		continue
 	fi

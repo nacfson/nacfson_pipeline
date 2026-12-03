@@ -119,6 +119,7 @@ class WireGuardDeclarationsTests(unittest.TestCase):
                 DECL.load_and_validate(root)
 
             doc = yaml.safe_load((REPO_ROOT / DECL.DECLARATIONS).read_text(encoding="utf-8"))
+            doc["brokers"][0]["roles"] = ["kafka"]
             doc["brokers"][1]["roles"] = ["kafka", "obs_ui"]
             doc["operators"] = [{"name": "laptop", "address": "10.201.0.5/32", "public_key": fake_wg_key(55)}]
             peers_path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
@@ -131,6 +132,7 @@ class WireGuardDeclarationsTests(unittest.TestCase):
             copy_minimal_repo(root)
             peers_path = root / DECL.DECLARATIONS
             doc = yaml.safe_load(peers_path.read_text(encoding="utf-8"))
+            doc["brokers"][0]["roles"] = ["kafka"]
             doc["brokers"][1]["roles"] = ["kafka", "obs_ui"]
             doc["operators"] = [{"name": "laptop", "address": "10.201.1.1/32", "public_key": fake_wg_key(42)}]
             peers_path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
