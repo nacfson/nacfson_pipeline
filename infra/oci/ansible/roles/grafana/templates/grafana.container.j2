@@ -17,13 +17,13 @@ Volume=/etc/grafana:/etc/grafana:ro
 Volume={{ grafana_tls_dir }}:{{ grafana_tls_dir }}:ro
 Volume={{ grafana_admin_password_file }}:/run/secrets/admin_password:ro
 Volume={{ grafana_plugins_dir }}:/var/lib/grafana/plugins:ro
-Volume={{ blog_analytics_db_dir }}:{{ blog_analytics_db_dir }}:ro
+Volume={{ grafana_blog_analytics_db_dir }}:{{ grafana_blog_analytics_db_dir }}:ro
 Environment=GF_PATHS_CONFIG=/etc/grafana/grafana.ini
 Environment=GF_PATHS_PLUGINS=/var/lib/grafana/plugins
 Environment=GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS={{ grafana_duckdb_plugin_id }}
 Environment=GF_SECURITY_ADMIN_USER={{ grafana_admin_user }}
 Environment=GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/admin_password
-Environment=BLOG_ANALYTICS_DUCKDB_PATH={{ blog_analytics_db_path }}
+Environment=BLOG_ANALYTICS_DUCKDB_PATH={{ grafana_blog_analytics_db_path }}
 Environment=BLOG_ANALYTICS_DUCKDB_HOME=/var/lib/grafana/duckdb-home
 
 [Service]

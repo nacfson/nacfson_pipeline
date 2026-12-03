@@ -42,9 +42,9 @@
     - {path: /etc/grafana/provisioning/dashboards, owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0755"}
     - {path: /etc/grafana/dashboards, owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0755"}
     - {path: "{{ grafana_plugins_dir }}", owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0755"}
-    - {path: "{{ blog_analytics_db_dir }}", owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0750"}
-    - {path: "{{ blog_analytics_app_dir }}", owner: root, group: "{{ grafana_uid }}", mode: "0755"}
-    - {path: "{{ blog_analytics_app_dir }}/.duckdb", owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0755"}
+    - {path: "{{ grafana_blog_analytics_db_dir }}", owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0750"}
+    - {path: "{{ grafana_blog_analytics_app_dir }}", owner: root, group: "{{ grafana_uid }}", mode: "0755"}
+    - {path: "{{ grafana_blog_analytics_app_dir }}/.duckdb", owner: "{{ grafana_uid }}", group: "{{ grafana_uid }}", mode: "0755"}
 
 - name: Install Python venv package for blog analytics refresh
   ansible.builtin.apt:
@@ -57,7 +57,7 @@
 - name: Copy blog analytics refresh runner modules
   ansible.builtin.copy:
     src: "{{ item.src }}"
-    dest: "{{ blog_analytics_app_dir }}/{{ item.dest }}"
+    dest: "{{ grafana_blog_analytics_app_dir }}/{{ item.dest }}"
     owner: root
     group: "{{ grafana_uid }}"
     mode: "{{ item.mode }}"
@@ -67,27 +67,27 @@
 
 - name: Create blog analytics Python virtualenv
   ansible.builtin.command:
-    argv: [python3, -m, venv, "{{ blog_analytics_app_dir }}/.venv"]
-    creates: "{{ blog_analytics_app_dir }}/.venv/bin/python"
+    argv: [python3, -m, venv, "{{ grafana_blog_analytics_app_dir }}/.venv"]
+    creates: "{{ grafana_blog_analytics_app_dir }}/.venv/bin/python"
 
 - name: Check installed duckdb Python package version
   ansible.builtin.command:
     argv:
-      - "{{ blog_analytics_app_dir }}/.venv/bin/python"
+      - "{{ grafana_blog_analytics_app_dir }}/.venv/bin/python"
       - -c
       - "import importlib.metadata; print(importlib.metadata.version('duckdb'))"
-  register: blog_analytics_duckdb_installed
+  register: grafana_blog_analytics_duckdb_installed
   changed_when: false
   failed_when: false
 
 - name: Install pinned duckdb package into virtualenv
   ansible.builtin.command:
     argv:
-      - "{{ blog_analytics_app_dir }}/.venv/bin/pip"
+      - "{{ grafana_blog_analytics_app_dir }}/.venv/bin/pip"
       - install
       - "--no-cache-dir"
-      - "duckdb=={{ blog_analytics_duckdb_version }}"
-  when: blog_analytics_duckdb_installed.rc != 0 or (blog_analytics_duckdb_installed.stdout | trim) != blog_analytics_duckdb_version
+      - "duckdb=={{ grafana_blog_analytics_duckdb_version }}"
+  when: grafana_blog_analytics_duckdb_installed.rc != 0 or (grafana_blog_analytics_duckdb_installed.stdout | trim) != grafana_blog_analytics_duckdb_version
   changed_when: true
 
 - name: Check whether DuckDB loki community extension is installed
@@ -98,11 +98,11 @@
       - grafana
       - --
       - env
-      - "HOME={{ blog_analytics_app_dir }}"
-      - "{{ blog_analytics_app_dir }}/.venv/bin/python"
+      - "HOME={{ grafana_blog_analytics_app_dir }}"
+      - "{{ grafana_blog_analytics_app_dir }}/.venv/bin/python"
       - -c
       - "import duckdb; c = duckdb.connect(':memory:'); c.execute('LOAD loki;')"
-  register: blog_analytics_loki_ext_check
+  register: grafana_blog_analytics_loki_ext_check
   changed_when: false
   failed_when: false
 
@@ -114,11 +114,11 @@
       - grafana
       - --
       - env
-      - "HOME={{ blog_analytics_app_dir }}"
-      - "{{ blog_analytics_app_dir }}/.venv/bin/python"
+      - "HOME={{ grafana_blog_analytics_app_dir }}"
+      - "{{ grafana_blog_analytics_app_dir }}/.venv/bin/python"
       - -c
       - "import duckdb; c = duckdb.connect(':memory:'); c.execute('INSTALL loki FROM community; LOAD loki;')"
-  when: blog_analytics_loki_ext_check.rc != 0
+  when: grafana_blog_analytics_loki_ext_check.rc != 0
   changed_when: true
 
 - name: Initialize empty blog analytics DuckDB database if absent
@@ -129,13 +129,13 @@
       - grafana
       - --
       - env
-      - "HOME={{ blog_analytics_app_dir }}"
-      - "{{ blog_analytics_app_dir }}/.venv/bin/python"
-      - "{{ blog_analytics_app_dir }}/refresh.py"
+      - "HOME={{ grafana_blog_analytics_app_dir }}"
+      - "{{ grafana_blog_analytics_app_dir }}/.venv/bin/python"
+      - "{{ grafana_blog_analytics_app_dir }}/refresh.py"
       - --init-empty
       - --db
-      - "{{ blog_analytics_db_path }}"
-    creates: "{{ blog_analytics_db_path }}"
+      - "{{ grafana_blog_analytics_db_path }}"
+    creates: "{{ grafana_blog_analytics_db_path }}"
 
 - name: Download MotherDuck DuckDB Grafana datasource plugin archive
   ansible.builtin.get_url:

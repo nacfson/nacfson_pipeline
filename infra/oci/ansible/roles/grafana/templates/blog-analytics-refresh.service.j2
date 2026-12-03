@@ -7,14 +7,14 @@ After=network-online.target
 Type=oneshot
 User={{ grafana_uid }}
 Group={{ grafana_uid }}
-Environment=HOME={{ blog_analytics_app_dir }}
+Environment=HOME={{ grafana_blog_analytics_app_dir }}
 Environment=LOKI_ADDR={{ grafana_loki_url }}
-Environment=LOKI_ORG_ID={{ blog_analytics_loki_tenant }}
+Environment=LOKI_ORG_ID={{ grafana_blog_analytics_loki_tenant }}
 Environment=LOKI_CA_FILE={{ grafana_tls_dir }}/ca.crt
 Environment=LOKI_CERT_FILE={{ grafana_tls_dir }}/{{ grafana_identity }}.crt
 Environment=LOKI_KEY_FILE={{ grafana_tls_dir }}/{{ grafana_identity }}.key
-ExecStart={{ blog_analytics_app_dir }}/.venv/bin/python {{ blog_analytics_app_dir }}/refresh.py --db {{ blog_analytics_db_path }} --max-bytes {{ blog_analytics_max_bytes }} --print-summary
-MemoryMax={{ blog_analytics_refresh_memory_max }}
+ExecStart={{ grafana_blog_analytics_app_dir }}/.venv/bin/python {{ grafana_blog_analytics_app_dir }}/refresh.py --db {{ grafana_blog_analytics_db_path }} --max-bytes {{ grafana_blog_analytics_max_bytes }} --print-summary
+MemoryMax={{ grafana_blog_analytics_refresh_memory_max }}
 OOMScoreAdjust=600
 CPUWeight=100
 NoNewPrivileges=true
@@ -23,5 +23,5 @@ ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
 InaccessiblePaths={{ grafana_admin_password_file }}
-ReadOnlyPaths={{ grafana_tls_dir }} {{ blog_analytics_app_dir }}
-ReadWritePaths={{ blog_analytics_db_dir }}
+ReadOnlyPaths={{ grafana_tls_dir }} {{ grafana_blog_analytics_app_dir }}
+ReadWritePaths={{ grafana_blog_analytics_db_dir }}

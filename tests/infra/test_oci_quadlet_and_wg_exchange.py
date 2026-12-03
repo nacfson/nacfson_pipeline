@@ -230,8 +230,8 @@ def render_grafana_unit() -> str:
         "{{ grafana_tls_dir }}": defaults["grafana_tls_dir"],
         "{{ grafana_admin_password_file }}": defaults["grafana_admin_password_file"],
         "{{ grafana_plugins_dir }}": defaults["grafana_plugins_dir"],
-        "{{ blog_analytics_db_dir }}": defaults["blog_analytics_db_dir"],
-        "{{ blog_analytics_db_path }}": defaults["blog_analytics_db_path"],
+        "{{ grafana_blog_analytics_db_dir }}": defaults["grafana_blog_analytics_db_dir"],
+        "{{ grafana_blog_analytics_db_path }}": defaults["grafana_blog_analytics_db_path"],
         "{{ grafana_duckdb_plugin_id }}": defaults["grafana_duckdb_plugin_id"],
         "{{ grafana_admin_user }}": defaults["grafana_admin_user"],
         "{{ grafana_memory_max }}": defaults["grafana_memory_max"],
@@ -587,7 +587,7 @@ class OciWireGuardAndSshExchangeTests(unittest.TestCase):
         self.assertIn("InaccessiblePaths={{ grafana_admin_password_file }}", refresh_svc)
         self.assertIn("ProtectSystem=strict", refresh_svc)
         self.assertIn("NoNewPrivileges=true", refresh_svc)
-        self.assertIn("MemoryMax={{ blog_analytics_refresh_memory_max }}", refresh_svc)
+        self.assertIn("MemoryMax={{ grafana_blog_analytics_refresh_memory_max }}", refresh_svc)
 
         loki_yaml_tmpl = (REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "loki" / "templates" / "loki.yaml.j2").read_text(encoding="utf-8")
         self.assertIn("http_tls_config:", loki_yaml_tmpl)
