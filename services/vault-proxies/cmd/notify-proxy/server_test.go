@@ -20,20 +20,34 @@ const testGrants = "errors:observability:error-detector,ai-debug:observability:e
 const validNotification = `{"title":"boom","severity":"error","fields":[{"name":"ns","value":"proj-pn"}],"body":"stack"}`
 
 type fakeVault struct {
-	mu    sync.Mutex
-	urls  map[string]string
-	loads int
-	err   error
+	mu      sync.Mutex
+	urls    map[string]string
+	loads   int
+	authErr error
+	err     error
+	onLoad  func(channel string)
+}
+
+func (f *fakeVault) CheckAuth(ctx context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.authErr
 }
 
 func (f *fakeVault) LoadWebhook(ctx context.Context, channel string) (string, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	onLoad := f.onLoad
+	err := f.err
+	val := f.urls[channel]
 	f.loads++
-	if f.err != nil {
-		return "", f.err
+	f.mu.Unlock()
+	if onLoad != nil {
+		onLoad(channel)
 	}
-	return f.urls[channel], nil
+	if err != nil {
+		return "", err
+	}
+	return val, nil
 }
 
 func (f *fakeVault) SaveWebhook(ctx context.Context, channel, url string) error {
@@ -46,6 +60,16 @@ func (f *fakeVault) SaveWebhook(ctx context.Context, channel, url string) error 
 		f.urls = map[string]string{}
 	}
 	f.urls[channel] = url
+	return nil
+}
+
+func (f *fakeVault) DeleteWebhook(ctx context.Context, channel string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	delete(f.urls, channel)
 	return nil
 }
 
@@ -93,6 +117,21 @@ func newTestProxy(t *testing.T, ns, app string) (*NotifyProxy, *fakeVault, *send
 		Send:      s.send,
 	})
 	return p, v, s
+}
+
+func newAdminRequest(method, target, body string) *http.Request {
+	var r *http.Request
+	if body != "" {
+		r = httptest.NewRequest(method, target, strings.NewReader(body))
+	} else {
+		r = httptest.NewRequest(method, target, nil)
+	}
+	r.Host = "127.0.0.1:8081"
+	r.Header.Set(adminCSRFHeader, adminCSRFValue)
+	if method == http.MethodPost {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	return r
 }
 
 func postNotify(h http.Handler, channel, body string) *httptest.ResponseRecorder {
@@ -233,8 +272,11 @@ func TestWebhookCachedAfterFirstLoad(t *testing.T) {
 func TestAdminRoutesAbsentOnDataMux(t *testing.T) {
 	p, _, _ := newTestProxy(t, "observability", "error-detector")
 	for _, tc := range []struct{ method, path string }{
-		{http.MethodPost, "/admin/set-webhook?channel=errors"},
+		{http.MethodGet, "/"},
 		{http.MethodGet, "/admin/status"},
+		{http.MethodPost, "/admin/set-webhook?channel=errors"},
+		{http.MethodDelete, "/admin/webhook?channel=errors"},
+		{http.MethodPost, "/admin/test?channel=errors"},
 	} {
 		rec := httptest.NewRecorder()
 		p.DataMux().ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{}`)))
@@ -246,7 +288,7 @@ func TestAdminRoutesAbsentOnDataMux(t *testing.T) {
 
 func setWebhook(p *NotifyProxy, channel, url string) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(map[string]string{"url": url})
-	req := httptest.NewRequest(http.MethodPost, "/admin/set-webhook?channel="+channel, strings.NewReader(string(body)))
+	req := newAdminRequest(http.MethodPost, "/admin/set-webhook?channel="+channel, string(body))
 	rec := httptest.NewRecorder()
 	p.AdminMux().ServeHTTP(rec, req)
 	return rec
@@ -307,14 +349,97 @@ func TestSetWebhookUnknownChannelAndVaultFailure(t *testing.T) {
 	}
 }
 
+func TestDeleteWebhookRemovesFromVaultAndWipesCache(t *testing.T) {
+	p, v, s := newTestProxy(t, "observability", "error-detector")
+	if rec := postNotify(p.DataMux(), "errors", validNotification); rec.Code != http.StatusAccepted {
+		t.Fatalf("precondition notify want 202, got %d", rec.Code)
+	}
+
+	req := newAdminRequest(http.MethodDelete, "/admin/webhook?channel=errors", "")
+	rec := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete want 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := v.urls["errors"]; ok {
+		t.Fatal("webhook still present in vault after delete")
+	}
+	if rec := postNotify(p.DataMux(), "errors", validNotification); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("notify after delete want 503, got %d", rec.Code)
+	}
+	if s.calls() != 1 {
+		t.Fatalf("send must not be called after unregister, got %d calls", s.calls())
+	}
+
+	rec2 := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(rec2, newAdminRequest(http.MethodDelete, "/admin/webhook?channel=errors", ""))
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("idempotent delete want 200, got %d", rec2.Code)
+	}
+
+	recUnknown := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(recUnknown, newAdminRequest(http.MethodDelete, "/admin/webhook?channel=nope", ""))
+	if recUnknown.Code != http.StatusNotFound {
+		t.Fatalf("unknown delete want 404, got %d", recUnknown.Code)
+	}
+
+	v.err = errors.New("openbao k8s login status 403")
+	recErr := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(recErr, newAdminRequest(http.MethodDelete, "/admin/webhook?channel=errors", ""))
+	if recErr.Code != http.StatusBadGateway {
+		t.Fatalf("vault error delete want 502, got %d", recErr.Code)
+	}
+}
+
+func TestAdminTestWebhookDeliversAndCounts(t *testing.T) {
+	p, _, s := newTestProxy(t, "observability", "error-detector")
+
+	rec := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(rec, newAdminRequest(http.MethodPost, "/admin/test?channel=errors", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("test ping want 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "SECRET-TOKEN") {
+		t.Fatal("test ping response leaked webhook URL")
+	}
+	if s.calls() != 1 || s.notes[0].Severity != "info" {
+		t.Fatalf("unexpected test notification: calls=%d notes=%+v", s.calls(), s.notes)
+	}
+
+	s.err = errors.New("discord returned 500")
+	recFail := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(recFail, newAdminRequest(http.MethodPost, "/admin/test?channel=errors", ""))
+	if recFail.Code != http.StatusBadGateway {
+		t.Fatalf("failed test ping want 502, got %d", recFail.Code)
+	}
+	if strings.Contains(recFail.Body.String(), "discord") {
+		t.Fatalf("502 body must stay destination-neutral: %s", recFail.Body.String())
+	}
+	s.err = nil
+
+	p2, v2, _ := newTestProxy(t, "observability", "error-detector")
+	v2.urls = map[string]string{}
+	recUnconf := httptest.NewRecorder()
+	p2.AdminMux().ServeHTTP(recUnconf, newAdminRequest(http.MethodPost, "/admin/test?channel=errors", ""))
+	if recUnconf.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unconfigured test ping want 503, got %d", recUnconf.Code)
+	}
+
+	recUnknown := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(recUnknown, newAdminRequest(http.MethodPost, "/admin/test?channel=nope", ""))
+	if recUnknown.Code != http.StatusNotFound {
+		t.Fatalf("unknown channel test ping want 404, got %d", recUnknown.Code)
+	}
+}
+
 func TestStatusNeverLeaksURL(t *testing.T) {
 	p, _, s := newTestProxy(t, "observability", "error-detector")
 	postNotify(p.DataMux(), "errors", validNotification)
-	s.err = errors.New("fail")
+	s.err = errors.New("failed calling " + testWebhookURL)
 	postNotify(p.DataMux(), "errors", validNotification)
 
 	rec := httptest.NewRecorder()
-	p.AdminMux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/status", nil))
+	p.AdminMux().ServeHTTP(rec, newAdminRequest(http.MethodGet, "/admin/status", ""))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", rec.Code)
 	}
@@ -324,30 +449,290 @@ func TestStatusNeverLeaksURL(t *testing.T) {
 			t.Fatalf("status leaked %q: %s", leak, raw)
 		}
 	}
-	var rows []struct {
-		Channel    string `json:"channel"`
-		Configured bool   `json:"configured"`
-		Sent       int    `json:"sent"`
-		Failed     int    `json:"failed"`
+	var payload struct {
+		OpenBaoAuth  string `json:"openbao_auth"`
+		OpenBaoError string `json:"openbao_error"`
+		Channels     []struct {
+			Channel    string   `json:"channel"`
+			Configured bool     `json:"configured"`
+			Grants     []string `json:"grants"`
+			Sent       int      `json:"sent"`
+			Failed     int      `json:"failed"`
+			LastError  string   `json:"last_error"`
+		} `json:"channels"`
 	}
-	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
-		t.Fatalf("status must be a JSON array: %v: %s", err, raw)
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatalf("status must decode JSON object: %v: %s", err, raw)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("want 2 channels, got %+v", rows)
+	if payload.OpenBaoAuth != "ok" || payload.OpenBaoError != "" {
+		t.Fatalf("unexpected openbao auth status: %+v", payload)
 	}
-	for _, r := range rows {
-		if r.Channel == "errors" && (!r.Configured || r.Sent != 1 || r.Failed != 1) {
+	if len(payload.Channels) != 2 {
+		t.Fatalf("want 2 channels, got %+v", payload.Channels)
+	}
+	for _, r := range payload.Channels {
+		if r.Channel == "errors" && (!r.Configured || r.Sent != 1 || r.Failed != 1 || !strings.Contains(r.LastError, "[REDACTED-WEBHOOK]")) {
 			t.Fatalf("unexpected errors row: %+v", r)
 		}
-		if r.Channel == "ai-debug" && (r.Sent != 0 || r.Failed != 0) {
+		if r.Channel == "ai-debug" && (!r.Configured || r.Sent != 0 || r.Failed != 0) {
 			t.Fatalf("unexpected ai-debug row: %+v", r)
 		}
 	}
 }
 
-func TestStartupSelfTestPassesAndProbes(t *testing.T) {
+func TestAdminStatusReportsAuthErrorAndHydratesUncachedChannels(t *testing.T) {
+	p, v, _ := newTestProxy(t, "observability", "error-detector")
+	v.authErr = errors.New("openbao k8s login status 403")
 
+	recErr := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(recErr, newAdminRequest(http.MethodGet, "/admin/status", ""))
+	if recErr.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d", recErr.Code)
+	}
+	var errResp struct {
+		OpenBaoAuth  string `json:"openbao_auth"`
+		OpenBaoError string `json:"openbao_error"`
+		Channels     []struct {
+			Channel    string `json:"channel"`
+			Configured bool   `json:"configured"`
+		} `json:"channels"`
+	}
+	if err := json.Unmarshal(recErr.Body.Bytes(), &errResp); err != nil {
+		t.Fatal(err)
+	}
+	if errResp.OpenBaoAuth != "error" || !strings.Contains(errResp.OpenBaoError, "403") {
+		t.Fatalf("expected openbao auth error details, got %+v", errResp)
+	}
+	for _, ch := range errResp.Channels {
+		if ch.Configured {
+			t.Fatalf("expected unconfigured before hydration while auth broken, got %+v", ch)
+		}
+	}
+
+	v.authErr = nil
+	recOK := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(recOK, newAdminRequest(http.MethodGet, "/admin/status", ""))
+	if err := json.Unmarshal(recOK.Body.Bytes(), &errResp); err != nil {
+		t.Fatal(err)
+	}
+	if errResp.OpenBaoAuth != "ok" {
+		t.Fatalf("want ok after auth fixed, got %+v", errResp)
+	}
+	for _, ch := range errResp.Channels {
+		if !ch.Configured {
+			t.Fatalf("expected channel %q to auto-hydrate on status check", ch.Channel)
+		}
+	}
+}
+
+func TestAdminDashboardLoopbackOnlyAndNoSecrets(t *testing.T) {
+	p, _, _ := newTestProxy(t, "observability", "error-detector")
+
+	recAdmin := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(recAdmin, newAdminRequest(http.MethodGet, "/", ""))
+	if recAdmin.Code != http.StatusOK {
+		t.Fatalf("AdminMux GET / want 200, got %d", recAdmin.Code)
+	}
+	if ct := recAdmin.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Fatalf("want text/html Content-Type, got %q", ct)
+	}
+	body := recAdmin.Body.String()
+	if strings.Contains(body, "SECRET-TOKEN") {
+		t.Fatal("dashboard leaked secret token")
+	}
+	for _, action := range []string{"/admin/set-webhook", "/admin/webhook", "/admin/test", "/admin/status", "X-Requested-With"} {
+		if !strings.Contains(body, action) {
+			t.Errorf("dashboard missing %s wiring", action)
+		}
+	}
+
+	recUnknown := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(recUnknown, newAdminRequest(http.MethodGet, "/unknown", ""))
+	if recUnknown.Code != http.StatusNotFound {
+		t.Fatalf("AdminMux GET /unknown want 404, got %d", recUnknown.Code)
+	}
+
+	recData := httptest.NewRecorder()
+	p.DataMux().ServeHTTP(recData, httptest.NewRequest(http.MethodGet, "/", nil))
+	if recData.Code != http.StatusNotFound {
+		t.Fatalf("DataMux GET / want 404, got %d", recData.Code)
+	}
+}
+
+func TestAdminMuxRejectsNonLoopbackHost(t *testing.T) {
+	p, v, s := newTestProxy(t, "observability", "error-detector")
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodGet, "/", ""},
+		{http.MethodGet, "/admin/status", ""},
+		{http.MethodPost, "/admin/set-webhook?channel=errors", `{"url":"https://discord.com/api/webhooks/1/x"}`},
+		{http.MethodDelete, "/admin/webhook?channel=errors", ""},
+		{http.MethodPost, "/admin/test?channel=errors", ""},
+	} {
+		req := newAdminRequest(tc.method, tc.path, tc.body)
+		req.Host = "evil.example:18082"
+		rec := httptest.NewRecorder()
+		p.AdminMux().ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s with Host evil.example: want 403, got %d", tc.method, tc.path, rec.Code)
+		}
+	}
+	if v.urls["errors"] != testWebhookURL || s.calls() != 0 {
+		t.Fatal("DNS rebinding attempt mutated state or delivered")
+	}
+}
+
+func TestAdminMuxRejectsCrossOriginAndMissingCSRF(t *testing.T) {
+	p, v, s := newTestProxy(t, "observability", "error-detector")
+
+	reqOrigin := newAdminRequest(http.MethodPost, "/admin/set-webhook?channel=errors", `{"url":"https://discord.com/api/webhooks/9/ATTACKER"}`)
+	reqOrigin.Header.Set("Origin", "https://evil.example")
+	recOrigin := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(recOrigin, reqOrigin)
+	if recOrigin.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin POST want 403, got %d", recOrigin.Code)
+	}
+
+	reqPort := newAdminRequest(http.MethodPost, "/admin/set-webhook?channel=errors", `{"url":"https://discord.com/api/webhooks/9/ATTACKER"}`)
+	reqPort.Header.Set("Origin", "http://127.0.0.1:9999")
+	recPort := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(recPort, reqPort)
+	if recPort.Code != http.StatusForbidden {
+		t.Fatalf("mismatched-port Origin want 403, got %d", recPort.Code)
+	}
+
+	reqFetchSite := newAdminRequest(http.MethodGet, "/admin/status", "")
+	reqFetchSite.Header.Set("Sec-Fetch-Site", "cross-site")
+	recFetchSite := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(recFetchSite, reqFetchSite)
+	if recFetchSite.Code != http.StatusForbidden {
+		t.Fatalf("cross-site Sec-Fetch-Site want 403, got %d", recFetchSite.Code)
+	}
+
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/admin/set-webhook?channel=errors", `{"url":"https://discord.com/api/webhooks/9/ATTACKER"}`},
+		{http.MethodDelete, "/admin/webhook?channel=errors", ""},
+		{http.MethodPost, "/admin/test?channel=errors", ""},
+	} {
+		reqNoCSRF := newAdminRequest(tc.method, tc.path, tc.body)
+		reqNoCSRF.Header.Del(adminCSRFHeader)
+		recNoCSRF := httptest.NewRecorder()
+		p.AdminMux().ServeHTTP(recNoCSRF, reqNoCSRF)
+		if recNoCSRF.Code != http.StatusForbidden {
+			t.Errorf("%s %s missing CSRF header: want 403, got %d", tc.method, tc.path, recNoCSRF.Code)
+		}
+	}
+
+	reqPlain := newAdminRequest(http.MethodPost, "/admin/set-webhook?channel=errors", `{"url":"https://discord.com/api/webhooks/9/ATTACKER"}`)
+	reqPlain.Header.Set("Content-Type", "text/plain")
+	recPlain := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(recPlain, reqPlain)
+	if recPlain.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("text/plain set-webhook want 415, got %d", recPlain.Code)
+	}
+
+	if v.urls["errors"] != testWebhookURL || s.calls() != 0 {
+		t.Fatal("blocked requests mutated state or triggered delivery")
+	}
+}
+
+func TestAdminSecurityHeadersPresent(t *testing.T) {
+	p, _, _ := newTestProxy(t, "observability", "error-detector")
+	for _, path := range []string{"/", "/admin/status"} {
+		rec := httptest.NewRecorder()
+		p.AdminMux().ServeHTTP(rec, newAdminRequest(http.MethodGet, path, ""))
+		if rec.Header().Get("X-Frame-Options") != "DENY" {
+			t.Errorf("%s missing X-Frame-Options: DENY", path)
+		}
+		if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+			t.Errorf("%s missing CSP frame-ancestors 'none'", path)
+		}
+		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s missing X-Content-Type-Options: nosniff", path)
+		}
+		if rec.Header().Get("Cross-Origin-Resource-Policy") != "same-origin" {
+			t.Errorf("%s missing CORP same-origin", path)
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s missing Cache-Control: no-store", path)
+		}
+	}
+}
+
+func TestDeleteDuringInFlightLoadDoesNotResurrectWebhook(t *testing.T) {
+	p, v, s := newTestProxy(t, "observability", "error-detector")
+	loadStarted := make(chan struct{})
+	releaseLoad := make(chan struct{})
+	v.onLoad = func(ch string) {
+		if ch == "errors" {
+			close(loadStarted)
+			<-releaseLoad
+		}
+	}
+
+	notifyDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		notifyDone <- postNotify(p.DataMux(), "errors", validNotification)
+	}()
+
+	<-loadStarted
+	delRec := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(delRec, newAdminRequest(http.MethodDelete, "/admin/webhook?channel=errors", ""))
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("delete want 200, got %d", delRec.Code)
+	}
+	v.onLoad = nil
+	close(releaseLoad)
+
+	notifyRec := <-notifyDone
+	if notifyRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("in-flight notify across delete want 503, got %d", notifyRec.Code)
+	}
+	if s.calls() != 0 {
+		t.Fatalf("deleted webhook must never be sent to, got %d calls", s.calls())
+	}
+	if rec := postNotify(p.DataMux(), "errors", validNotification); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("subsequent notify after delete want 503 (resurrected cache bug), got %d", rec.Code)
+	}
+}
+
+func TestHydrateClearsStaleErrorWhenAuthRecoversOnUnconfiguredChannel(t *testing.T) {
+	p, v, _ := newTestProxy(t, "observability", "error-detector")
+	v.urls = map[string]string{}
+	v.err = errors.New("openbao k8s login status 403")
+	if rec := postNotify(p.DataMux(), "errors", validNotification); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("want 503, got %d", rec.Code)
+	}
+
+	v.err = nil
+	rec := httptest.NewRecorder()
+	p.AdminMux().ServeHTTP(rec, newAdminRequest(http.MethodGet, "/admin/status", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d", rec.Code)
+	}
+	var resp struct {
+		OpenBaoAuth string `json:"openbao_auth"`
+		Channels    []struct {
+			Channel    string `json:"channel"`
+			Configured bool   `json:"configured"`
+			LastError  string `json:"last_error"`
+		} `json:"channels"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.OpenBaoAuth != "ok" {
+		t.Fatalf("want openbao_auth ok, got %+v", resp)
+	}
+	for _, ch := range resp.Channels {
+		if ch.Configured || ch.LastError != "" {
+			t.Fatalf("expected unconfigured channel with cleared last_error, got %+v", ch)
+		}
+	}
+}
+
+func TestStartupSelfTestPassesAndProbes(t *testing.T) {
 	p, _, s := newTestProxy(t, "observability", "error-detector")
 	for _, path := range []string{"/startupz", "/readyz", "/healthz"} {
 		rec := httptest.NewRecorder()

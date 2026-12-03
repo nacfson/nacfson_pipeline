@@ -1089,7 +1089,7 @@
                 <span class="font-mono text-xs font-bold text-teal-300">Spec 005 — Post-Vault Automation</span>
                 <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">docs/designs/spec005-post-vault-automation.md</span>
               </div>
-              <p class="text-xs text-slate-400 mt-1">Automates Kubernetes SA auth binding (<code class="text-teal-300">vault-configure-k8s-auth.sh</code> using in-pod <code class="text-teal-300">KUBERNETES_SERVICE_HOST</code> so OpenBao avoids DNS), secret seeding, and initContainer memory secret hydration after OpenBao unseal.</p>
+              <p class="text-xs text-slate-400 mt-1">Manages OpenBao Kubernetes SA auth binding declaratively in <code class="text-teal-300">infra/vault/</code> Terraform (<code class="text-teal-300">default/kubernetes</code> ClusterIP + write-only <code class="text-teal-300">token_reviewer_jwt_wo</code> so OpenBao avoids DNS), secret seeding, and initContainer memory secret hydration after OpenBao unseal.</p>
             </div>
             <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
               <div class="flex justify-between items-center">
@@ -2156,7 +2156,7 @@
         title: '3a. vault-proxies (Zero-Plaintext DB, AI & Notify Proxies)',
         path: './deploy/platform/vault-proxies',
         deps: 'vault',
-        desc: 'Deploys vault-db-proxy (:5432 PostgreSQL wire proxy), vault-ai-proxy (:8080 internal AI gateway + 127.0.0.1:8081 Kill Switch), and vault-notify-proxy (:8080 pod-attributed notify API) in namespace vault. (vault-registry-proxy retired in Spec 012.)',
+        desc: 'Deploys vault-db-proxy (:5432 PostgreSQL wire proxy), vault-ai-proxy (:8080 internal AI gateway + 127.0.0.1:8081 Kill Switch), and vault-notify-proxy (:8080 pod-attributed notify API + 127.0.0.1:8081 loopback webhook Admin UI) in namespace vault. (vault-registry-proxy retired in Spec 012.)',
         yaml: {
           'gke': `dependsOn: [vault]\nresources:\n  - db-proxy.yaml (20m/64Mi req)\n  - ai-proxy.yaml (20m/64Mi req)\n  - notify-proxy.yaml (15m/64Mi req)`,
           'vps-k3s': `dependsOn: [vault]\nresources:\n  - db-proxy.yaml (ALLOWED_PROJECTS="pn,health")\n  - ai-proxy.yaml & notify-proxy.yaml (registry-proxy retired)`,
@@ -2394,9 +2394,9 @@
         name: 'vault-notify-proxy',
         ver: 'Go 1.22 (0 external deps)',
         license: 'First-Party (Pure Go Stdlib)',
-        role: 'Pod-Attributed Notification Gateway',
+        role: 'Pod-Attributed Notification Gateway & Loopback Webhook Manager',
         where: 'services/vault-proxies/cmd/notify-proxy/main.go',
-        details: 'Destination-neutral notify API (:8080): POST /v1/notify/{channel} is accepted only from a pod the grant names (attributed by pod IP), answered 202 on delivery and 403 otherwise. Owns Discord webhook URLs in OpenBao; portable NetworkPolicy egress on TCP :443 minus RFC1918/metadata/CGNAT.'
+        details: 'Destination-neutral notify API (:8080): POST /v1/notify/{channel} is accepted only from a pod the grant names (attributed by pod IP), answered 202 on delivery and 403 otherwise. Includes a built-in loopback Admin Web UI on 127.0.0.1:8081 (GET /, register, DELETE /admin/webhook unregister, POST /admin/test ping, and explicit OpenBao Kubernetes auth status) replacing notify-ctl.sh. Owns Discord webhook URLs in OpenBao (kv/notify/discord/*); portable NetworkPolicy egress on TCP :443 minus RFC1918/metadata/CGNAT.'
       },
       {
         cat: 'oss',

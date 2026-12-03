@@ -211,7 +211,7 @@
                 <span class="text-[10px] mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-200">MINT NEW ROOT TOKEN</span>
               </div>
               <p class="text-xs text-slate-300 mt-1">
-                Our scripts (<code class="text-white">vault-seed-inventory.sh</code> / <code class="text-white">vault-configure-k8s-auth.sh</code>) have a built-in Root Token generator—just press <code class="text-amber-300">[Enter]</code> at the Root Token prompt!
+                <code class="text-white">vault-seed-inventory.sh</code> has a built-in Root Token generator—press <code class="text-amber-300">[Enter]</code> at the Root Token prompt, or see <code class="text-white">infra/vault/README.md</code> for <code class="text-amber-300">bao operator generate-root</code>!
               </p>
             </button>
 
@@ -722,7 +722,7 @@
     const recoveryDetails = {
       k8s_bypass: {
         title: 'Option A · Get an Admin OpenBao Token Right Now Using Only kubectl (Zero Vault Token Needed!)',
-        desc: 'Because scripts/vault/vault-configure-k8s-auth.sh bound the openbao-backup ServiceAccount to the operator-admin policy (full kv/* access), you can mint a fresh admin token anytime OpenBao is running:',
+        desc: 'Because infra/vault/roles.tf binds the openbao-backup ServiceAccount to the raft-snapshot policy, operator-admin policy users or generate-root can restore access; or if an operator-admin role is present, log in with a Kubernetes JWT:',
         cmd: `# Mint a K8s JWT for openbao-backup and log straight into OpenBao (works on local-k3s or via ssh oracleCloud):
 JWT=$(kubectl create token openbao-backup -n vault)
 VAULT_TOKEN=$(kubectl exec -n vault openbao-0 -- bao write -field=token auth/kubernetes/login role=openbao-backup jwt="$JWT")
@@ -749,7 +749,9 @@ VAULT_TOKEN=$(kubectl exec -n vault openbao-0 -- bao write -field=token auth/kub
 kubectl exec -n vault openbao-0 -- env VAULT_TOKEN="$VAULT_TOKEN" bao kv get kv/identity/google-oauth
 
 # Step 3: When ready for a fresh Unseal Key + Root Token, wipe openbao-0 PVC and run:
-./scripts/vault/vault-init.sh && ./scripts/vault/vault-seed-inventory.sh && ./scripts/vault/vault-configure-k8s-auth.sh`
+./scripts/vault/vault-init.sh && ./scripts/vault/vault-seed-inventory.sh
+# Then apply Kubernetes auth, policies & roles declaratively:
+terraform -chdir=infra/vault init -lockfile=readonly && terraform -chdir=infra/vault apply`
       }
     };
 

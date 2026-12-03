@@ -3,6 +3,7 @@ package openbao
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,8 +21,9 @@ func newClient(t *testing.T, addr string) *Client {
 	return &Client{Addr: addr + "/", Role: "vault-notify-proxy", JWTPath: jwt}
 }
 
-func TestLoginReadAndWriteKV(t *testing.T) {
+func TestLoginReadWriteAndDeleteKV(t *testing.T) {
 	var written map[string]any
+	deleted := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/auth/kubernetes/login":
@@ -43,6 +45,12 @@ func TestLoginReadAndWriteKV(t *testing.T) {
 			b, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(b, &written)
 			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/kv/metadata/notify/discord/errors":
+			if r.Header.Get("X-Vault-Token") != "tok-1" {
+				t.Errorf("missing token on delete")
+			}
+			deleted = true
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -70,6 +78,46 @@ func TestLoginReadAndWriteKV(t *testing.T) {
 	if len(written) != 1 || inner["url"] != "u" {
 		t.Fatalf("WriteKV body = %+v", written)
 	}
+	if err := c.DeleteKV(ctx, token, "notify/discord/errors"); err != nil {
+		t.Fatal(err)
+	}
+	if !deleted {
+		t.Fatal("DeleteKV did not hit metadata endpoint")
+	}
+}
+
+func TestReadKVNotFoundAndDeleteErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/kv/data/missing":
+			w.WriteHeader(http.StatusNotFound)
+		case "/v1/kv/data/softdeleted":
+			_, _ = w.Write([]byte(`{"data":{"data":null}}`))
+		case "/v1/kv/metadata/already-gone":
+			w.WriteHeader(http.StatusNotFound)
+		case "/v1/kv/metadata/forbidden":
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	c := newClient(t, srv.URL)
+	ctx := context.Background()
+
+	if _, err := c.ReadKV(ctx, "t", "missing"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("404 ReadKV = %v, want ErrNotFound", err)
+	}
+	if _, err := c.ReadKV(ctx, "t", "softdeleted"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("null-data ReadKV = %v, want ErrNotFound", err)
+	}
+	if err := c.DeleteKV(ctx, "t", "already-gone"); err != nil {
+		t.Errorf("404 DeleteKV should succeed idempotently, got %v", err)
+	}
+	if err := c.DeleteKV(ctx, "t", "forbidden"); err == nil {
+		t.Error("403 DeleteKV should return error")
+	}
 }
 
 func TestErrors(t *testing.T) {
@@ -93,6 +141,9 @@ func TestErrors(t *testing.T) {
 	}
 	if err := c.WriteKV(ctx, "t", "a/b", map[string]any{"k": "v"}); err == nil {
 		t.Error("expected WriteKV status error")
+	}
+	if err := c.DeleteKV(ctx, "t", "a/b"); err == nil {
+		t.Error("expected DeleteKV status error")
 	}
 	c.JWTPath = "/nonexistent/token"
 	if _, err := c.Login(ctx); err == nil {

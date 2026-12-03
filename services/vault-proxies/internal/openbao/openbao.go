@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+var ErrNotFound = errors.New("openbao kv secret not found")
+
 type Client struct {
 	Addr    string
 	Role    string
@@ -80,6 +82,9 @@ func (c *Client) ReadKV(ctx context.Context, token, path string) (map[string]any
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, ErrNotFound
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("openbao kv read status %d", resp.StatusCode)
 	}
@@ -90,6 +95,9 @@ func (c *Client) ReadKV(ctx context.Context, token, path string) (map[string]any
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("decode openbao kv read response: %w", err)
+	}
+	if parsed.Data.Data == nil {
+		return nil, ErrNotFound
 	}
 	return parsed.Data.Data, nil
 }
@@ -111,4 +119,21 @@ func (c *Client) WriteKV(ctx context.Context, token, path string, data map[strin
 		return fmt.Errorf("openbao kv write status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func (c *Client) DeleteKV(ctx context.Context, token, path string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.base()+"/v1/kv/metadata/"+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Vault-Token", token)
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	return fmt.Errorf("openbao kv delete status %d", resp.StatusCode)
 }
