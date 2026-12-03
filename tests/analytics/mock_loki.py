@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import ssl
 import threading
 from typing import Iterator
 from urllib.parse import parse_qs, urlparse
@@ -145,6 +146,7 @@ def run_mock_loki(
     max_entries_limit_per_query: int | None = None,
     max_query_length_ns: int | None = None,
     captured_requests: list[dict[str, object]] | None = None,
+    ssl_context: ssl.SSLContext | None = None,
 ) -> Iterator[str]:
     class MockLokiHandler(BaseHTTPRequestHandler):
         def _send_json_error(self, status_code: int, message: str) -> None:
@@ -243,11 +245,14 @@ def run_mock_loki(
             return
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), MockLokiHandler)
+    if ssl_context is not None:
+        server.socket = ssl_context.wrap_socket(server.socket, server_side=True)
     port = server.server_address[1]
+    scheme = "https" if ssl_context is not None else "http"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{port}"
+        yield f"{scheme}://127.0.0.1:{port}"
     finally:
         server.shutdown()
         server.server_close()

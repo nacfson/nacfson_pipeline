@@ -5,6 +5,7 @@ brokers:
     vm: a1-1
     roles:
       - kafka
+      - obs_ui
     endpoint: 158.180.95.47:51820
     address: 10.200.0.11/32
     public_key: KdR/Ssap7CvbX9DrZidLokiKRvZWRQB8n9RqgZclAnc=

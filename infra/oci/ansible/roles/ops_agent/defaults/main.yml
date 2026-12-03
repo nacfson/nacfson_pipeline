@@ -10,6 +10,8 @@ ops_agent_base_units:
   - wg-quick@wg0.service
   - ops-agent.service
 ops_agent_extra_units:
+  a1-1:
+    - grafana.service
   a1-2:
     - vector.service
     - loki.service

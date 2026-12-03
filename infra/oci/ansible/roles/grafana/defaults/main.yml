@@ -1,0 +1,23 @@
+grafana_image: docker.io/grafana/grafana:12.0.0-ubuntu@sha256:fb2ec451720e5bad5ef567f3f9596a00616ba33808267560b1db73bdd73924ac
+grafana_uid: 472
+grafana_listen_address: "{{ ansible_host }}"
+grafana_http_port: 3000
+grafana_memory_max: 512M
+grafana_tls_dir: /etc/grafana/tls
+grafana_identity: "grafana-{{ inventory_hostname }}"
+grafana_loki_url: "https://10.200.0.12:3100"
+grafana_admin_user: admin
+grafana_admin_password_file: /etc/grafana/admin-password
+grafana_duckdb_plugin_id: motherduck-duckdb-datasource
+grafana_duckdb_plugin_version: "0.4.6"
+grafana_duckdb_plugin_url: "https://github.com/motherduckdb/grafana-duckdb-datasource/releases/download/v0.4.6/motherduck-duckdb-datasource-0.4.6.zip"
+grafana_duckdb_plugin_sha256: "3464c8ee0a60eb49bdbd778caf103112dd710a234aa26e429faf813f449a8a57"
+grafana_plugins_dir: /var/lib/grafana-plugins
+grafana_blog_analytics_db_dir: /var/lib/blog-analytics
+grafana_blog_analytics_db_path: /var/lib/blog-analytics/analytics.duckdb
+grafana_blog_analytics_app_dir: /opt/blog-analytics
+grafana_blog_analytics_duckdb_version: "2.0.1"
+grafana_blog_analytics_refresh_interval: 15min
+grafana_blog_analytics_refresh_memory_max: 256M
+grafana_blog_analytics_max_bytes: 268435456
+grafana_blog_analytics_loki_tenant: proj

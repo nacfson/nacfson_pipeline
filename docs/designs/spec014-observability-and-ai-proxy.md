@@ -2,7 +2,12 @@
 
 - **Author:** nacfson
 - **Date:** 2026-11-20
-- **Status:** Proposed (Revised post-EGM 5-Stage Review)
+- **Status:** Partially Superseded / Implemented in Stages (see Implementation Delta below)
+
+> **Implementation Status & Scope Delta:**
+> - **`roles/grafana` (`infra/oci/ansible/roles/grafana/`, Issue `#197`):** Deploys private `Grafana` (`12.0.0-ubuntu`, `512M` cap, `/etc/grafana/admin-password` `0400`/`472:472`) on `a1-1` with all three Loki mTLS datasources (`Loki (proj)`, `Loki (quarantine)`, `Loki (ops)` via `Loki` `0.0.0.0:3100`), plus the `Blog Analytics DuckDB` datasource (`grafana/provisioning/datasources/duckdb.yml`) and `Blog Analytics` dashboard (`grafana/dashboards/blog-analytics.json`) refreshed every `15min` via `analytics/duckdb/mtls_forwarder.py`. The three additional Spec 014 Loki JSON dashboards (`project-errors-quarantine.json`, `log-explorer.json`, `kafka-ops-metrics.json`) remain deferred to a follow-up PR; Loki stays directly queryable in Grafana Explore.
+> - **`error-detector` `GRAFANA_BASE_URL`:** Intentionally omitted from `infra/oci/ansible/roles/error_detector/templates/error-detector.container.j2` (enforced by `tests/infra/test_oci_quadlet_and_wg_exchange.py`) until those Explore deep-link dashboards ship.
+> - **Operator WireGuard peers (`a1-1:3000`):** Consolidated into the unified WireGuard SSOT `infra/wireguard/peers.yaml` (`roles: [kafka, obs_ui]` on `broker-1`/`a1-1` and `operators:` managed by `scripts/ops/wg-sync.py`), rendered to `infra/oci/ansible/group_vars/all/wireguard.generated.yml` rather than `infra/oci/ansible/host_vars/a1-1/wireguard_operators.yml` (whose absence is asserted by `tests/infra/test_oci_quadlet_and_wg_exchange.py`).
 
 ---
 
@@ -54,13 +59,13 @@ This specification defines a self-hosted, vendor-neutral OSS observability and e
 1. A hosted project container in `proj-pn` emits a JSON `error` log, a raw non-JSON Go `panic:` / Python `Traceback`, or an invalid quarantine line.
 2. GKE `Fluent Bit` (`log_contract.lua`, the Lua script validating `CONTRACT_LOG_SCHEMA.md` v3) ships the record over `wg0:9092` into OCI Kafka (`logs.proj.valid` or `logs.proj.quarantine`).
 3. On OCI `A1-2`, `error-detector` consumes the record directly from local Kafka `:9092`, classifies and normalizes its fingerprint, scrubs secrets via `internal/redact`, checks its 10-minute bounded RAM cache, and on a cache miss publishes a redacted alert envelope to Kafka `alerts.errors`.
-4. GKE `ops-relay` consumes `alerts.errors` over its existing `wg0:9092` link and posts to GKE OpenBao `vault-notify-proxy` (`/v1/notify/errors`), delivering a Discord `#errors` embed (attaching raw payloads >4,000 runes as `body.md`) with a Grafana Explore deep link (`http://10.200.0.11:3000/explore?...`).
+4. GKE `ops-relay` consumes `alerts.errors` over its existing `wg0:9092` link and posts to GKE OpenBao `vault-notify-proxy` (`/v1/notify/errors`), delivering a Discord `#errors` embed (attaching raw payloads >4,000 runes as `body.md`); Explore deep-link URLs (`GRAFANA_BASE_URL`) remain omitted until the follow-up error dashboards ship.
 5. Identical errors (differing only by timestamp, UUID, or hex/numeric ID) arriving within 10 minutes are suppressed; if the same signature arrives after 10 minutes, `error-detector` alerts again.
 
 ### CUJ 2: Private Grafana Triage Over Raw WireGuard
 1. The operator enables the laptop WireGuard tunnel (`10.201.1.0/28` with `AllowedIPs = 10.200.0.11/32`) and opens `http://10.200.0.11:3000`.
 2. `A1-1` `nftables` allows `10.201.1.0/28` only to `10.200.0.11:3000` (dropping `:9092`, `:9093`, and `:22`).
-3. The operator signs in with local Grafana credentials (`/etc/grafana/admin-password` mounted read-only into `GF_SECURITY_ADMIN_PASSWORD__FILE`) and inspects the three provisioned dashboards (`Project Errors & Quarantine`, `Log Explorer`, `Kafka & OCI Ops Metrics`), which query `A1-2` Loki over VCN mTLS (`https://10.200.0.12:3100`).
+3. The operator signs in with local Grafana credentials (`/etc/grafana/admin-password` mounted read-only into `GF_SECURITY_ADMIN_PASSWORD__FILE`) and inspects the provisioned **Blog Analytics** dashboard (`grafana/dashboards/blog-analytics.json`) or queries the three provisioned Loki mTLS datasources (`https://10.200.0.12:3100`) in Grafana Explore *(the three pre-built Spec 014 Loki dashboards listed in §4/§9 below remain deferred to a follow-up PR)*.
 
 ### CUJ 3: Observability Self-Health Without Suppressing Kafka Alerts
 1. `loki.service`, `vector.service`, `error-detector.service`, or `grafana.service` crashes or gets OOM-killed (`OOMScoreAdjust=600`), or `/var/lib/loki` drops below `15%` free space on its `10 GiB` mount.
@@ -175,7 +180,7 @@ flowchart LR
 - **`error-detector` (`error-detector.service`, `MemoryMax=96M`, `OOMScoreAdjust=600`, `CPUWeight=100`):**
   - Consumes `logs.proj.valid` and `logs.proj.quarantine` directly from local VCN Kafka (`10.200.0.11..13:9092`) via existing `franz-go v1.22.2` (`SOURCE_MODE=kafka`, consumer group `error-detector`), decoding `"msg"` (set by `log_contract.lua` for raw unstructured crash lines) alongside `"message"`/`"_msg"` into `classify.Record.Message`.
   - Reuses existing `internal/conform`, `internal/classify` (catching raw non-JSON Go panics, Python tracebacks, JVM exceptions, and nginx native `[error]` lines), `internal/fingerprint` (respecting `error.fingerprint` and `exception.type` per `CONTRACT_LOG_SCHEMA.md` §3 while stripping timestamps, UUIDs, hex, and digits), `internal/redact`, and `internal/group` (configured with `Window = 0` when `InvestigatorURL == ""` so total suppression equals `Cooldown = DEDUP_TTL` = `10m`, `MaxEntries = 10000` bounded LRU eviction, and diskless mode `STATE_ENABLED=false` via `os.LookupEnv` so `ReadOnly=true` never calls `os.MkdirAll`).
-  - Preserves unthrottled `[REDACTED:<kind>]` alerts and quarantine notifications (`QUARANTINE_THROTTLE`, default `1h`, overridable for rehearsal tests), updating `internal/notify/render.go` to remove hardcoded VictoriaLogs `"tenant 0:1"` wording and attach Grafana Explore deep links.
+  - Preserves unthrottled `[REDACTED:<kind>]` alerts and quarantine notifications (`QUARANTINE_THROTTLE`, default `1h`, overridable for rehearsal tests), updating `internal/notify/render.go` to remove hardcoded VictoriaLogs `"tenant 0:1"` wording (`GRAFANA_BASE_URL` remains omitted in `error-detector.container.j2` until follow-up Loki dashboards land).
   - Publishes redacted `notify.Notification` envelopes synchronously (`kgo.ProduceSync`, bypassing async `d.queue` in `NOTIFY_MODE=kafka-outbox`) to Kafka `alerts.errors` before committing source Kafka offsets. Zero Discord webhooks live on OCI.
 - **GKE `ops-relay` (`ondemand-core`, `10m / 64Mi`) & `vault-notify-proxy` Grant:**
   - Runs a **separate Kafka consumer-group loop** (consumer group `ops-relay`, completely isolated from `ops.platform.*`'s `ReadSince`/`NewPartitionReader` loop) solely for `alerts.errors` over `wg0:9092`, deserializing `notify.Notification` envelopes and committing Kafka offsets only after `POST /v1/notify/errors` succeeds (or returns permanent `4xx`), so `#errors` retry backoff never stalls `#kafka` ops alerts.
@@ -185,7 +190,7 @@ flowchart LR
 ### 4. OCI `A1-1` Private Grafana & Raw WireGuard Access
 
 - **`Grafana` (`grafana.service`, `MemoryMax=512M`, `OOMScoreAdjust=600`, `CPUWeight=100`):**
-  - Listens on `10.200.0.11:3000` (plain HTTP inside WireGuard transport encryption), with ephemeral `grafana.db`, provisioned Loki mTLS datasource (`https://10.200.0.12:3100` using `grafana-a1-1` cert), and three provisioned dashboards: `Project Errors & Quarantine`, `Log Explorer`, and `Kafka & OCI Ops Metrics` (noting GKE Lease metrics `fluentbit.buffer.bytes` and `wireguard.handshake_age` remain in `ops-relay status` rather than Grafana).
+  - Listens on `10.200.0.11:3000` (plain HTTP inside WireGuard transport encryption), with ephemeral `grafana.db`, provisioned Loki mTLS datasources (`https://10.200.0.12:3100` using `grafana-a1-1` cert across tenants `proj`, `quarantine`, and `ops`), and the `Blog Analytics DuckDB` datasource + `Blog Analytics` dashboard (`#197`; `project-errors-quarantine.json`, `log-explorer.json`, and `kafka-ops-metrics.json` remain planned follow-up dashboards, while GKE Lease metrics `fluentbit.buffer.bytes` and `wireguard.handshake_age` stay in `ops-relay status`).
   - Local admin password lives in a raw secret file `/etc/grafana/admin-password` (`0400`, owned by UID `472:472` on `A1-1`), bind-mounted read-only to `/run/secrets/admin_password` and consumed by Grafana's native `GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/admin_password` (never exposed in container env vars or `podman inspect`). `[Unit] AssertPathExists=/etc/grafana/admin-password` guarantees fail-loud startup if missing after node replacement.
 - **Raw WireGuard (`10.201.1.0/28`):**
   - Operator laptop peers connect to `A1-1` UDP `51820` (`AllowedIPs = 10.200.0.11/32`).
@@ -374,7 +379,7 @@ flowchart LR
   - Reuse existing `internal/conform`, `internal/classify` (catching raw non-JSON Go panics, Python tracebacks, JVM exceptions, and nginx native `[error]` lines), `internal/fingerprint` (respecting `error.fingerprint` and `exception.type`), and `internal/redact`.
   - Update `internal/group.Tracker`: set `Window = 0` when `InvestigatorURL == ""` (so total suppression equals `Cooldown = DEDUP_TTL`, default `10m`, rather than `3m + Cooldown`), add `MaxEntries = 10000` with LRU eviction, and bound `Retention` to match `DEDUP_TTL * 2` in diskless mode so memory stays under `96 MiB`. Make quarantine throttle configurable via `QUARANTINE_THROTTLE` (default `1h`, overridable to `DEDUP_TTL` in rehearsal).
   - Fix `cmd/error-detector/main.go` (`line 43`) and `detector.New` (`line 158`): support `STATE_ENABLED=false` (using `os.LookupEnv`) so diskless mode skips `os.MkdirAll`, `loadState()`, `sweepTemp()`, and `saveState()` cleanly under `ReadOnly=true`.
-  - Update `internal/notify/render.go` (`line 128`) to replace hardcoded VictoriaLogs `"tenant 0:1"` text with Kafka topic/Grafana Explore deep-link URLs (`GRAFANA_BASE_URL`, e.g., `http://10.200.0.11:3000/explore?...` with URL-encoded Loki datasource UID + LogQL query).
+  - Update `internal/notify/render.go` (`line 128`) to replace hardcoded VictoriaLogs `"tenant 0:1"` text with Kafka topic context and optional `GRAFANA_BASE_URL` Explore links when configured (unconfigured in initial `error-detector.container.j2` rollout).
   - Implement `internal/notify/kafka_outbox.go` (`NOTIFY_MODE=kafka-outbox`) to serialize redacted `notify.Notification` structs (`internal/notify/notify.go:22-28`) to Kafka topic `alerts.errors`. In `NOTIFY_MODE=kafka-outbox`, bypass async `d.queue` and call `kgo.ProduceSync` synchronously inside `detector.ingest()` and `d.asm` flush on `d.tick()`, advancing and committing source partition offsets only after synchronous produce confirmation succeeds.
 
 #### 5. `ops-relay`: Isolated `alerts.errors` Consumer-Group Loop & `[obs]` Incident Isolation
@@ -415,14 +420,14 @@ flowchart LR
   - Extend `ops-certs.sh` to scan `/etc/loki/tls/*.crt` and `/etc/grafana/tls/*.crt` (world-readable `0644` public certs; private keys stay `0400`/`0600`) alongside `/etc/kafka/tls/*.crt` so `cert.expiring` monitors Loki and Grafana certificates.
 
 #### 7. Raw WireGuard Operator Peers & `nftables` Source Narrowing (`A1-1` & `A1-2`)
-- **Create:** `infra/oci/ansible/host_vars/a1-1/wireguard_operators.yml`
+- **Implemented Source of Truth (superseding `host_vars/a1-1/wireguard_operators.yml`):** `infra/wireguard/peers.yaml` (`roles: [kafka, obs_ui]` on `broker-1`/`a1-1` + `operators:` managed by `scripts/ops/wg-sync.py`), rendered to `infra/oci/ansible/group_vars/all/wireguard.generated.yml` (`operator_wireguard_peers`, `wireguard_obs_ui_hosts`, `wireguard_operator_ports_by_host`)
 - **Modify:** `infra/oci/ansible/roles/wireguard/templates/wg0.conf.j2`, `infra/oci/ansible/roles/base/templates/nftables.conf.j2`
 - **Action:**
-  - Define `operator_wireguard_peers` (`10.201.1.0/28` public keys, defaulting `| default([])` on other hosts) in `host_vars/a1-1/wireguard_operators.yml` and render `[Peer]` blocks on `a1-1` in `wg0.conf.j2`.
+  - Render `operator_wireguard_peers` (`10.201.1.0/28` public keys, only on `obs_ui` hosts listed in `wireguard_obs_ui_hosts`) in `wg0.conf.j2`; `host_vars/a1-1/wireguard_operators.yml` is intentionally not created.
   - In `nftables.conf.j2`:
     - **Narrow existing line 11** to `iifname "wg0" ip saddr 10.201.0.0/28 ip daddr {{ ansible_host }} tcp dport {{ kafka_client_port }} accept` so operator peers (`10.201.1.0/28`) cannot reach Kafka `:9092`.
-    - On `a1-1`, insert `iifname "wg0" ip saddr 10.201.1.0/28 ip daddr 10.200.0.11 tcp dport 3000 accept` **before** line 12 (`iifname "wg0" drop`).
-    - On `a1-2`, add `ip saddr 10.200.0.11/32 ip daddr 10.200.0.12 tcp dport 3100 accept` (loopback `127.0.0.1:3100` is already permitted by existing line 8 `iif "lo" accept`).
+    - On `obs_ui` hosts (`a1-1`), allow `wireguard_operator_ports_by_host` (`3000`) from `10.201.1.0/28` **before** `iifname "wg0" drop`.
+    - On `a1-2`, add `ip saddr 10.200.0.11/32 ip daddr {{ ansible_host }} tcp dport {{ loki_http_port | default(3100) }} accept` (loopback `127.0.0.1:3100` is already permitted by existing `iif "lo" accept`).
 
 #### 8. OCI `A1-2` Roles (`vector`, `loki` Native mTLS + `10 GiB` Loopback, `error_detector`)
 - **Create:**
@@ -441,20 +446,17 @@ flowchart LR
   - `infra/oci/ansible/roles/error_detector/tasks/main.yml`
   - `infra/oci/ansible/roles/error_detector/tasks/tls.yml`
   - `infra/oci/ansible/roles/error_detector/handlers/main.yml`
-  - `infra/oci/ansible/roles/error_detector/templates/error-detector.container.j2` (`MemoryMax=96M`, `OOMScoreAdjust=600`, `CPUWeight=100`, `ReadOnly=true`, `SOURCE_MODE=kafka`, `NOTIFY_MODE=kafka-outbox`, `STATE_ENABLED=false`, `DEDUP_TTL=10m`, `QUARANTINE_THROTTLE=1h`, `GRAFANA_BASE_URL=http://10.200.0.11:3000`)
+  - `infra/oci/ansible/roles/error_detector/templates/error-detector.container.j2` (`MemoryMax=96M`, `OOMScoreAdjust=600`, `CPUWeight=100`, `ReadOnly=true`, `SOURCE_MODE=kafka`, `NOTIFY_MODE=kafka-outbox`, `STATE_ENABLED=false`, `DEDUP_TTL=10m`, `QUARANTINE_THROTTLE=1h`; `GRAFANA_BASE_URL` remains unset until follow-up Loki dashboards land)
 
 #### 9. OCI `A1-1` Role (`grafana`)
-- **Create:**
-  - `infra/oci/ansible/roles/grafana/defaults/main.yml` (pin fully-qualified `docker.io/grafana/grafana:<pinned-ver>@sha256:<digest>`)
-  - `infra/oci/ansible/roles/grafana/tasks/main.yml` (verifies `/etc/grafana/admin-password` exists with mode `0400` owned `472:472` before starting unit)
+- **Create / Implemented (`#197` + Loki datasources):**
+  - `infra/oci/ansible/roles/grafana/defaults/main.yml` (pin `docker.io/grafana/grafana:12.0.0-ubuntu@sha256:...` and MotherDuck `motherduck-duckdb-datasource` `v0.4.6` SHA-256)
+  - `infra/oci/ansible/roles/grafana/tasks/main.yml` (verifies `/etc/grafana/admin-password` exists with mode `0400` owned `472:472` before starting unit, installs DuckDB datasource plugin + `duckdb==2.0.1` + `blog-analytics-refresh.timer`)
   - `infra/oci/ansible/roles/grafana/handlers/main.yml`
   - `infra/oci/ansible/roles/grafana/templates/grafana.ini.j2`
   - `infra/oci/ansible/roles/grafana/templates/grafana.container.j2` (`MemoryMax=512M`, `OOMScoreAdjust=600`, `CPUWeight=100`, `[Unit] AssertPathExists=/etc/grafana/admin-password`, `Volume=/etc/grafana/admin-password:/run/secrets/admin_password:ro`, `Environment=GF_SECURITY_ADMIN_USER={{ grafana_admin_user }}`, `Environment=GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/admin_password`)
-  - `infra/oci/ansible/roles/grafana/templates/datasources.yaml.j2` (Loki mTLS `https://10.200.0.12:3100` with `grafana-a1-1` cert + `ca.crt`)
-  - `infra/oci/ansible/roles/grafana/files/dashboards.yaml`
-  - `infra/oci/ansible/roles/grafana/files/dashboards/project-errors-quarantine.json`
-  - `infra/oci/ansible/roles/grafana/files/dashboards/log-explorer.json`
-  - `infra/oci/ansible/roles/grafana/files/dashboards/kafka-ops-metrics.json`
+  - `infra/oci/ansible/roles/grafana/templates/datasources.yaml.j2` (Loki mTLS `https://10.200.0.12:3100` for `proj`, `quarantine`, and `ops` using `grafana-a1-1` cert + `ca.crt`; DuckDB datasource installed from `grafana/provisioning/datasources/duckdb.yml`)
+  - `infra/oci/ansible/roles/grafana/files/dashboards.yaml` (loads provisioned dashboards into `/etc/grafana/dashboards`, starting with `grafana/dashboards/blog-analytics.json`; `project-errors-quarantine.json`, `log-explorer.json`, and `kafka-ops-metrics.json` remain planned follow-up additions)
 
 #### 10. OCI `ops-agent`, Samplers, `site.yml` Play Ordering & Existing Lua Tests
 - **Modify:**

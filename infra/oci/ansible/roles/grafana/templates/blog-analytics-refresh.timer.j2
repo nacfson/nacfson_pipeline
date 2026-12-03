@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic blog analytics DuckDB refresh
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec={{ grafana_blog_analytics_refresh_interval }}
+RandomizedDelaySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

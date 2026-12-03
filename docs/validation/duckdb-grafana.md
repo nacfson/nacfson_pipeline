@@ -124,10 +124,10 @@ Permissions and configuration:
 
 Limits: the DuckDB datasource plugin exposes a SQL editor, not a visual query builder. "Web-level" means SQL typed in the browser, not the absence of SQL. Ad-hoc queries read the materialized DuckDB file, so they see the last successful refresh, not live Loki.
 
-This intent is documented, not deployed: no Grafana instance, `Scratch` folder, or role assignment exists in production yet.
+This intent is documented and ready for operator deployment once approved: [`analytics/duckdb/mtls_forwarder.py`](../../analytics/duckdb/mtls_forwarder.py) and [`infra/oci/ansible/roles/grafana/`](../../infra/oci/ansible/roles/grafana/tasks/main.yml) are now implemented and verified offline (`site.yml` deploys `grafana` on `a1-1` alongside `loki`, `vector`, and `error_detector` on `a1-2`), though no live OCI Grafana instance or `Scratch` folder has been deployed yet.
 
 ## Remaining pre-production gates
 
 1. **Operator approval.** `DEPLOY REQUIRES NINUX'S EXPLICIT OK.`
-2. **Loki mTLS transport.** `prochac/duckdb-loki` `v2.0.0` does not accept client mTLS certificates needed by OCI `A1-2` Loki (`client_auth_type: RequireAndVerifyClientCert`). Production deployment needs a local mTLS forwarder (or upstream client-cert support).
-3. **Contract and Ansible wiring.** Amend `nacfson_blog/docs/analytics-contract.md` for the 256 MiB retention cap and create a new `infra/oci/ansible/roles/grafana/` role (currently `infra/oci/ansible/site.yml` deploys only `loki`, `vector`, and `error_detector` on `a1-2`) in a separate deployment PR.
+2. **A1-1 / OCI / WireGuard prerequisites.** Confirm `infra/oci/terraform/network.tf` (`10.200.0.11/32` -> TCP `3100`) is applied, seed `/etc/grafana/admin-password` (`0400`, `472:472`) on `a1-1`, and enroll operator WireGuard peer public keys via `scripts/ops/wg-sync.py operator enroll`.
+3. **Contract amendment.** Amend `nacfson_blog/docs/analytics-contract.md` in the `nacfson_blog` repository for the `256 MiB` retention cap.

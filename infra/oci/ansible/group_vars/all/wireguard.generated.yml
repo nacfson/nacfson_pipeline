@@ -9,5 +9,8 @@ wireguard_slots:
   - slot: 3
     public_key: /FcV0xJUsHIcPFbur1+55YyV2J2tSYbKB6FHTSDYFhA=
 operator_wireguard_peers: []
-wireguard_obs_ui_hosts: []
-wireguard_operator_ports_by_host: {}
+wireguard_obs_ui_hosts:
+  - a1-1
+wireguard_operator_ports_by_host:
+  a1-1:
+    - 3000

@@ -23,6 +23,10 @@ VECTOR_DEFAULTS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "vector" /
 ERROR_DETECTOR_TEMPLATE = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "error_detector" / "templates" / "error-detector.container.j2"
 ERROR_DETECTOR_TASKS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "error_detector" / "tasks" / "main.yml"
 ERROR_DETECTOR_DEFAULTS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "error_detector" / "defaults" / "main.yml"
+GRAFANA_TEMPLATE = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "grafana" / "templates" / "grafana.container.j2"
+GRAFANA_TASKS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "grafana" / "tasks" / "main.yml"
+GRAFANA_DEFAULTS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "grafana" / "defaults" / "main.yml"
+BLOG_REFRESH_SERVICE_TEMPLATE = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "grafana" / "templates" / "blog-analytics-refresh.service.j2"
 NFTABLES_TEMPLATE = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "base" / "templates" / "nftables.conf.j2"
 CERTS_VARS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "certs" / "vars" / "main.yml"
 SITE_PLAYBOOK = REPO_ROOT / "infra" / "oci" / "ansible" / "site.yml"
@@ -217,6 +221,26 @@ def render_error_detector_unit() -> str:
     return text
 
 
+def render_grafana_unit() -> str:
+    defaults = yaml.safe_load(GRAFANA_DEFAULTS.read_text(encoding="utf-8"))
+    text = GRAFANA_TEMPLATE.read_text(encoding="utf-8")
+    replacements = {
+        "{{ grafana_image }}": defaults["grafana_image"],
+        "{{ grafana_uid }}": str(defaults["grafana_uid"]),
+        "{{ grafana_tls_dir }}": defaults["grafana_tls_dir"],
+        "{{ grafana_admin_password_file }}": defaults["grafana_admin_password_file"],
+        "{{ grafana_plugins_dir }}": defaults["grafana_plugins_dir"],
+        "{{ grafana_blog_analytics_db_dir }}": defaults["grafana_blog_analytics_db_dir"],
+        "{{ grafana_blog_analytics_db_path }}": defaults["grafana_blog_analytics_db_path"],
+        "{{ grafana_duckdb_plugin_id }}": defaults["grafana_duckdb_plugin_id"],
+        "{{ grafana_admin_user }}": defaults["grafana_admin_user"],
+        "{{ grafana_memory_max }}": defaults["grafana_memory_max"],
+    }
+    for src, dst in replacements.items():
+        text = text.replace(src, dst)
+    return text
+
+
 def render_kafka_unit(
     node_id: int,
     roles: str,
@@ -322,6 +346,7 @@ class OciQuadletTests(unittest.TestCase):
             (LOKI_TEMPLATE, render_loki_unit(), "1800M"),
             (VECTOR_TEMPLATE, render_vector_unit(), "256M"),
             (ERROR_DETECTOR_TEMPLATE, render_error_detector_unit(), "96M"),
+            (GRAFANA_TEMPLATE, render_grafana_unit(), "512M"),
         ]
         for tmpl_path, rendered, expected_mem in specs:
             with self.subTest(template=tmpl_path.name):
@@ -347,6 +372,15 @@ class OciQuadletTests(unittest.TestCase):
         self.assertEqual(det_env["QUARANTINE_THROTTLE"], "1h")
         self.assertNotIn("GRAFANA_BASE_URL", det_env)
 
+        graf_rendered = render_grafana_unit()
+        graf_unit = dict(section_entries(graf_rendered, "Unit"))
+        self.assertEqual(graf_unit.get("AssertPathExists"), "/etc/grafana/admin-password")
+        graf_env, _ = parse_quadlet_env(container_entries(graf_rendered))
+        self.assertEqual(graf_env["GF_SECURITY_ADMIN_PASSWORD__FILE"], "/run/secrets/admin_password")
+        self.assertNotIn("GF_SECURITY_ADMIN_PASSWORD", graf_env)
+        self.assertEqual(graf_env["GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS"], "motherduck-duckdb-datasource")
+        self.assertEqual(graf_env["BLOG_ANALYTICS_DUCKDB_PATH"], "/var/lib/blog-analytics/analytics.duckdb")
+
     def test_quadlet_generator_dryrun_when_available(self):
         quadlet = find_quadlet_binary()
         if quadlet is None:
@@ -364,6 +398,7 @@ class OciQuadletTests(unittest.TestCase):
         loki_rendered = render_loki_unit()
         vector_rendered = render_vector_unit()
         det_rendered = render_error_detector_unit()
+        graf_rendered = render_grafana_unit()
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "src"
             out = Path(tmp) / "out"
@@ -374,6 +409,7 @@ class OciQuadletTests(unittest.TestCase):
             (src / "loki.container").write_text(loki_rendered, encoding="utf-8")
             (src / "vector.container").write_text(vector_rendered, encoding="utf-8")
             (src / "error-detector.container").write_text(det_rendered, encoding="utf-8")
+            (src / "grafana.container").write_text(graf_rendered, encoding="utf-8")
             res = subprocess.run(
                 [str(quadlet), "-dryrun", str(out)],
                 env={"QUADLET_UNIT_DIRS": str(src)},
@@ -463,6 +499,7 @@ class OciWireGuardAndSshExchangeTests(unittest.TestCase):
             (LOKI_TASKS, "{{ loki_image }}", "loki.container.j2", "loki"),
             (VECTOR_TASKS, "{{ vector_image }}", "vector.container.j2", "vector"),
             (ERROR_DETECTOR_TASKS, "{{ error_detector_image }}", "error-detector.container.j2", "error-detector"),
+            (GRAFANA_TASKS, "{{ grafana_image }}", "grafana.container.j2", "grafana"),
         ):
             with self.subTest(unit=unit_name):
                 tasks = yaml.safe_load(tasks_path.read_text(encoding="utf-8"))
@@ -496,24 +533,26 @@ class OciWireGuardAndSshExchangeTests(unittest.TestCase):
                 self.assertLess(pull_idx, write_idx)
                 self.assertLess(write_idx, start_idx)
 
-    def test_headless_oci_observability_boundaries(self):
+    def test_oci_observability_boundaries(self):
         nft = NFTABLES_TEMPLATE.read_text(encoding="utf-8")
         self.assertIn('iifname "wg0" ip saddr 10.201.0.0/28 ip daddr {{ ansible_host }} tcp dport {{ kafka_client_port }} accept', nft)
-        self.assertNotIn("3000", nft)
-        self.assertNotIn("3100", nft)
+        self.assertIn('wireguard_operator_ports_by_host[inventory_hostname]', nft)
+        self.assertIn('inventory_hostname == \'a1-2\'', nft)
+        self.assertIn('ip saddr 10.200.0.11/32 ip daddr {{ ansible_host }} tcp dport {{ loki_http_port | default(3100) }} accept', nft)
         self.assertNotIn("9096", nft)
         self.assertNotIn("loki_grpc_port", nft)
 
         certs_vars = yaml.safe_load(CERTS_VARS.read_text(encoding="utf-8"))
-        self.assertEqual(certs_vars["certs_enabled_tls_identities"], ["loki-a1-2"])
-        self.assertNotIn("grafana-a1-1", certs_vars["certs_enabled_tls_identities"])
+        self.assertEqual(certs_vars["certs_enabled_tls_identities"], ["loki-a1-2", "grafana-a1-1"])
 
         site = yaml.safe_load(SITE_PLAYBOOK.read_text(encoding="utf-8"))
-        obs_play = next(p for p in site if p.get("hosts") == "a1-2")
-        obs_roles = [r["role"] if isinstance(r, dict) else r for r in obs_play["roles"]]
-        self.assertEqual(obs_roles, ["loki", "vector", "error_detector"])
-        self.assertNotIn("grafana", obs_roles)
-        obs_idx = site.index(obs_play)
+        obs_a12_play = next(p for p in site if p.get("hosts") == "a1-2")
+        obs_a12_roles = [r["role"] if isinstance(r, dict) else r for r in obs_a12_play["roles"]]
+        self.assertEqual(obs_a12_roles, ["loki", "vector", "error_detector"])
+        obs_a11_play = next(p for p in site if p.get("hosts") == "a1-1" and "roles" in p and "grafana" in [r["role"] if isinstance(r, dict) else r for r in p["roles"]])
+        obs_a11_roles = [r["role"] if isinstance(r, dict) else r for r in obs_a11_play["roles"]]
+        self.assertEqual(obs_a11_roles, ["grafana"])
+        obs_idx = max(site.index(obs_a12_play), site.index(obs_a11_play))
         commit_plays = [
             idx for idx, p in enumerate(site)
             if "/etc/nacfson/applied-commit" in yaml.safe_dump(p)
@@ -523,16 +562,32 @@ class OciWireGuardAndSshExchangeTests(unittest.TestCase):
 
         renew = yaml.safe_load(RENEW_CERTS_PLAYBOOK.read_text(encoding="utf-8"))
         renew_dump = yaml.safe_dump(renew)
-        self.assertNotIn("grafana", renew_dump)
+        self.assertIn("renew_grafana", renew_dump)
         self.assertIn("renew_kafka", renew_dump)
         self.assertNotIn("results[0]", renew_dump)
-        self.assertFalse((REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "grafana").exists())
+        self.assertTrue(GRAFANA_TEMPLATE.is_file())
         self.assertFalse((REPO_ROOT / "infra" / "oci" / "ansible" / "host_vars" / "a1-1" / "wireguard_operators.yml").exists())
 
-        loki_uid = yaml.safe_load(LOKI_DEFAULTS.read_text(encoding="utf-8"))["loki_uid"]
+        loki_defaults = yaml.safe_load(LOKI_DEFAULTS.read_text(encoding="utf-8"))
+        self.assertEqual(loki_defaults["loki_listen_address"], "0.0.0.0")
+        loki_uid = loki_defaults["loki_uid"]
         vector_uid = yaml.safe_load(VECTOR_DEFAULTS.read_text(encoding="utf-8"))["vector_uid"]
         det_uid = yaml.safe_load(ERROR_DETECTOR_DEFAULTS.read_text(encoding="utf-8"))["error_detector_uid"]
-        self.assertEqual(len({1500, loki_uid, vector_uid, det_uid}), 4)
+        graf_defaults = yaml.safe_load(GRAFANA_DEFAULTS.read_text(encoding="utf-8"))
+        graf_uid = graf_defaults["grafana_uid"]
+        self.assertEqual(len({1500, loki_uid, vector_uid, det_uid, graf_uid}), 5)
+        self.assertIn("-ubuntu@sha256:", graf_defaults["grafana_image"])
+
+        grafana_tasks_text = GRAFANA_TASKS.read_text(encoding="utf-8")
+        self.assertIn(".installed-version", grafana_tasks_text)
+        self.assertIn("notify: Restart grafana", grafana_tasks_text)
+        self.assertNotIn("creates: \"{{ grafana_plugins_dir }}/{{ grafana_duckdb_plugin_id }}/plugin.json\"", grafana_tasks_text)
+
+        refresh_svc = BLOG_REFRESH_SERVICE_TEMPLATE.read_text(encoding="utf-8")
+        self.assertIn("InaccessiblePaths={{ grafana_admin_password_file }}", refresh_svc)
+        self.assertIn("ProtectSystem=strict", refresh_svc)
+        self.assertIn("NoNewPrivileges=true", refresh_svc)
+        self.assertIn("MemoryMax={{ grafana_blog_analytics_refresh_memory_max }}", refresh_svc)
 
         loki_yaml_tmpl = (REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "loki" / "templates" / "loki.yaml.j2").read_text(encoding="utf-8")
         self.assertIn("http_tls_config:", loki_yaml_tmpl)
