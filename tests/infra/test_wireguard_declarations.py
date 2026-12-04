@@ -78,9 +78,10 @@ def copy_minimal_repo(dst: Path) -> None:
 class WireGuardDeclarationsTests(unittest.TestCase):
     def test_repo_check_and_idempotent_render(self):
         brokers, slots, ops = DECL.check_all(REPO_ROOT)
+        declared_ops = yaml.safe_load((REPO_ROOT / DECL.DECLARATIONS).read_text(encoding="utf-8")).get("operators", [])
         self.assertEqual(brokers, 3)
         self.assertEqual(slots, 4)
-        self.assertEqual(ops, 0)
+        self.assertEqual(ops, len(declared_ops))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             copy_minimal_repo(root)
@@ -384,6 +385,7 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
 
             peers_doc = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))
             peers_doc["brokers"][0]["roles"] = ["kafka", "obs_ui"]
+            peers_doc["operators"] = []
             (root / DECL.DECLARATIONS).write_text(yaml.safe_dump(peers_doc, sort_keys=False), encoding="utf-8")
             DECL.render_targets(root, "all")
 
@@ -758,6 +760,7 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
             copy_minimal_repo(root)
             peers_doc = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))
             peers_doc["brokers"][0]["roles"] = ["kafka", "obs_ui"]
+            peers_doc["operators"] = []
             (root / DECL.DECLARATIONS).write_text(yaml.dump(peers_doc, Dumper=DECL.IndentedSafeDumper, sort_keys=False), encoding="utf-8")
             DECL.render_targets(root, "all")
 
@@ -938,6 +941,7 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
             copy_minimal_repo(root)
             peers_doc = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))
             peers_doc["brokers"][0]["roles"] = ["kafka", "obs_ui"]
+            peers_doc["operators"] = []
             (root / DECL.DECLARATIONS).write_text(yaml.dump(peers_doc, Dumper=DECL.IndentedSafeDumper, sort_keys=False), encoding="utf-8")
             DECL.render_targets(root, "all")
 
@@ -1087,6 +1091,7 @@ class AnsibleGuardsAndSyncCliTests(unittest.TestCase):
             copy_minimal_repo(root)
             peers_doc = yaml.safe_load((root / DECL.DECLARATIONS).read_text(encoding="utf-8"))
             peers_doc["brokers"][0]["roles"] = ["kafka", "obs_ui"]
+            peers_doc["operators"] = []
             (root / DECL.DECLARATIONS).write_text(yaml.dump(peers_doc, Dumper=DECL.IndentedSafeDumper, sort_keys=False), encoding="utf-8")
             DECL.render_targets(root, "all")
 

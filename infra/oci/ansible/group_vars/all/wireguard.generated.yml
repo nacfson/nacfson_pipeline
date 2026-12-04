@@ -8,7 +8,10 @@ wireguard_slots:
     public_key: SFYGNc1A+z67a0WbOpCgHQcRHAv5S08vW2aKqbZqRnY=
   - slot: 3
     public_key: /FcV0xJUsHIcPFbur1+55YyV2J2tSYbKB6FHTSDYFhA=
-operator_wireguard_peers: []
+operator_wireguard_peers:
+  - name: desktop
+    address: 10.201.1.1/32
+    public_key: KqfTRzDQOpI3qK4H4waJvYMpTqzEgiAqP+Qmls01uhs=
 wireguard_obs_ui_hosts:
   - a1-1
 wireguard_operator_ports_by_host:
