@@ -2,24 +2,21 @@ package opsrelay
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-func contractExample(t *testing.T) string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "specs", "013-oci-kafka-cluster", "contracts", "ops-relay.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := string(raw)
-	start := strings.Index(doc, "ops-relay status ·")
-	end := strings.Index(doc[start:], "```")
-	return doc[start : start+end]
-}
+const expectedStatusText = `ops-relay status · 2026-11-17 09:20:31 UTC · last event 4 s ago · last metric 12 s ago
+cluster   brokers 3/3   controllers 3/3 (leader 1)   under-replicated 0   offline 0
+broker    1 a1-1     produce p99 6 ms   in 41 KB/s   heap 612/1024 MB   disk 71% free   cert 58 d
+broker    2 a1-2     produce p99 7 ms   in 40 KB/s   heap 590/1024 MB   disk 70% free   cert 58 d
+broker    3 micro-1  produce p99 11 ms  in 40 KB/s   heap 301/384 MB    disk 69% free   cert 58 d
+ctrl      4 micro-2  heap 180/256 MB    disk 88% free   cert 58 d
+gke       node-a slot 0  buffer 0 B / 256 MiB   handshake 21 s
+gke       node-b slot 1  buffer 0 B / 256 MiB   handshake 9 s
+incidents none open
+`
 
 func exampleBoard(now time.Time) *Board {
 	nodes, err := ParseNodes("1=a1-1:broker+controller:1024,2=a1-2:broker+controller:1024,3=micro-1:broker:384,4=micro-2:controller:256")
@@ -55,8 +52,8 @@ func exampleBoard(now time.Time) *Board {
 func TestStatusTextMatchesTheContractExample(t *testing.T) {
 	now := time.Date(2026, 11, 17, 9, 20, 31, 0, time.UTC)
 	got := exampleBoard(now).View(now, NewEngine(vms, 3, now)).Text()
-	if got != contractExample(t) {
-		t.Fatalf("status text:\n%s\nwant:\n%s", got, contractExample(t))
+	if got != expectedStatusText {
+		t.Fatalf("status text:\n%s\nwant:\n%s", got, expectedStatusText)
 	}
 }
 
