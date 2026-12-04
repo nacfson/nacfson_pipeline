@@ -4,7 +4,7 @@ This directory replaces the PostgreSQL serving layer draft with a DuckDB-first b
 
 DEPLOY REQUIRES NINUX'S EXPLICIT OK.
 
-Per [Constitution Amendment 2.4.0](../../.specify/memory/constitution.md#L59), [views.sql](./views.sql), [refresh.py](./refresh.py), [mock_loki.py](../../tests/analytics/mock_loki.py), [duckdb.yml](../../grafana/provisioning/datasources/duckdb.yml), and the SQL embedded in [blog-analytics.json](../../grafana/dashboards/blog-analytics.json) contain zero comments and zero Python docstrings. Explanations live in this document and in [duckdb-grafana.md](../../docs/validation/duckdb-grafana.md).
+Per [Constitution Amendment 2.4.0](../../CONSTITUTION.md), [views.sql](./views.sql), [refresh.py](./refresh.py), [mock_loki.py](../../tests/analytics/mock_loki.py), [duckdb.yml](../../grafana/provisioning/datasources/duckdb.yml), and the SQL embedded in [blog-analytics.json](../../grafana/dashboards/blog-analytics.json) contain zero comments and zero Python docstrings. Explanations live in this document and in [duckdb-grafana.md](../../docs/validation/duckdb-grafana.md).
 
 ## Pinned components
 

@@ -2,7 +2,7 @@
 
 **Audience**: AI agent (or developer) implementing a hosted project on this platform  
 **Scope**: Project-side token verification and authorization only  
-**Platform authority**: `SPEC.md` AUTH-03–AUTH-06, AC-01–AC-05, AC-12; contract `specs/001-project-platform/contracts/gateway-forwardauth.md`
+**Platform authority**: `SPEC.md` AUTH-03–AUTH-06, AC-01–AC-05, AC-12; [`docs/designs/spec001-project-platform.md`](designs/spec001-project-platform.md)
 
 This document tells a project how to **accept**, **verify**, and **authorize** users. The project does **not** implement browser login, Google OAuth, or Keycloak brokering. That is the platform Go gateway + Keycloak.
 
@@ -39,7 +39,7 @@ Project Frontend (Owns 100% of Login UI, Zero Cookies)
 
 ## 2. Shared Verification Contract (`gateway/pkg/projectauth` & Language-Agnostic HTTP)
 
-Go projects import `nacfson_pipeline/gateway/pkg/projectauth` directly (`NewVerifier` + `RegisterRoutes` + `RequireAuth`). Non-Go projects (Python, Node, Rust) call the exact same standard internal HTTP endpoints on `http://gateway.identity.svc:8080` (see [`specs/009-host-scoped-shared-auth/contracts/`](../specs/009-host-scoped-shared-auth/contracts/)):
+Go projects import `nacfson_pipeline/gateway/pkg/projectauth` directly (`NewVerifier` + `RegisterRoutes` + `RequireAuth`). Non-Go projects (Python, Node, Rust) call the exact same standard internal HTTP endpoints on `http://gateway.identity.svc:8080` (see [`docs/designs/spec009-host-scoped-shared-auth.md`](designs/spec009-host-scoped-shared-auth.md)):
 
 | Endpoint / Header | Direction | Purpose |
 |--------|---------|------------|
@@ -168,9 +168,9 @@ Record results (pass/fail + command) in the project’s own verification notes; 
 | Document | Use |
 |----------|-----|
 | `SPEC.md` §4 AUTH-01–AUTH-06, §11 AC-01–AC-05, AC-12 | Normative requirements |
-| `specs/001-project-platform/contracts/gateway-forwardauth.md` | Headers, token audience, ForwardAuth behavior |
-| `specs/001-project-platform/contracts/project-manifest-spec.yaml` | `ordinaryRole.capabilities` declaration |
-| `specs/001-project-platform/data-model.md` | `(issuer, subject)`, admin bindings |
+| [`docs/designs/spec001-project-platform.md`](designs/spec001-project-platform.md) | Headers, token audience, ForwardAuth behavior |
+| [`docs/designs/spec001-project-platform.md`](designs/spec001-project-platform.md) | `ordinaryRole.capabilities` declaration |
+| [`docs/designs/spec001-project-platform.md`](designs/spec001-project-platform.md) | `(issuer, subject)`, admin bindings |
 | `deploy/platform/identity/keycloak-realm-config.yaml` | Example client id / audience (`project-pn`) |
 
 ---

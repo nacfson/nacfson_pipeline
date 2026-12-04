@@ -14,7 +14,7 @@ The project BFF logout drops the body and returns JSON. A project-door logout wi
 
 ## Contract
 
-`specs/001-project-platform/contracts/session-revocation.md` shows one project-door `redirect_uri` and a `302` to it. It does not require `PROJECT_RETURN_HOSTS`, and it does not forbid any other URL. The live contract does not mention `redirect_uri`.
+[`docs/designs/spec001-project-platform.md`](../designs/spec001-project-platform.md) shows one project-door `redirect_uri` and a `302` to it. It does not require `PROJECT_RETURN_HOSTS`, and it does not forbid any other URL. The live contract does not mention `redirect_uri`.
 
 ## How to check
 

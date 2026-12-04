@@ -2,7 +2,7 @@
 
 This directory is the unified, authoritative catalog of **`CONTRACT_*.md`** specifications governing every hosted project (`deploy/projects/<slug>/`) and platform boundary in **`nacfson_pipeline`**.
 
-While [`specs/001-*` … `specs/009-*`](../specs/) preserve historical feature packages from Spec-Driven Development, the **`CONTRACT_*.md`** documents in this folder define the **live, consolidated rules** enforced at CI/pre-promotion time by [`scripts/ci/platform-preflight.py`](../scripts/ci/platform-preflight.py) and [`scripts/ci/render-invariants.py`](../scripts/ci/render-invariants.py).
+While the consolidated EGM specifications in [`docs/designs/SITEMAP.md`](../docs/designs/SITEMAP.md) preserve historical design rationale and alternatives, the **`CONTRACT_*.md`** documents in this folder define the **live, consolidated rules** enforced at CI/pre-promotion time by [`scripts/ci/platform-preflight.py`](../scripts/ci/platform-preflight.py) and [`scripts/ci/render-invariants.py`](../scripts/ci/render-invariants.py).
 
 ---
 

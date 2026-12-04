@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.22 module `nacfson_pipeline/gateway` (std `net/http`, `httptest`), Keycloak 24.0.5 realm import (`deploy/platform/identity/keycloak-realm-config.yaml`), Python `unittest` preflight tests (needs `pip install pyyaml`).
 
-**Spec:** [`contracts/CONTRACT_AUTH_DOOR.md`](../../../contracts/CONTRACT_AUTH_DOOR.md) §3.4 (live contract), [`specs/001-project-platform/contracts/session-revocation.md`](../../../specs/001-project-platform/contracts/session-revocation.md), [`docs/issues/FIX_GithubIssue57.md`](../../issues/FIX_GithubIssue57.md), [`docs/issues/FIX_GithubIssue58.md`](../../issues/FIX_GithubIssue58.md).
+**Spec:** [`contracts/CONTRACT_AUTH_DOOR.md`](../../../contracts/CONTRACT_AUTH_DOOR.md) §3.4 (live contract), [`docs/designs/spec001-project-platform.md`](../../designs/spec001-project-platform.md), [`docs/issues/FIX_GithubIssue57.md`](../../issues/FIX_GithubIssue57.md), [`docs/issues/FIX_GithubIssue58.md`](../../issues/FIX_GithubIssue58.md).
 
 ## Global Constraints
 
@@ -60,7 +60,7 @@ Most likely first. Each line is pinned by a test in the task named in brackets.
 ### Task 1: Branch, clean the tree, reconcile the docs
 
 **Files:**
-- Modify: `contracts/CONTRACT_AUTH_DOOR.md:44-46`, `specs/001-project-platform/contracts/session-revocation.md:25-28`, `docs/platform-architecture.html:1581-1583`, `docs/issues/FIX_GithubIssue57.md`, `docs/issues/FIX_GithubIssue58.md`, `docs/issues/index.md`
+- Modify: `contracts/CONTRACT_AUTH_DOOR.md:44-46`, `docs/designs/spec001-project-platform.md`, `docs/platform-architecture.html:1581-1583`, `docs/issues/FIX_GithubIssue57.md`, `docs/issues/FIX_GithubIssue58.md`, `docs/issues/index.md`
 
 **Interfaces:**
 - Consumes: the uncommitted contract edits already in the working tree.

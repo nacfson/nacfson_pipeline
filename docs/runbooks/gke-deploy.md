@@ -13,7 +13,7 @@ git status --short
 reads `main` from GitHub, so both must be the reviewed, merged `main`.
 
 > **Start only after Spec 012 Gates 2 and 3 have passed** (see
-> [`specs/012-gke-platform-migration/quickstart.md`](../../specs/012-gke-platform-migration/quickstart.md)).
+> [`docs/designs/spec012-gke-platform-migration.md`](../designs/spec012-gke-platform-migration.md)).
 > Step 4 starts billing, about $65 a month.
 
 ---
@@ -183,7 +183,7 @@ there is a later, separate change (see "Later: move images to Google's registry"
 
 ## 8. Next: move the data and switch DNS
 
-Follow **Gate 4** in [`specs/012-gke-platform-migration/quickstart.md`](../../specs/012-gke-platform-migration/quickstart.md):
+Follow **Gate 4** in [`docs/designs/spec012-gke-platform-migration.md`](../designs/spec012-gke-platform-migration.md):
 fresh export from vps-k3s → restore onto GKE → test → point DNS at `ingress_ip`.
 
 ---
@@ -205,7 +205,7 @@ them: pods, copies, CPU and memory. Terraform does not re-apply itself the way F
 
 **Open decision:** whether these Terraform changes should later be applied automatically (a GitHub
 Actions pipeline or Flux's Tofu Controller) is deferred. Until then you apply by hand. See
-[Spec 015 research R14](../../specs/015-gke-terraform-infra/research.md) and constitution
+[Spec 015 R14](../designs/spec015-gke-terraform-infra.md) and constitution
 Clarification 2.4.1.
 
 **More or bigger nodes** (Terraform)
@@ -238,7 +238,7 @@ within about 5 minutes. If preflight fails, the service does not fit: add nodes 
 Optional. It makes downloads faster (same region) and removes the dependency on GitHub.
 
 1. Build and push into `nacfson-public` with Cloud Build (`deploy/gcp/cloudbuild.yaml`, contract:
-   [Spec 012 GAR contract](../../specs/012-gke-platform-migration/contracts/portable-network-policy-and-gar.md)).
+   [Spec 012 GAR contract](../designs/spec012-gke-platform-migration.md)).
 2. In a PR, change each `image:` under `deploy/` to
    `asia-northeast3-docker.pkg.dev/nacfson-pipeline/nacfson-public/<name>@sha256:<digest>`.
 3. Merge. Flux rolls the pods onto the new images.

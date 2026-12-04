@@ -146,7 +146,7 @@ git worktree remove .worktrees/images-<project>-$STAMP
 
 If checks fail, keep the worktree, fix the failure, and push again.
 
-Stop at a green PR. Do not merge, do not push to `main`, and do not rewrite historical digests in `SPEC.md` or `specs/`.
+Stop at a green PR. Do not merge, do not push to `main`, and do not rewrite historical digests in `SPEC.md` or `docs/designs/`.
 
 ## Multiple projects
 

@@ -65,7 +65,7 @@
 **Interfaces:**
 - Consumes: Spec §5.1 (`REVIEW.md` and `CLAUDE.md`) and §5.5 (`config/review-policy.json` & `config/review-circuit-breaker.json`).
 - Produces:
-  - `config/review-policy.json` with keys: `schema_version` (`"1.0"`), `max_nits` (`2`), `max_rounds` (`3`), `trusted_authors` (`["nacfson"]`), `skip_paths` (`["deploy/platform/cert-manager/upstream/**", "deploy/platform/cni/upstream/**", "**/gotk-components.yaml"]`), `low_paths` (`["docs/**", "*.md", "tests/review-evals/**"]`), `high_paths` (`["gateway/**", "services/vault-proxies/**", "deploy/platform/**", "clusters/**", "bootstrap/**", ".github/workflows/**", "scripts/platform-preflight.py", "scripts/render-invariants.py", ".specify/memory/constitution.md", "contracts/**", "docs/platform-architecture.html"]`).
+  - `config/review-policy.json` with keys: `schema_version` (`"1.0"`), `max_nits` (`2`), `max_rounds` (`3`), `trusted_authors` (`["nacfson"]`), `skip_paths` (`["deploy/platform/cert-manager/upstream/**", "deploy/platform/cni/upstream/**", "**/gotk-components.yaml"]`), `low_paths` (`["docs/**", "*.md", "tests/review-evals/**"]`), `high_paths` (`["gateway/**", "services/vault-proxies/**", "deploy/platform/**", "clusters/**", "bootstrap/**", ".github/workflows/**", "scripts/platform-preflight.py", "scripts/render-invariants.py", "CONSTITUTION.md", "contracts/**", "docs/platform-architecture.html"]`).
   - `config/review-circuit-breaker.json` with keys: `state` (`"CLOSED"`), `recent_incidents` (`0`), `max_recent_incidents` (`2`), `incidents` (`[]`).
 
 - [ ] **Step 1: Write the failing test**
@@ -660,7 +660,7 @@ git commit -m "feat(hooks): enforce review-cycle gate across multi-agent hooks a
 - Consumes: `scripts/review-cycle.py` (`eval`, `classify-risk`, `circuit-breaker`) from Task 2.
 - Produces:
   - `.github/PULL_REQUEST_TEMPLATE.md` containing sections `## Intent`, `## Testing & Verification`, `## Risk Tier`, `## How to Revert`, and `## Automated Review Receipt`.
-  - `.github/CODEOWNERS` mapping sensitive paths (`gateway/`, `services/vault-proxies/`, `deploy/platform/`, `clusters/`, `bootstrap/`, `.github/workflows/`, `.specify/memory/constitution.md`, `contracts/`) to `@nacfson`.
+  - `.github/CODEOWNERS` mapping sensitive paths (`gateway/`, `services/vault-proxies/`, `deploy/platform/`, `clusters/`, `bootstrap/`, `.github/workflows/`, `CONSTITUTION.md`, `contracts/`) to `@nacfson`.
   - `.github/workflows/lint.yaml` and `.github/workflows/gitops.yaml` updated with `merge_group:` trigger.
   - `.github/workflows/review-gate.yaml` running on `pull_request`, `merge_group`, and `schedule` (nightly `0 3 * * *`), executing `python3 -m unittest discover tests/review_cycle`, `python3 scripts/review-cycle.py eval`, and `python3 scripts/review-cycle.py classify-risk --scope branch`.
   - `scripts/rollback-change.sh` (executable bash script supporting `--dry-run <commit>` and live revert + `python3 scripts/review-cycle.py circuit-breaker --record-incident <commit>`).
@@ -685,7 +685,7 @@ class TestCiGovernanceAndEvals(unittest.TestCase):
         for heading in ("## Testing", "## Risk", "## How to Revert", "## Automated Review Receipt"):
             self.assertIn(heading, pr_tpl)
         codeowners = (ROOT / ".github/CODEOWNERS").read_text(encoding="utf-8")
-        for protected in ("/gateway/", "/deploy/platform/", "/.github/workflows/", "/.specify/memory/constitution.md"):
+        for protected in ("/gateway/", "/deploy/platform/", "/.github/workflows/", "/CONSTITUTION.md"):
             self.assertIn(protected, codeowners)
 
     def test_workflows_include_merge_group_and_review_gate(self):

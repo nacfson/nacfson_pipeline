@@ -24,7 +24,7 @@
     ".github/workflows/**",
     "scripts/ci/platform-preflight.py",
     "scripts/ci/render-invariants.py",
-    ".specify/memory/constitution.md",
+    "CONSTITUTION.md",
     "contracts/**",
     "docs/platform-architecture.html"
   ]

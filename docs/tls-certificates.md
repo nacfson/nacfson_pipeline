@@ -215,7 +215,7 @@ Automated verification is provided by `scripts/verify/verify-tls.sh` (read-only)
 
 ## 10. Add a hostname
 
-To add a new hostname, follow the contract in [specs/008-platform-tls-termination/contracts/certificate-inventory.md](../specs/008-platform-tls-termination/contracts/certificate-inventory.md):
+To add a new hostname, follow the contract in [spec008-platform-tls-termination.md](designs/spec008-platform-tls-termination.md):
 
 1. Append a `Certificate` (`<label>-tls`) to `deploy/platform/tls/certificates.yaml` with base values (`<label>.example.com`, `selfsigned`).
 2. Append `- secretName: <label>-tls` to `deploy/platform/tls/tls-store.yaml`.

@@ -10,7 +10,7 @@ As AI agents (`agy`, `omp`, `opencode`, `claude`, `codex`, `grok`, `cursor`) aut
 The goal of this design is to embed the **entire 10-stage Anthropic build and review cycle** into `nacfson_pipeline` so that:
 - Verification, code review, security review, and importance/risk classification run **continuously during local work (even when no PR exists)** as well as **on every Pull Request and in the Merge Queue**.
 - Antigravity (`agy`) subagents with specialized role prompts execute the parallel LLM review, verifier voting, and exception classification passes first, while all rulebooks, skills, commands, hooks, and review receipts use **portable, agent-agnostic formats** compatible with `omp` (Oh-my-pi), `opencode`, Claude Code, Codex, Grok, and Cursor.
-- Low-risk changes with green deterministic checks and zero open review/security findings can clear with minimal human overhead, while high-risk paths (`gateway/`, `deploy/platform/vault/`, `deploy/platform/cni/`, `.github/workflows/`, `.specify/memory/constitution.md`) strictly require human review, backed by fast rollback, a revert/incident circuit breaker, and a daily regression eval harness.
+- Low-risk changes with green deterministic checks and zero open review/security findings can clear with minimal human overhead, while high-risk paths (`gateway/`, `deploy/platform/vault/`, `deploy/platform/cni/`, `.github/workflows/`, `CONSTITUTION.md`) strictly require human review, backed by fast rollback, a revert/incident circuit breaker, and a daily regression eval harness.
 
 ---
 
@@ -98,7 +98,7 @@ Every change flows through five enforced checkpoints plus a post-merge and conti
      - `deploy/platform/vault/`, `deploy/platform/database/`, `services/vault-proxies/`: Plaintext secrets in Git/pods, broken transit/DB proxy boundaries, or non-stdlib Go imports.
      - `deploy/platform/cni/`, `deploy/platform/tls/`, `deploy/platform/ingress/`: Overly permissive egress (`0.0.0.0/0` / `world`), tenant TLS secrets, or bypassing `ingress-allowlist.yaml`.
      - `deploy/projects/` & `clusters/`: Breaking $1/n$ resource budgets, missing Guaranteed QoS (`requests == limits`), mutable image tags instead of `@sha256:...`, or coupled liveness/readiness probes.
-     - `docs/`, `contracts/`, `specs/`: Documentation that lies or drifts from `docs/platform-architecture.html` and `scripts/render-invariants.py`.
+     - `docs/`, `contracts/`, `docs/designs/`: Documentation that lies or drifts from `docs/platform-architecture.html` and `scripts/render-invariants.py`.
   2. **Evidence & Signal Rules:**
      - Every finding MUST cite an exact `file:line` range and concrete failure mechanism (no guessing from variable/function names).
      - Style-only, formatting, and diagnostic cleanup comments are dropped.
@@ -115,7 +115,7 @@ To use Antigravity (`agy`) subagents first while keeping `omp` and `opencode` fi
 | **E2E Behavior Checker** | `.agents/review-prompts/e2e-behavior.md` | Pre-PR pass: verifies runtime contracts, probe separation, CORS, and handbook sync. |
 | **Bug Hunter** | `.agents/review-prompts/bug-reviewer.md` | Parallel review hunter: logic errors, race conditions, nil/error handling, shell/python edge cases. |
 | **Security Reviewer** | `.agents/review-prompts/security-reviewer.md` | Parallel blocking review pass: secret leaks, RBAC/NetworkPolicy widening, OIDC/cookie/TLS flaws, injection. |
-| **Contract Reviewer** | `.agents/review-prompts/contract-reviewer.md` | Parallel review hunter: checks diff against ` .specify/memory/constitution.md`, `contracts/CONTRACT_*.md`, and `REVIEW.md`. |
+| **Contract Reviewer** | `.agents/review-prompts/contract-reviewer.md` | Parallel review hunter: checks diff against `CONSTITUTION.md`, `contracts/CONTRACT_*.md`, and `REVIEW.md`. |
 | **Finding Verifier** | `.agents/review-prompts/finding-verifier.md` | Fresh-context voter: receives candidate findings from the parallel hunters, inspects actual `file:line` context, drops false positives/style noise, enforces the 2-nit cap, tags survivors (`Important`, `Security`, `Nit`, `Pre-existing`), and checks bug classes. |
 | **Risk Classifier** | `.agents/review-prompts/risk-classifier.md` | Exception classifier (Stage 2 of risk classification): evaluates whether a diff with a `Low`/`Medium` path tier still carries hidden architectural or operational blast radius requiring an extra human reviewer. |
 
@@ -130,7 +130,7 @@ To use Antigravity (`agy`) subagents first while keeping `omp` and `opencode` fi
 Selected automatically by path sensitivity or overridden via `--depth`:
 - **`Quick`:** For docs-only or comment-only changes (`*.md`, `docs/` excluding `platform-architecture.html`). Runs 1 combined review + verifier pass.
 - **`Standard`:** Default for scripts, tests, and ordinary manifests. Runs parallel `bug-reviewer`, `security-reviewer`, and `contract-reviewer` + `finding-verifier`.
-- **`Deep`:** Mandatory for `High`-risk paths (`gateway/`, `services/vault-proxies/`, `deploy/platform/`, `.github/workflows/`, `.specify/memory/constitution.md`). Adds `e2e-behavior` and `risk-classifier` exception audit.
+- **`Deep`:** Mandatory for `High`-risk paths (`gateway/`, `services/vault-proxies/`, `deploy/platform/`, `.github/workflows/`, `CONSTITUTION.md`). Adds `e2e-behavior` and `risk-classifier` exception audit.
 
 ### 5.4 Convergence Guardrails & Finding Resolution Protocol
 To prevent infinite agent review-fix loops:
@@ -149,7 +149,7 @@ Configured in `config/review-policy.json` and executed by `scripts/review-cycle.
 | :--- | :--- | :--- |
 | **`Low`** | Docs, comments, unit test additions, or isolated eval fixtures (`tests/`, `docs/` non-handbook) with 0 open findings, trusted author, and circuit breaker `CLOSED`. | **0 additional humans** (the human who prompted/authored the change + green automated & agent review gates suffice). |
 | **`Medium`** | Ordinary scripts, non-boundary project workload tweaks (`deploy/projects/pn/`), hooks, skills, or non-critical tooling. | **1 human approval** (can be the trusted author/prompter signing off on the PR checklist). |
-| **`High`** | Any change touching sensitive paths (`gateway/`, `services/vault-proxies/`, `deploy/platform/**`, `clusters/**`, `bootstrap/**`, `.github/workflows/**`, `scripts/platform-preflight.py`, `scripts/render-invariants.py`, `.specify/memory/constitution.md`, `contracts/**`), OR flagged by Classifier 2 (`risk-classifier` subagent), OR untrusted author, OR circuit breaker `OPEN`. | **2 human approvals** (or explicit repository owner sign-off via `CODEOWNERS` in single-maintainer mode). |
+| **`High`** | Any change touching sensitive paths (`gateway/`, `services/vault-proxies/`, `deploy/platform/**`, `clusters/**`, `bootstrap/**`, `.github/workflows/**`, `scripts/platform-preflight.py`, `scripts/render-invariants.py`, `CONSTITUTION.md`, `contracts/**`), OR flagged by Classifier 2 (`risk-classifier` subagent), OR untrusted author, OR circuit breaker `OPEN`. | **2 human approvals** (or explicit repository owner sign-off via `CODEOWNERS` in single-maintainer mode). |
 
 **Safety Rules:**
 - **The change sets the tier, not the author.**
@@ -240,7 +240,7 @@ Configured in `config/review-policy.json` and executed by `scripts/review-cycle.
 ### 5.8 Pull Request, Merge Queue, Post-Merge Rollback & Circuit Breaker
 1. **PR Template (`.github/PULL_REQUEST_TEMPLATE.md`) & `.github/CODEOWNERS`:**
    - Enforces sections for **Intent**, **Testing & Verification Output**, **Risk Tier (`Low`/`Medium`/`High`)**, and **How to Revert**.
-   - `CODEOWNERS` maps sensitive paths (`gateway/`, `deploy/platform/`, `clusters/`, `.github/workflows/`, `.specify/memory/constitution.md`, `contracts/`) to repository owners.
+   - `CODEOWNERS` maps sensitive paths (`gateway/`, `deploy/platform/`, `clusters/`, `.github/workflows/`, `CONSTITUTION.md`, `contracts/`) to repository owners.
 2. **GitHub Actions Workflows:**
    - Update `.github/workflows/lint.yaml` and `.github/workflows/gitops.yaml` to include `merge_group:` triggers for the GitHub Merge Queue.
    - Add `.github/workflows/review-gate.yaml` triggered on `pull_request`, `merge_group`, and `schedule` (nightly scan):

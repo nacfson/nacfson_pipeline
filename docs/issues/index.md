@@ -8,7 +8,7 @@ When a GitHub issue is filed or analyzed:
 
 1. Add `docs/issues/FIX_GithubIssue<number>.md`. Do not add a second `troubleshooting.md` per issue.
 2. Add a row to this index. This file is the aggregate. The root [`INDEX.md`](../../INDEX.md) only links here.
-3. If the issue changes a platform rule, update the live contract in [`contracts/`](../../contracts/) in the same change. Historical `specs/*/contracts/` notes do not override that live contract.
+3. If the issue changes a platform rule, update the live contract in [`contracts/`](../../contracts/) in the same change. Historical `docs/designs/` notes do not override that live contract.
 4. Say what was checked and what was not. A closed GitHub issue is not proof the cluster matches the note.
 
 Opening this repo in OpenCode runs `scripts/hooks/sync-github-issues.py` once. That refreshes this index and creates a missing FIX_ file. It does not rewrite an existing FIX_ body and it does not edit contracts/.

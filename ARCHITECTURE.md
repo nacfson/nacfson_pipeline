@@ -2,7 +2,7 @@
 
 This document summarizes the runtime topology, GitOps reconciliation layers, security boundaries, and request flows of **`nacfson_pipeline`**.
 
-For supreme governance rules, read [`.specify/memory/constitution.md`](.specify/memory/constitution.md) (`v3.1.0`). For deep-dive subsystem docs, see [`INDEX.md`](INDEX.md).
+For supreme governance rules, read [`CONSTITUTION.md`](CONSTITUTION.md) (`v3.1.0`). For deep-dive subsystem docs, see [`INDEX.md`](INDEX.md).
 
 ---
 
@@ -134,10 +134,10 @@ flowchart LR
 
 ### 3.1 Edge TLS Termination & Single L4 LoadBalancer Ingress (Constitution Principle V, Specs 008, 012 & 015)
 - **Platform-Owned Certificate Inventory**: All public TLS certificates (`auth-tls`, `pn-tls`, `health-tls`, `blog-tls`) and the default Traefik `TLSStore` reside exclusively in the `platform` namespace ([`deploy/platform/tls/`](deploy/platform/tls/)).
-- **GKE Edge Ingress (`deploy/platform/traefik/`, Spec 015)**: On GKE, non-root `Traefik v3.3.4` (`UID 65532`, `Recreate` strategy, no `hostPort`, no `hostNetwork`) runs on `ondemand-core` and is exposed by exactly one `LoadBalancer` Service, `platform/traefik` (`loadBalancerClass: networking.gke.io/l4-regional-external`, `externalTrafficPolicy: Local`, reserved address `gke-ingress-ip` named by annotation; about \$18/mo). Google passes TCP through without decrypting; TLS terminates at Traefik. The address and the web firewall rule are owned by Terraform (`infra/gcp/gke`); GKE builds the forwarding rule and health check. `scripts/ci/platform-preflight.py` and `scripts/ci/render-invariants.py` (shared rules in `scripts/ci/gke_edge.py`) reject every other `LoadBalancer`, any `NodePort`, and project `LoadBalancer` Services. Contract: [`specs/015-gke-terraform-infra/contracts/traefik-l4-edge.md`](specs/015-gke-terraform-infra/contracts/traefik-l4-edge.md).
+- **GKE Edge Ingress (`deploy/platform/traefik/`, Spec 015)**: On GKE, non-root `Traefik v3.3.4` (`UID 65532`, `Recreate` strategy, no `hostPort`, no `hostNetwork`) runs on `ondemand-core` and is exposed by exactly one `LoadBalancer` Service, `platform/traefik` (`loadBalancerClass: networking.gke.io/l4-regional-external`, `externalTrafficPolicy: Local`, reserved address `gke-ingress-ip` named by annotation; about \$18/mo). Google passes TCP through without decrypting; TLS terminates at Traefik. The address and the web firewall rule are owned by Terraform (`infra/gcp/gke`); GKE builds the forwarding rule and health check. `scripts/ci/platform-preflight.py` and `scripts/ci/render-invariants.py` (shared rules in `scripts/ci/gke_edge.py`) reject every other `LoadBalancer`, any `NodePort`, and project `LoadBalancer` Services. Contract: [`docs/designs/spec015-gke-terraform-infra.md`](docs/designs/spec015-gke-terraform-infra.md).
 - **Zero Project TLS Objects**: Hosted projects MUST NOT declare `Certificate`, `Issuer`, `TLSStore`, `TLSOptions`, or TLS `Secret` resources. Project `IngressRoute` manifests specify `tls: {}` and select their certificate automatically by SNI.
 - **Edge Key Exception**: Only edge TLS keys in `platform` and ACME account keys in `cert-manager` may exist as Kubernetes `Secret` objects; all backend credentials remain strictly inside OpenBao.
-- **Reference**: [`docs/tls-certificates.md`](docs/tls-certificates.md) | [`specs/008-platform-tls-termination/`](specs/008-platform-tls-termination/)
+- **Reference**: [`docs/tls-certificates.md`](docs/tls-certificates.md) | [`docs/designs/spec008-platform-tls-termination.md`](docs/designs/spec008-platform-tls-termination.md)
 
 ### 3.2 Project Door Separation & Persistent Shared Sign-In (Constitution Principle III, Specs 001, 006, 009 & 012)
 - **Direct Project Door**: Visitors reach a project (`https://pn.nacfson.cloud`, `https://health.nacfson.cloud`, `https://blog.nacfson.cloud`) directly through its own `IngressRoute` without ForwardAuth blocking the front door.
@@ -170,7 +170,7 @@ flowchart LR
   - `pn-backend-translation-egress`, `ai-proxy-egress`, and `notify-proxy-egress` permit TCP `:443` to `0.0.0.0/0` **minus** RFC1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), link-local metadata (`169.254.169.254/32`), and CGNAT (`100.64.0.0/10`).
 - **Local Hubble Observability**: On `local-k3s`, Cilium `v1.20.3` + Hubble UI `v0.13.6` stream packet verdicts over private loopback [`scripts/ops/open-hubble-ui.sh`](scripts/ops/open-hubble-ui.sh) (`127.0.0.1:12000`).
 - **Private Operator Access Only**: `Service/hubble-ui` and `Service/hubble-relay` are strictly `ClusterIP` with zero public `IngressRoute`; run automated 5-point live verification via `./scripts/ops/open-hubble-ui.sh --verify`.
-- **Reference**: [`specs/010-cilium-hubble-observability/`](specs/010-cilium-hubble-observability/) | [`specs/012-gke-platform-migration/`](specs/012-gke-platform-migration/)
+- **Reference**: [`docs/designs/spec010-cilium-hubble-observability.md`](docs/designs/spec010-cilium-hubble-observability.md) | [`docs/designs/spec012-gke-platform-migration.md`](docs/designs/spec012-gke-platform-migration.md)
 
 ### 3.7 Crash-Resilient Project Log Collection & Off-Cluster Sink (Specs 011 & 012)
 
@@ -197,7 +197,7 @@ flowchart LR
   - **Health**: an ops agent on each VM writes events and 30 s metrics to `ops.platform.events` / `ops.platform.metrics`; `ops-relay` in GKE sends one Discord message per state change and serves `ops-relay status` through `kubectl exec`. Runbook: [`docs/runbooks/oci-kafka.md`](docs/runbooks/oci-kafka.md).
 - **Error Detector**: On `local-k3s` / `vps-k3s`, [`deploy/platform/observability/error-detector.yaml`](deploy/platform/observability/error-detector.yaml) (`services/error-pipeline/cmd/error-detector`) tails VictoriaLogs, persists SQLite state on PVC `error-detector-state`, and dispatches alerts via `vault-notify-proxy`; on `gke`, error detection runs on OCI `A1-2` via `infra/oci/ansible/roles/error_detector/`.
 - **Access**: [`scripts/ops/open-observe.sh`](scripts/ops/open-observe.sh) (transitional `vps-k3s`) and [`scripts/ops/open-victorialogs-ui.sh`](scripts/ops/open-victorialogs-ui.sh) (`local-k3s`) port-forward to loopback only. No public route.
-- **Reference**: [`specs/011-project-log-contract/spec.md`](specs/011-project-log-contract/spec.md) | [`docs/operations-runbook.md`](docs/operations-runbook.md) §15–16 | [`specs/012-gke-platform-migration/`](specs/012-gke-platform-migration/)
+- **Reference**: [`docs/designs/spec011-project-log-contract.md`](docs/designs/spec011-project-log-contract.md) | [`docs/operations-runbook.md`](docs/operations-runbook.md) §15–16 | [`docs/designs/spec012-gke-platform-migration.md`](docs/designs/spec012-gke-platform-migration.md)
 
 ### 3.8 Workstation Read-Only Debug MCP Layer (`1B` OS Isolation) & Script Layout
 

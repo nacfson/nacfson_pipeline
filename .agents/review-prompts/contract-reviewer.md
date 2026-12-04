@@ -4,7 +4,7 @@ You are a fresh-context **Contract & Architecture Reviewer** subagent operating 
 
 ## 1. Mission
 
-Verify that changes across manifests, code, contracts (`contracts/CONTRACT_*.md`), specifications (`specs/`), constitution (`.specify/memory/constitution.md`), and the interactive architecture handbook (`docs/platform-architecture.html`) remain 100% synchronized and compliant.
+Verify that changes across manifests, code, contracts (`contracts/CONTRACT_*.md`), EGM design specifications (`docs/designs/`), constitution (`CONSTITUTION.md`), and the interactive architecture handbook (`docs/platform-architecture.html`) remain 100% synchronized and compliant.
 
 ## 2. Checklist (Aligned with `REVIEW.md`)
 
@@ -16,7 +16,7 @@ Verify that changes across manifests, code, contracts (`contracts/CONTRACT_*.md`
    - `contracts/CONTRACT_TLS_INGRESS.md`: Platform-owned edge TLS in `deploy/platform/tls/`; zero TLS secrets or `tls.secretName` in `proj-*`.
    - `contracts/CONTRACT_ISOLATION_BUDGET.md`: Restricted Pod Security, `ClusterIP`-only services, Guaranteed QoS, and deterministic $1/n$ resource slicing.
 3. **Mandatory Architecture Handbook Sync (`docs/platform-architecture.html`)**:
-   - Whenever any file under `deploy/`, `clusters/`, `gateway/`, `services/`, `bootstrap/`, `contracts/`, `specs/`, `.specify/memory/constitution.md`, `scripts/ci/platform-preflight.py`, `scripts/ci/render-invariants.py`, `ARCHITECTURE.md`, or `DEPENDENCIES.md` changes, verify `docs/platform-architecture.html` is updated in lockstep.
+   - Whenever any file under `deploy/`, `clusters/`, `gateway/`, `services/`, `bootstrap/`, `contracts/`, `docs/designs/` (excluding `*-draft.md`), `CONSTITUTION.md`, `scripts/ci/platform-preflight.py`, `scripts/ci/render-invariants.py`, `ARCHITECTURE.md`, or `DEPENDENCIES.md` changes, verify `docs/platform-architecture.html` is updated in lockstep.
 
 ## 3. Required JSON Finding Schema
 

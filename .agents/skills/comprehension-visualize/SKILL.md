@@ -11,7 +11,7 @@ $ARGUMENTS
 
 ## 1. Purpose & Unified Architecture
 
-`comprehension-visualize` is the single unified HTML visualization engine for technical comprehension, change summaries, interactive state/network sandboxes, Spec-Kit implementation plans, and canonical architecture handbooks. It replaces standalone ad-hoc HTML pages and supersedes `comprehension-sandbox`.
+`comprehension-visualize` is the single unified HTML visualization engine for technical comprehension, change summaries, interactive state/network sandboxes, EGM implementation plans, and canonical architecture handbooks. It replaces standalone ad-hoc HTML pages and supersedes `comprehension-sandbox`.
 
 ```mermaid
 flowchart LR
@@ -33,7 +33,7 @@ Always choose the mode matching the user's intent:
 | :--- | :--- | :--- | :--- | :--- |
 | **Mode 1: `temp-summary`** (`diff-digest`) | User asks to summarize recent changes, a PR/branch, or a spec/feature in a temporary/disposable HTML file. | `<appDataDir>/brain/<conversation-id>/scratch/viz_<slug>.html` | **0 impact** (outside repo worktree; includes copyable `rm -f` cleanup command) | 1. **Executive Delta (`ACTION`/`CAUSE`/`EFFECT`/`VERIFY` + Before/After)**<br/>2. **Interactive Flow / Policy Simulator**<br/>3. **File Impact Matrix & Code Diffs**<br/>4. **Interactive Verification Playbook (Copyable CLI)** |
 | **Mode 2: `interactive-sandbox`** | User wants to visually explore or stress-test state machines, network packet flows, auth routing, or budget math. | `<appDataDir>/brain/<conversation-id>/scratch/viz_<slug>.html` | **0 impact** (outside repo worktree) | 1. **Interactive Parameter / Scenario Controls**<br/>2. **Live Animated SVG / Canvas Visualizer**<br/>3. **Real-Time Verdict & Event Trace Log** |
-| **Mode 3: `plan-blueprint`** | Triggered during `/plan` or `/speckit-plan` to render an executable technical implementation plan. | `agy_plan/html/<plan-name>.html` | **Tracked in repo** | 1. **Architecture & Data-Flow Diagrams (SVG/Mermaid)**<br/>2. **Scope & Resource Budget Breakdown**<br/>3. **Proposed Code Diffs**<br/>4. **Automated Verification Gate Commands** |
+| **Mode 3: `plan-blueprint`** | Triggered during `/plan` or `/egm:egm-draft` to render an executable technical implementation plan. | `agy_plan/html/<plan-name>.html` | **Tracked in repo** | 1. **Architecture & Data-Flow Diagrams (SVG/Mermaid)**<br/>2. **Scope & Resource Budget Breakdown**<br/>3. **Proposed Code Diffs**<br/>4. **Automated Verification Gate Commands** |
 | **Mode 4: `canonical-handbook`** | Updating or creating a persistent system architecture portal (e.g., `docs/platform-architecture.html`). | `docs/<name>.html` | **Tracked & Hook-Enforced** | Full multi-tab interactive architecture handbook synchronized with repo invariants. |
 
 ---

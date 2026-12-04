@@ -65,7 +65,7 @@ The platform was architected with lofty enterprise-grade goals:
 This audit was conducted under a **strict read-only constraint**: zero tracked files were modified, and existing cluster manifests, scripts, Go code, and test suites were analyzed through direct source inspection, AST evaluation, test execution, and static analysis.
 
 The investigation spanned all seven platform trust boundaries and three architectural complexity dimensions:
-- **Codebases Audited**: `gateway/` (~2,500 LOC Go), `services/vault-proxies/` (~1,300 LOC Go), `scripts/` (>3,300 LOC Python/Bash), `deploy/platform/` (52 K8s manifests), `deploy/projects/` (14 K8s manifests), `clusters/` (Flux DAG & overlays), `bootstrap/` (Ansible playbook & systemd templates), `contracts/`, and `specs/` (110 markdown specifications).
+- **Codebases Audited**: `gateway/` (~2,500 LOC Go), `services/vault-proxies/` (~1,300 LOC Go), `scripts/` (>3,300 LOC Python/Bash), `deploy/platform/` (52 K8s manifests), `deploy/projects/` (14 K8s manifests), `clusters/` (Flux DAG & overlays), `bootstrap/` (Ansible playbook & systemd templates), `contracts/`, and `docs/designs/` (14 consolidated EGM design specifications).
 - **Verification Harness**: Validated against live unit test suites (`go test`, `python -m unittest discover tests/preflight`), Kustomize rendering engines (`./scripts/ci/render-validate.sh`), and the architecture synchronization gate (`python3 scripts/hooks/check-arch-doc-sync.py --worktree`).
 
 ### 1.3 Summary Findings Scorecard
@@ -753,11 +753,11 @@ The platform demonstrates exceptional ambition, conceptual elegance, and an admi
 #### SEC-TB6-02: Public Internet Exposure of K3s API Server and Kubelet Due to Missing Host Firewall Baseline
 - **Severity**: Medium
 - **CWE**: CWE-284 (Improper Access Control) / CWE-1188 (Insecure Default Initialization)
-- **File / Lines**: `bootstrap/templates/k3s.service.j2:20`, `specs/003-minimal-vm-bootstrap/spec.md:80`, `deploy/platform/cni/upstream/cilium.yaml:202`
+- **File / Lines**: `bootstrap/templates/k3s.service.j2:20`, `docs/designs/spec003-minimal-vm-bootstrap.md`, `deploy/platform/cni/upstream/cilium.yaml:202`
 - **Vulnerability Mechanics**:
   - `templates/k3s.service.j2:20` sets `ExecStart=/usr/local/bin/k3s server --flannel-backend=none --disable-network-policy`.
   - K3s binds port 6443 (API server) and port 10250 (kubelet) to `0.0.0.0` (all interfaces).
-  - `specs/003-minimal-vm-bootstrap/spec.md:80` (`FR-008`) explicitly excludes managing host firewalls.
+  - `docs/designs/spec003-minimal-vm-bootstrap.md` (`FR-008`) explicitly excludes managing host firewalls.
   - Ubuntu 24.04 cloud images provision with UFW disabled (`inactive`).
   - `cilium.yaml:202` sets `enable-host-firewall: "false"`.
 - **Attack Scenario**:
@@ -1180,12 +1180,12 @@ Platform Infrastructure Memory Reservation (5,312 MiB Total)
 ---
 
 ##### OE-GOV-03: Extreme Specification Redundancy Across 110 Spec Markdown Files
-- **Affected Files**: `specs/001..010` (110 files across 10 directories), `contracts/CONTRACT_*.md` (6 files), `.specify/memory/constitution.md`, `ARCHITECTURE.md`, `SPEC.md`, `README.md`
+- **Affected Files**: `docs/designs/spec001..spec010.md`, `contracts/CONTRACT_*.md` (6 files), `CONSTITUTION.md`, `ARCHITECTURE.md`, `SPEC.md`, `README.md`
 - **Quantified Cost**:
   - Massive text duplication: The same 7 data flows, isolation rules, and probe contracts are redundantly detailed across specs, contracts, constitution, docs, and architecture files.
   - High drift liability: Updating a single port or configuration requires updating up to 10 markdown files.
 - **Original Intent**: Rigorous Spec-Driven Development (SDD).
-- **Simpler Alternative**: Archive historical specs (`specs/001..010`) to `archive/`. Retain `contracts/` as the single source of truth for runtime contracts and `ARCHITECTURE.md` for technical design.
+- **Simpler Alternative**: Archive historical specs (`docs/designs/spec001..spec010.md`). Retain `contracts/` as the single source of truth for runtime contracts and `ARCHITECTURE.md` for technical design.
 
 ---
 

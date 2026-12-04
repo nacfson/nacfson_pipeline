@@ -1,12 +1,12 @@
 # Runbook: OCI Kafka Cluster (Spec 013)
 
-The cluster receives GKE Fluent Bit records on three brokers (`a1-1`, `a1-2`, `micro-1`) with three controller voters (`a1-1`, `a1-2`, `micro-2`). Design: [specs/013-oci-kafka-cluster](../../specs/013-oci-kafka-cluster/). Declarations: [infra/kafka/cluster.yaml](../../infra/kafka/cluster.yaml).
+The cluster receives GKE Fluent Bit records on three brokers (`a1-1`, `a1-2`, `micro-1`) with three controller voters (`a1-1`, `a1-2`, `micro-2`). Design: [`docs/designs/spec013-oci-kafka-cluster.md`](../designs/spec013-oci-kafka-cluster.md). Declarations: [`infra/kafka/cluster.yaml`](../../infra/kafka/cluster.yaml).
 
 Agents never log in to the VMs or the cluster. Every command below is run by the operator, or by the control center where it says so.
 
 ## Measured log rate
 
-Not measured yet (task T001). Run the two commands in [research.md R12](../../specs/013-oci-kafka-cluster/research.md#r12-storage-retention-and-how-many-days-fit) and record here:
+Not measured yet (task T001). Run the two commands in [`spec013-oci-kafka-cluster.md` (R12)](../designs/spec013-oci-kafka-cluster.md) and record here:
 
 | Value | Result |
 |---|---|
@@ -25,7 +25,7 @@ Confirmed `ap-chuncheon-1` (`region-key: YNY`, `is-home-region: true`, `status: 
 ## Prerequisites
 
 - The OCI CLI signed in with an API key in `~/.oci/config`, and Google sign-in for the Terraform state bucket.
-- Optional for the first build: the control center's Kafka actions and runner identity ([contracts/ansible-runner.md](../../specs/013-oci-kafka-cluster/contracts/ansible-runner.md)). The runner's OCI API key and SSH key are made on the control center. Only the public API key reaches Terraform. Without them, you run Ansible yourself (break-glass) until the control center is ready.
+- Optional for the first build: the control center's Kafka actions and runner identity ([Ansible runner contract](../designs/spec013-oci-kafka-cluster.md)). The runner's OCI API key and SSH key are made on the control center. Only the public API key reaches Terraform. Without them, you run Ansible yourself (break-glass) until the control center is ready.
 - The Kafka CA in GKE: Flux layer `kafka-ca` reconciled, and `kubectl get clusterissuer kafka-mtls-ca` shows `Ready`.
 
 ## Enable the GKE side
@@ -305,7 +305,7 @@ SC-004 asks for each under 60 minutes, with nothing lost.
 
 ## Automated runs (Story 6)
 
-The control center applies merged changes and renews certificates without anyone at a keyboard. The contract between the two repositories is [contracts/ansible-runner.md](../../specs/013-oci-kafka-cluster/contracts/ansible-runner.md).
+The control center applies merged changes and renews certificates without anyone at a keyboard. The contract between the two repositories is documented in [`spec013-oci-kafka-cluster.md`](../designs/spec013-oci-kafka-cluster.md).
 
 ### What triggers what
 

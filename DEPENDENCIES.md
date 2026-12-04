@@ -6,13 +6,13 @@ This document tracks all runtime dependency rules, pinned third-party infrastruc
 
 ## 1. First-Party Go Services (Zero Third-Party Dependencies)
 
-Per [Constitution Principle III](.specify/memory/constitution.md) and Security Constraints, all in-repo Go services MUST use **pure Go standard library only** (`crypto/*`, `net/http`, `encoding/json`, `net/url`, `io`, etc.).
+Per [Constitution Principle III](CONSTITUTION.md) and Security Constraints, all in-repo Go services MUST use **pure Go standard library only** (`crypto/*`, `net/http`, `encoding/json`, `net/url`, `io`, etc.).
 
 | Module | Path | Go Toolchain | Allowed External Modules | Published Image (`asia-northeast3-docker.pkg.dev/nacfson-pipeline/nacfson-public/` & `ghcr.io/nacfson/`) |
 | :--- | :--- | :--- | :--- | :--- |
 | `nacfson_pipeline/gateway` | [`gateway/go.mod`](gateway/go.mod) | `go 1.22` | **None** (`0` `require` directives) | `platform-auth-gateway` |
 | `nacfson_pipeline/services/vault-proxies` | [`services/vault-proxies/go.mod`](services/vault-proxies/go.mod) | `go 1.22` | **None** (`0` `require` directives) | `vault-db-proxy`, `vault-ai-proxy`, `vault-notify-proxy` *(Spec 012 retired `vault-registry-proxy`)* |
-| `nacfson_pipeline/services/error-pipeline` | [`services/error-pipeline/go.mod`](services/error-pipeline/go.mod) | `go 1.26.0` (builder `golang:1.26.9-alpine`) | **Only** `github.com/twmb/franz-go` `v1.22.2` and its `pkg/kmsg` (Spec 013, `ops-relay`'s Kafka client; Go has no Kafka protocol in its standard library). Approved in `specs/013-oci-kafka-cluster/plan.md` Complexity Tracking and research R17 | `error-detector`, `logcheck`, `ops-relay` |
+| `nacfson_pipeline/services/error-pipeline` | [`services/error-pipeline/go.mod`](services/error-pipeline/go.mod) | `go 1.26.0` (builder `golang:1.26.9-alpine`) | **Only** `github.com/twmb/franz-go` `v1.22.2` and its `pkg/kmsg` (Spec 013, `ops-relay`'s Kafka client; Go has no Kafka protocol in its standard library). Approved in [`docs/designs/spec013-oci-kafka-cluster.md`](docs/designs/spec013-oci-kafka-cluster.md) Complexity Tracking and research R17 | `error-detector`, `logcheck`, `ops-relay` |
 | `nacfson_pipeline/services/wg-slot-agent` | [`services/wg-slot-agent/go.mod`](services/wg-slot-agent/go.mod) | `go 1.22` (builder `golang:1.26.9-alpine`) | **None** (`0` `require` directives) | `wg-slot-agent` (Spec 013) |
 
 > [!IMPORTANT]
@@ -22,7 +22,7 @@ Per [Constitution Principle III](.specify/memory/constitution.md) and Security C
 
 ## 2. Pinned Infrastructure & Platform Versions
 
-Per [Constitution Principle I](.specify/memory/constitution.md), third-party images MUST be pinned to exact upstream version tags (floating tags like `latest` or `16-alpine` on third-party images are prohibited), and hosted project images MUST be pinned by immutable `@sha256:...` digests.
+Per [Constitution Principle I](CONSTITUTION.md), third-party images MUST be pinned to exact upstream version tags (floating tags like `latest` or `16-alpine` on third-party images are prohibited), and hosted project images MUST be pinned by immutable `@sha256:...` digests.
 
 | Component | Pinned Version / Image | Where Declared |
 | :--- | :--- | :--- |
