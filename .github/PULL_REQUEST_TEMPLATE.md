@@ -24,7 +24,7 @@
 <!-- Exact command to roll back this change and trip the incident circuit breaker if post-merge regressions occur. -->
 
 ```bash
-./scripts/ops/rollback-change.sh <merge-commit-sha>
+./scripts/optional/ops/rollback-change.sh <merge-commit-sha>
 ```
 
 ## Automated Review Receipt

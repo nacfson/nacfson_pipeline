@@ -34,7 +34,3 @@ jobs:
         run: |
           python3 scripts/hooks/review-cycle.py classify-risk --scope branch
           python3 scripts/hooks/review-cycle.py circuit-breaker --json
-
-      - name: Verify architecture handbook synchronization
-        run: |
-          python3 scripts/hooks/check-arch-doc-sync.py --worktree

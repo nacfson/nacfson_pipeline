@@ -28,7 +28,7 @@ class TestCiGovernanceAndEvals(unittest.TestCase):
             self.assertIn(protected, codeowners)
 
     def test_workflows_include_merge_group_and_review_gate(self):
-        for wf in ("lint.yaml", "gitops.yaml", "review-gate.yaml"):
+        for wf in ("ci.yaml", "review-gate.yaml"):
             text = (ROOT / ".github/workflows" / wf).read_text(encoding="utf-8")
             self.assertIsNotNone(
                 re.search(r"^\s*merge_group\s*:", text, re.MULTILINE),
@@ -59,7 +59,7 @@ class TestCiGovernanceAndEvals(unittest.TestCase):
         self.assertIn('"must_pass_total": 2', proc.stdout)
 
     def test_rollback_script_dry_run(self):
-        script = ROOT / "scripts/ops/rollback-change.sh"
+        script = ROOT / "scripts/optional/ops/rollback-change.sh"
         self.assertTrue(script.is_file())
         self.assertTrue(os.access(script, os.X_OK))
         proc = subprocess.run(

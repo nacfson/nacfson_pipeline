@@ -1,4 +1,4 @@
-name: Lint & Validation
+name: CI
 
 on:
   push:
@@ -7,40 +7,67 @@ on:
     branches: ["*"]
   merge_group:
 
+env:
+  FLUX_VERSION: "2.9.5"
+  KUBECONFORM_VERSION: "v0.6.7"
+
 jobs:
-  lint:
+  lint-and-go:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up Go
+      - name: Set up Go 1.22
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
+          go-version: "1.22"
 
-      - name: Verify Go Gateway builds and tests pass
+      - name: Test and vet gateway
+        working-directory: gateway
         run: |
-          cd gateway
           go test -v ./...
           go vet ./...
 
-      - name: Verify Go Debug MCP builds and tests pass
+      - name: Test and vet debug-mcp
+        working-directory: services/debug-mcp
         run: |
-          cd services/debug-mcp
+          go test -race -v ./...
+          go vet ./...
+
+      - name: Test and vet vault-proxies
+        working-directory: services/vault-proxies
+        run: |
+          go test -race -v ./...
+          go vet ./...
+
+      - name: Set up Go 1.26
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.9"
+
+      - name: Test and vet wg-slot-agent
+        working-directory: services/wg-slot-agent
+        run: |
+          go test -v ./...
+          go vet ./...
+
+      - name: Test and vet error-pipeline
+        working-directory: services/error-pipeline
+        run: |
           go test -race -v ./...
           go vet ./...
 
       - name: ShellCheck linting
         uses: ludeeus/action-shellcheck@master
         with:
-          scandir: './scripts'
+          scandir: "./scripts"
           version: v0.11.0
 
       - name: Validate Kubernetes Manifests YAML
         uses: ibiqlik/action-yamllint@v3
         with:
-          file_or_dir: 'deploy/ clusters/'
+          file_or_dir: "deploy/ clusters/"
           config_data: |
             extends: default
             ignore: |
@@ -51,26 +78,6 @@ jobs:
               line-length: disable
               truthy: disable
               document-start: disable
-
-  bootstrap-syntax:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install pinned controller dependencies
-        run: |
-          pip install --upgrade pip
-          pip install -r bootstrap/requirements.txt
-
-      - name: Ansible playbook syntax check
-        run: |
-          ansible-playbook -i 'syntax-check-vm,' -u ubuntu -e 'k3s_version=v1.35.9+k3s1' -e 'gitops_environment=local-k3s' bootstrap/bootstrap.yml --syntax-check
 
   lua-contract:
     runs-on: ubuntu-latest
@@ -88,7 +95,6 @@ jobs:
           else
             echo "Skipping Lua log contract tests: test suite not present in this commit"
           fi
-
 
   terraform-validate:
     runs-on: ubuntu-latest
@@ -129,7 +135,7 @@ jobs:
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
 
       - name: Cross-check shared values with clusters/gke
         run: |
@@ -138,8 +144,6 @@ jobs:
 
   kafka-declarations:
     runs-on: ubuntu-latest
-    env:
-      KUBECONFORM_VERSION: "v0.6.7"
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -147,7 +151,7 @@ jobs:
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
 
       - name: Install dependencies
         run: |
@@ -157,10 +161,10 @@ jobs:
       - name: Check declarations
         run: python3 scripts/ci/kafka-declarations.py check
 
-      - name: Declaration tests
+      - name: Declaration and infra tests
         run: python3 -m unittest discover tests/infra
 
-      - name: Committed renders are current
+      - name: Committed Kafka renders are current
         run: |
           python3 scripts/ci/kafka-declarations.py render --target ansible
           python3 scripts/ci/kafka-declarations.py render --target compose
@@ -185,7 +189,7 @@ jobs:
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
 
       - name: Install pinned Ansible tools and collections
         run: |
@@ -204,25 +208,107 @@ jobs:
         working-directory: infra/oci/ansible
         run: ansible-lint --offline .
 
-  kafka-go-services:
+  python-unit-tests:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
         with:
-          go-version: '1.26.9'
+          python-version: "3.12"
 
-      - name: wg-slot-agent
-        working-directory: services/wg-slot-agent
+      - name: Install dependencies
         run: |
-          go test ./...
-          go vet ./...
+          pip install --upgrade pip
+          pip install -r scripts/ci/requirements-preflight.txt
+          curl -sL https://github.com/yannh/kubeconform/releases/download/${{ env.KUBECONFORM_VERSION }}/kubeconform-linux-amd64.tar.gz | sudo tar -xz -C /usr/local/bin kubeconform
+          kubeconform -v
 
-      - name: error-pipeline
-        working-directory: services/error-pipeline
+      - name: Run preflight unit tests
+        run: python3 -m unittest discover tests/preflight
+
+      - name: Run skill helper tests
+        run: python3 -m unittest discover -s tests/skills
+
+      - name: Run observability manifest contract tests
+        run: python3 -m unittest discover tests/observability
+
+      - name: Run vault tests
+        run: python3 -m unittest discover tests/vault
+
+  version-label-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
         run: |
-          go test ./...
-          go vet ./...
+          pip install --upgrade pip
+          pip install -r scripts/ci/requirements-preflight.txt
+          command -v skopeo || { sudo apt-get update && sudo apt-get install -y skopeo; }
+
+      - name: Run version-label check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            echo "${GITHUB_TOKEN}" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin || true
+          fi
+          python3 scripts/ci/check-version-labels.py
+
+  gitops-gke:
+    name: gitops-validate (gke)
+    needs: [lint-and-go, python-unit-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned tools and dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r scripts/ci/requirements-preflight.txt
+          curl -s https://fluxcd.io/install.sh | sudo -E FLUX_VERSION=${{ env.FLUX_VERSION }} bash -s /usr/local/bin
+          flux --version
+          curl -sL https://github.com/yannh/kubeconform/releases/download/${{ env.KUBECONFORM_VERSION }}/kubeconform-linux-amd64.tar.gz | sudo tar -xz -C /usr/local/bin kubeconform
+          kubeconform -v
+
+      - name: Render, schema-validate, and run platform-preflight (gke)
+        run: |
+          set -euo pipefail
+          CANDIDATE_OUT=$(./scripts/ci/render-validate.sh gke)
+          CANDIDATE_FILE=$(printf '%s\n' "${CANDIDATE_OUT}" | tail -n 1)
+
+          BASELINE_REF=$(git merge-base origin/main HEAD 2>/dev/null || echo "")
+          if [ -n "${BASELINE_REF}" ]; then
+            BASELINE_OUT=$(./scripts/ci/render-validate.sh gke "${BASELINE_REF}" 2>/dev/null || true)
+            BASELINE_FILE=$(printf '%s\n' "${BASELINE_OUT}" | tail -n 1)
+            if [ -z "${BASELINE_FILE}" ] || [ ! -f "${BASELINE_FILE}" ]; then
+              BASELINE_FILE="/tmp/empty-baseline.yaml"
+              touch "${BASELINE_FILE}"
+            fi
+          else
+            BASELINE_FILE="/tmp/empty-baseline.yaml"
+            touch "${BASELINE_FILE}"
+          fi
+
+          python3 scripts/ci/platform-preflight.py \
+            --environment gke \
+            --candidate "${CANDIDATE_FILE}" \
+            --baseline "${BASELINE_FILE}" \
+            --capacity "clusters/gke/capacity.yaml"

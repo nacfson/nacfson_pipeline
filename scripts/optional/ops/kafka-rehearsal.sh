@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../../.." && pwd)
 DIR="$ROOT/tests/kafka/rehearsal"
 RUN="$DIR/.run"
 COMPOSE_FILE="$DIR/compose.generated.yaml"

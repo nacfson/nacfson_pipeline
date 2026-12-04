@@ -2,13 +2,13 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 DRY_RUN=0
 TARGET_REF=""
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/ops/rollback-change.sh [--dry-run] <commit-ref>
+Usage: ./scripts/optional/ops/rollback-change.sh [--dry-run] <commit-ref>
 
 Options:
   --dry-run   Validate the target commit and print the revert + circuit-breaker
