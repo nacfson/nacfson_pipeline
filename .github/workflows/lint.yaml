@@ -120,6 +120,11 @@ jobs:
           terraform -chdir=infra/oci/terraform init -backend=false -lockfile=readonly -input=false
           terraform -chdir=infra/oci/terraform validate
           echo "::endgroup::"
+          echo "::group::infra/vault"
+          terraform -chdir=infra/vault fmt -check -recursive
+          terraform -chdir=infra/vault init -backend=false -lockfile=readonly -input=false
+          terraform -chdir=infra/vault validate
+          echo "::endgroup::"
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5

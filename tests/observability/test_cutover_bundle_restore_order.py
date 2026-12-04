@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tarfile
 import tempfile
@@ -122,12 +123,36 @@ case "$joined" in
       sed -n 's/^bundle-sha256: //p' "${args[-1]}" | tr -d '\n' > "$STATE/marker"
     fi
     ;;
+  *" port-forward "*)
+    pf_spec="${args[-1]}"
+    local_port="${pf_spec%%:*}"
+    exec python3 -c "import socket,signal,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(('127.0.0.1', int(sys.argv[1]))); s.listen(5); signal.pause()" "$local_port"
+    ;;
 esac
 exit 0
 """
 
 HELPER_STUB = """#!/usr/bin/env bash
 printf '%s %s\\n' "$(basename "$0")" "$*" >> "__STATE__/calls.log"
+exit 0
+"""
+
+TERRAFORM_STUB = """#!/usr/bin/env bash
+set -u
+chdir=""
+for arg in "$@"; do
+  case "$arg" in
+    -chdir=*) chdir="${arg#-chdir=}" ;;
+  esac
+done
+backend_present="false"
+if [[ -n "$chdir" && -f "$chdir/backend.tf" ]]; then
+  backend_present="true"
+fi
+printf 'terraform %s backend_tf=%s\\n' "$*" "$backend_present" >> "__STATE__/calls.log"
+case "$*" in
+  *" state show "*) exit 1 ;;
+esac
 exit 0
 """
 
@@ -186,6 +211,7 @@ class CutoverRestoreOrderTest(unittest.TestCase):
         notify_avail=None,
         init_job_failed=None,
         pg_ready=None,
+        openbao_local_port=None,
     ):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
@@ -193,8 +219,14 @@ class CutoverRestoreOrderTest(unittest.TestCase):
         scripts = os.path.join(repo, "scripts")
         scripts_ops = os.path.join(scripts, "ops")
         scripts_vault = os.path.join(scripts, "vault")
+        infra_vault_dst = os.path.join(repo, "infra", "vault")
         os.makedirs(scripts_ops)
         os.makedirs(scripts_vault)
+        os.makedirs(infra_vault_dst)
+        os.makedirs(os.path.join(repo, "deploy", "platform", "vault", "policies"))
+        for fname in os.listdir(os.path.join(REPO, "infra", "vault")):
+            if fname.endswith(".tf") or fname == ".terraform.lock.hcl":
+                shutil.copy(os.path.join(REPO, "infra", "vault", fname), os.path.join(infra_vault_dst, fname))
         shutil.copy(SCRIPT, os.path.join(scripts_ops, "cutover-bundle.sh"))
         shutil.copytree(SCRIPT_LIB, os.path.join(scripts, "lib"))
         state = os.path.join(tmp, "state")
@@ -217,19 +249,25 @@ class CutoverRestoreOrderTest(unittest.TestCase):
                 with open(os.path.join(state, fname), "w", encoding="utf-8") as fh:
                     fh.write(val)
         _write_executable(os.path.join(scripts_ops, "db-migrate-dump.sh"), HELPER_STUB.replace("__STATE__", state))
-        for helper in ("vault-configure-k8s-auth.sh", "vault-reconcile.sh"):
+        for helper in ("vault-reconcile.sh",):
             _write_executable(os.path.join(scripts_vault, helper), HELPER_STUB.replace("__STATE__", state))
         bin_dir = os.path.join(tmp, "bin")
         os.makedirs(bin_dir)
         _write_executable(os.path.join(bin_dir, "kubectl"), KUBECTL_STUB.replace("__STATE__", state).replace("__FIXTURES__", STATUS_FIXTURES))
+        _write_executable(os.path.join(bin_dir, "terraform"), TERRAFORM_STUB.replace("__STATE__", state))
         bundle = os.path.join(tmp, "bundle")
         _make_bundle(bundle)
+        if openbao_local_port is None:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                openbao_local_port = sock.getsockname()[1]
         env = {
             **os.environ,
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "VAULT_TOKEN": "old-root",
             "UNSEAL_KEY": "old-unseal",
             "CUTOVER_POLL_SECONDS": "0",
+            "OPENBAO_LOCAL_PORT": str(openbao_local_port),
         }
         result = subprocess.run(
             ["bash", os.path.join(scripts_ops, "cutover-bundle.sh"), "restore", "--bundle-dir", bundle,
@@ -304,7 +342,9 @@ class CutoverRestoreOrderTest(unittest.TestCase):
         self.assertIn("[4/7] Skipped", result.stdout)
         self.assertEqual(patches, [])
         self.assertFalse(any("raft snapshot restore" in c or "unseal" in c or "delete pod" in c for c in calls), calls)
-        self.assertLess(self._index(calls, "vault-configure-k8s-auth.sh"), self._index(calls, "db-migrate-dump.sh --keycloak"))
+        self.assertLess(self._index(calls, "init -reconfigure"), self._index(calls, "import -input=false"))
+        self.assertLess(self._index(calls, "vault_auth_backend.kubernetes kubernetes"), self._index(calls, "apply -auto-approve"))
+        self.assertLess(self._index(calls, "apply -auto-approve"), self._index(calls, "db-migrate-dump.sh --keycloak"))
         self.assertEqual(self.marker, self.bundle_sha)
 
     def test_gke_rerun_with_the_same_bundle_marker_resumes(self):
@@ -363,6 +403,24 @@ class CutoverRestoreOrderTest(unittest.TestCase):
         self.assertFalse(any("unseal -migrate" in c for c in calls), calls)
         self.assertLess(self._index(calls, "wait kustomization/database -n flux-system --for=condition=Ready"),
                         self._index(calls, "db-migrate-dump.sh --keycloak"))
+
+    def test_local_k3s_restore_uses_ephemeral_state_without_backend_tf(self):
+        result, calls, _ = self._run_restore("local-k3s")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        tf_apply = next(c for c in calls if c.startswith("terraform ") and "apply -auto-approve" in c)
+        self.assertIn("backend_tf=false", tf_apply)
+        self.assertIn("policies_dir=", tf_apply)
+
+    def test_restore_refuses_prebound_openbao_local_port(self):
+        blocker = socket.socket()
+        blocker.bind(("127.0.0.1", 0))
+        blocker.listen(1)
+        self.addCleanup(blocker.close)
+        port = blocker.getsockname()[1]
+        result, calls, _ = self._run_restore("gke", bao_state="unsealed-auto", openbao_local_port=port)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("already in use", result.stderr)
+        self.assertFalse(any(c.startswith("terraform ") for c in calls), calls)
 
     def test_step5_recovers_failed_init_job_and_crashlooping_workloads(self):
         result, calls, _ = self._run_restore(

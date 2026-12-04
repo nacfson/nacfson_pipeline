@@ -20,6 +20,11 @@ type openBaoStore struct {
 
 func webhookPath(channel string) string { return "notify/discord/" + channel }
 
+func (s *openBaoStore) CheckAuth(ctx context.Context) error {
+	_, err := s.client.Login(ctx)
+	return err
+}
+
 func (s *openBaoStore) LoadWebhook(ctx context.Context, channel string) (string, error) {
 	token, err := s.client.Login(ctx)
 	if err != nil {
@@ -27,6 +32,9 @@ func (s *openBaoStore) LoadWebhook(ctx context.Context, channel string) (string,
 	}
 	data, err := s.client.ReadKV(ctx, token, webhookPath(channel))
 	if err != nil {
+		if errors.Is(err, openbao.ErrNotFound) {
+			return "", nil
+		}
 		return "", err
 	}
 	webhook, _ := data["url"].(string)
@@ -39,6 +47,14 @@ func (s *openBaoStore) SaveWebhook(ctx context.Context, channel, webhook string)
 		return err
 	}
 	return s.client.WriteKV(ctx, token, webhookPath(channel), map[string]any{"url": webhook})
+}
+
+func (s *openBaoStore) DeleteWebhook(ctx context.Context, channel string) error {
+	token, err := s.client.Login(ctx)
+	if err != nil {
+		return err
+	}
+	return s.client.DeleteKV(ctx, token, webhookPath(channel))
 }
 
 func envOrDefault(key, def string) string {
@@ -108,8 +124,7 @@ func main() {
 		Addr:              proxy.cfg.DataAddr,
 		Handler:           proxy.DataMux(),
 		ReadHeaderTimeout: 10 * time.Second,
-
-		WriteTimeout: 120 * time.Second,
+		WriteTimeout:      120 * time.Second,
 	}
 	if err := dataSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fatal(logger, "data listener failed", "error", err.Error())

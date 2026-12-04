@@ -109,7 +109,7 @@ Run the automated zero-data-loss recovery script:
 ```
 1. Wipes only `/var/lib/openbao/data/vault.db` and `/var/lib/openbao/data/raft` inside `vault/openbao-0`.
 2. Initializes OpenBao (`bao operator init`), prints the **New Unseal Key** (at both `[2/6]` and the final banner), and unseals `openbao-0`.
-3. Re-applies least-privilege K8s Auth roles ([`scripts/vault/vault-configure-k8s-auth.sh`](scripts/vault/vault-configure-k8s-auth.sh)) and seeds fresh internal passwords ([`scripts/vault/vault-seed-inventory.sh`](scripts/vault/vault-seed-inventory.sh) `--force`).
+3. Re-applies least-privilege K8s Auth roles via [`infra/vault/`](infra/vault/) Terraform and seeds fresh internal passwords ([`scripts/vault/vault-seed-inventory.sh`](scripts/vault/vault-seed-inventory.sh) `--force`).
 4. Syncs the new `postgres` admin password over `postgres-0`'s local Unix socket (`ALTER ROLE postgres WITH PASSWORD ...`), runs `postgres-init-job` to update `keycloak_user`, `user_pn`, `user_health`, and `backup_role`, syncs rotated OIDC client secrets (`gateway-client`, `session-revocation-client`, `project-pn`, `project-health`) into the `keycloak` PostgreSQL `client` table, and preserves existing Google OAuth credentials (`identity_provider_config`) with **zero database data loss**.
 5. Revokes the initial Root Token via an `EXIT` trap.
 
@@ -154,7 +154,7 @@ The gateway returns this message for any failed code exchange, not only secret d
 
 ### Permanent Fix
 - [`scripts/ops/ai-gateway-ctl.sh`](scripts/ops/ai-gateway-ctl.sh) now passes `-n </dev/null` to background `ssh` / `kubectl port-forward` processes so `stdin` is preserved exclusively for `curl --data-binary @-`.
-- [`scripts/ops/ai-gateway-ctl.sh`](scripts/ops/ai-gateway-ctl.sh), [`scripts/vault/vault-reset-unseal-key.sh`](scripts/vault/vault-reset-unseal-key.sh), and [`scripts/vault/vault-configure-k8s-auth.sh`](scripts/vault/vault-configure-k8s-auth.sh) stream inputs directly via `exec -i` (`stdin`) without nested `/bin/sh -c` strings.
+- [`scripts/ops/ai-gateway-ctl.sh`](scripts/ops/ai-gateway-ctl.sh) and [`scripts/vault/vault-reset-unseal-key.sh`](scripts/vault/vault-reset-unseal-key.sh) stream inputs directly via `exec -i` (`stdin`) without nested `/bin/sh -c` strings.
 
 ---
 
@@ -479,7 +479,8 @@ unset GID GSEC
 2. **Refresh the OpenBao Kubernetes reviewer token if `secret-fetcher` hits `403` on GKE**
 
 ```bash
-./scripts/vault/vault-configure-k8s-auth.sh
+kubectl -n vault port-forward svc/openbao-service 8200:8200
+VAULT_ADDR=http://127.0.0.1:8200 terraform -chdir=infra/vault apply -var="token_reviewer_jwt_version=$(date +%s)"
 ```
 
 3. **Restart Keycloak under break-glass and verify readiness and public redirects**
@@ -493,5 +494,5 @@ kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=keycloak -n ide
 ```
 
 ### Open Follow-up
-- Bind `openbao-auth-delegator` ([`deploy/platform/governance/openbao-rbac.yaml`](deploy/platform/governance/openbao-rbac.yaml)) to `ServiceAccount/openbao` and omit static `token_reviewer_jwt` in [`scripts/vault/vault-configure-k8s-auth.sh`](scripts/vault/vault-configure-k8s-auth.sh) when `/var/run/secrets/kubernetes.io/serviceaccount/token` is mounted so OpenBao uses Kubelet's auto-rotated pod token on GKE instead of expiring after 48 hours.
+- Bind `openbao-auth-delegator` ([`deploy/platform/governance/openbao-rbac.yaml`](deploy/platform/governance/openbao-rbac.yaml)) to `ServiceAccount/openbao` if switching from [`infra/vault/auth.tf`](infra/vault/auth.tf)'s `openbao-token-reviewer` token (`token_reviewer_jwt_wo`) to Kubelet's auto-rotated pod token when mounted.
 - Extend [`scripts/ops/debug-signin.py`](scripts/ops/debug-signin.py) and [`scripts/verify/smoke-auth-chain.sh`](scripts/verify/smoke-auth-chain.sh) to check `identity_provider_config` parity and follow the Keycloak-to-Google redirect hop.

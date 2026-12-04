@@ -1,7 +1,7 @@
 path "kv/data/notify/*" {
-  capabilities = ["create", "read", "update"]
+  capabilities = ["create", "read", "update", "delete"]
 }
 
 path "kv/metadata/notify/*" {
-  capabilities = ["read", "list"]
+  capabilities = ["read", "list", "delete"]
 }

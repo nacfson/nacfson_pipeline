@@ -73,7 +73,7 @@ run_suite "Scenario 7: Post-Vault Workload Secret Ingestion & PSA Compliance (Sp
    grep -q 'medium: Memory' '$REPO_ROOT/deploy/platform/identity/keycloak-deployment.yaml' && \
    grep -q 'serviceAccountName: postgres' '$REPO_ROOT/deploy/platform/database/postgres-statefulset.yaml' && \
    grep -q 'serviceAccountName: keycloak' '$REPO_ROOT/deploy/platform/identity/keycloak-deployment.yaml' && \
-   grep -q 'auth/kubernetes/config' '$REPO_ROOT/scripts/vault/vault-configure-k8s-auth.sh'"
+   grep -q 'vault_kubernetes_auth_backend_config' '$REPO_ROOT/infra/vault/auth.tf'"
 
 run_suite "Scenario 8: Declarative Identity Realm Auto-Import & Vault Integration" \
   "bash '$REPO_ROOT/scripts/verify/verify-identity.sh'"

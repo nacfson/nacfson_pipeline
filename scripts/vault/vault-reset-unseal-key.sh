@@ -8,11 +8,13 @@ IDENTITY_NS="${IDENTITY_NS:-identity}"
 POSTGRES_POD="${POSTGRES_POD:-postgres-0}"
 KUBE_EXEC="${KUBE_EXEC:-kubectl}"
 
-if ! ${KUBE_EXEC} --request-timeout=2s get pod -n "${VAULT_NS}" "${VAULT_POD}" >/dev/null 2>&1; then
-  # shellcheck disable=SC2029
-  if ssh -o ConnectTimeout=5 oracleCloud "sudo k3s kubectl get pod -n ${VAULT_NS} ${VAULT_POD}" >/dev/null 2>&1; then
-    KUBE_EXEC="ssh oracleCloud sudo k3s kubectl"
-  fi
+VAULT_TF_TARGET="${VAULT_TF_TARGET:-local-k3s}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+
+if ! ${KUBE_EXEC} --request-timeout=5s get pod -n "${VAULT_NS}" "${VAULT_POD}" >/dev/null 2>&1; then
+  echo "Error: cannot reach pod ${VAULT_NS}/${VAULT_POD} via '${KUBE_EXEC}'. Point KUBECONFIG at the target cluster directly." >&2
+  exit 1
 fi
 
 KUBE_BG="${KUBE_EXEC} --as=system:admin --as-group=platform:break-glass"
@@ -83,7 +85,83 @@ ${KUBE_BG} exec -n "${VAULT_NS}" "${VAULT_POD}" -- env VAULT_ADDR="http://127.0.
 ${KUBE_BG} exec -n "${VAULT_NS}" "${VAULT_POD}" -- env VAULT_ADDR="http://127.0.0.1:8200" VAULT_TOKEN="${ROOT_TOKEN}" \
   bao secrets enable transit 2>/dev/null || true
 
-VAULT_TOKEN="${ROOT_TOKEN}" KUBE_EXEC="${KUBE_BG}" ./scripts/vault/vault-configure-k8s-auth.sh
+VAULT_LOCAL_PORT="${VAULT_LOCAL_PORT:-18200}"
+if (echo >"/dev/tcp/127.0.0.1/${VAULT_LOCAL_PORT}") >/dev/null 2>&1; then
+  echo "Error: local port 127.0.0.1:${VAULT_LOCAL_PORT} is already in use; refusing to forward OpenBao or send ROOT_TOKEN." >&2
+  exit 1
+fi
+
+${KUBE_BG} port-forward --address 127.0.0.1 "pod/${VAULT_POD}" -n "${VAULT_NS}" "${VAULT_LOCAL_PORT}:8200" >/dev/null 2>&1 &
+VAULT_PF_PID=$!
+VAULT_PF_READY=0
+for _ in $(seq 1 25); do
+  if ! kill -0 "${VAULT_PF_PID}" 2>/dev/null; then
+    break
+  fi
+  if (echo >"/dev/tcp/127.0.0.1/${VAULT_LOCAL_PORT}") >/dev/null 2>&1; then
+    VAULT_PF_READY=1
+    break
+  fi
+  sleep 0.2
+done
+if [ "${VAULT_PF_READY}" -ne 1 ] || ! kill -0 "${VAULT_PF_PID}" 2>/dev/null; then
+  kill "${VAULT_PF_PID}" >/dev/null 2>&1 || true
+  wait "${VAULT_PF_PID}" >/dev/null 2>&1 || true
+  echo "Error: OpenBao loopback port-forward on 127.0.0.1:${VAULT_LOCAL_PORT} failed to become ready." >&2
+  exit 1
+fi
+
+VAULT_TF_DIR="${REPO_ROOT}/infra/vault"
+VAULT_TF_WORKDIR=""
+VAULT_TF_INIT_FLAGS=(-reconfigure -lockfile=readonly -input=false)
+VAULT_TF_VAR_ARGS=(-var="token_reviewer_jwt_version=$(date +%s)")
+
+if [ "${VAULT_TF_TARGET}" != "gke" ]; then
+  VAULT_TF_WORKDIR="$(mktemp -d)"
+  for tf_file in "${REPO_ROOT}/infra/vault"/*.tf; do
+    tf_base="$(basename "${tf_file}")"
+    if [ "${tf_base}" != "backend.tf" ]; then
+      cp "${tf_file}" "${VAULT_TF_WORKDIR}/${tf_base}"
+    fi
+  done
+  cp "${REPO_ROOT}/infra/vault/.terraform.lock.hcl" "${VAULT_TF_WORKDIR}/.terraform.lock.hcl"
+  VAULT_TF_DIR="${VAULT_TF_WORKDIR}"
+  VAULT_TF_INIT_FLAGS=(-lockfile=readonly -input=false)
+  if [ -d "${REPO_ROOT}/infra/vault/.terraform/providers" ]; then
+    VAULT_TF_INIT_FLAGS+=("-plugin-dir=${REPO_ROOT}/infra/vault/.terraform/providers")
+  fi
+  VAULT_TF_VAR_ARGS+=(-var="policies_dir=${REPO_ROOT}/deploy/platform/vault/policies")
+fi
+
+VAULT_TF_RC=0
+VAULT_ADDR="http://127.0.0.1:${VAULT_LOCAL_PORT}" VAULT_TOKEN="${ROOT_TOKEN}" \
+  terraform -chdir="${VAULT_TF_DIR}" init "${VAULT_TF_INIT_FLAGS[@]}" || VAULT_TF_RC=$?
+
+if [ "${VAULT_TF_RC}" -eq 0 ]; then
+  if ! VAULT_ADDR="http://127.0.0.1:${VAULT_LOCAL_PORT}" VAULT_TOKEN="${ROOT_TOKEN}" \
+    terraform -chdir="${VAULT_TF_DIR}" state show vault_auth_backend.kubernetes >/dev/null 2>&1; then
+    VAULT_ADDR="http://127.0.0.1:${VAULT_LOCAL_PORT}" VAULT_TOKEN="${ROOT_TOKEN}" \
+      terraform -chdir="${VAULT_TF_DIR}" import -input=false "${VAULT_TF_VAR_ARGS[@]}" \
+      vault_auth_backend.kubernetes kubernetes >/dev/null 2>&1 || true
+  fi
+  if ! VAULT_ADDR="http://127.0.0.1:${VAULT_LOCAL_PORT}" VAULT_TOKEN="${ROOT_TOKEN}" \
+    terraform -chdir="${VAULT_TF_DIR}" state show vault_kubernetes_auth_backend_config.this >/dev/null 2>&1; then
+    VAULT_ADDR="http://127.0.0.1:${VAULT_LOCAL_PORT}" VAULT_TOKEN="${ROOT_TOKEN}" \
+      terraform -chdir="${VAULT_TF_DIR}" import -input=false "${VAULT_TF_VAR_ARGS[@]}" \
+      vault_kubernetes_auth_backend_config.this auth/kubernetes/config >/dev/null 2>&1 || true
+  fi
+  VAULT_ADDR="http://127.0.0.1:${VAULT_LOCAL_PORT}" VAULT_TOKEN="${ROOT_TOKEN}" \
+    terraform -chdir="${VAULT_TF_DIR}" apply -auto-approve -input=false "${VAULT_TF_VAR_ARGS[@]}" || VAULT_TF_RC=$?
+fi
+
+kill "${VAULT_PF_PID}" >/dev/null 2>&1 || true
+wait "${VAULT_PF_PID}" >/dev/null 2>&1 || true
+if [ -n "${VAULT_TF_WORKDIR}" ]; then
+  rm -rf "${VAULT_TF_WORKDIR}"
+fi
+if [ "${VAULT_TF_RC}" -ne 0 ]; then
+  exit "${VAULT_TF_RC}"
+fi
 
 echo "=== [4/6] Seeding Fresh Internal Credentials into OpenBao ==="
 VAULT_TOKEN="${ROOT_TOKEN}" KUBE_EXEC="${KUBE_BG}" ./scripts/vault/vault-seed-inventory.sh --force

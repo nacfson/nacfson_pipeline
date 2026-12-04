@@ -235,7 +235,7 @@ podman exec --env=KAFKA_OPTS= --env=KAFKA_LOG4J_OPTS=-Dlog4j2.configurationFile=
 
 `clusters/gke/observability/ops-relay.yaml` is wired in `clusters/gke/observability/kustomization.yaml` with its pinned `ghcr.io/nacfson/ops-relay@sha256:...` digest, `kafka:observability:ops-relay` is included in `NOTIFY_GRANTS` (`deploy/platform/vault-proxies/notify-proxy.yaml`), and `notify-proxy-policy` (`deploy/platform/vault/network-policy.yaml`) allows ingress from `observability/ops-relay` on TCP `8080`.
 
-To enable Discord delivery on the `kafka` channel, store the webhook secret in OpenBao with `scripts/ops/notify-ctl.sh` as for the existing channels.
+To enable or remove Discord delivery on the `kafka` channel, forward the private loopback Admin UI (`kubectl -n vault port-forward deploy/vault-notify-proxy 18082:8081`) and open `http://127.0.0.1:18082` to register, test, or unregister webhooks in OpenBao (`infra/vault/` manages the `vault-notify-proxy` OpenBao Kubernetes auth role).
 
 ## Live bring-up and troubleshooting log (2026-11-25)
 

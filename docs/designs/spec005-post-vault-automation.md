@@ -2,7 +2,7 @@
 
 - **Author:** nacfson
 - **Date:** 2026-10-05
-- **Status:** Implemented (Note: `vault-registry-proxy` was later retired on `main`, while `vault-db-proxy`, `vault-ai-proxy`, and `vault-notify-proxy` are active; `scripts/vault/vault-configure-k8s-auth.sh` remains active on `main`)
+- **Status:** Implemented (Note: `vault-registry-proxy` was later retired by [Spec 012](./spec012-gke-platform-migration.md), while `vault-db-proxy`, `vault-ai-proxy`, and `vault-notify-proxy` are active; `scripts/vault/vault-configure-k8s-auth.sh` was replaced by declarative Terraform in [`infra/vault/`](../../infra/vault/))
 
 ---
 
@@ -55,7 +55,7 @@ Once an operator performs the one-time manual OpenBao Vault unseal ceremony, the
 
 ### Key Architectural Decisions
 
-- **Post-Unseal Auth Configuration (`scripts/vault/vault-configure-k8s-auth.sh`):** Enables `auth/kubernetes`, configures the Kubernetes `TokenReview` endpoint, and binds each workload `ServiceAccount` (`postgres-server`, `postgres-init`, `keycloak-broker`, `gateway-transit`, etc.) to its least-privilege HCL policy under `deploy/platform/vault/policies/`. *(Historical/codebase note: `scripts/vault/vault-configure-k8s-auth.sh` and its tests in `tests/vault/test_vault_configure_k8s_auth.py` remain the active implementation on `main`; `infra/vault/` Terraform scaffolding is not active on `main`.)*
+- **Post-Unseal Auth Configuration ([`infra/vault/`](../../infra/vault/), formerly `scripts/vault/vault-configure-k8s-auth.sh`):** Enables `auth/kubernetes`, configures the Kubernetes `TokenReview` endpoint, and binds each workload `ServiceAccount` (`postgres-server`, `postgres-init`, `keycloak`, `gateway`, `vault-db-proxy`, `vault-ai-proxy`, `vault-notify-proxy`, `openbao-backup`) to its least-privilege HCL policy under `deploy/platform/vault/policies/`, verified by [`tests/vault/test_vault_terraform.py`](../../tests/vault/test_vault_terraform.py).
 - **Zero-Steady-State Memory Overhead for Secret Injection:** Because the `secret-fetcher` initContainer writes secrets to `emptyDir: { medium: Memory, sizeLimit: 1Mi }` and exits `0`, steady-state memory cost for Vault authentication is `0 MiB`.
 - **Dual-Key Rotation Epochs:** `scripts/vault/vault-rotate.sh` rotates gateway HMAC signing keys and database role credentials without dropping active sessions or in-flight transactions by maintaining overlap/dual-verification windows.
 
@@ -249,7 +249,7 @@ Once `StatefulSet/vault/openbao` becomes healthy (`1/1 Running`), Flux Kustomiza
   - [`.github/workflows/build-images.yaml`](../../.github/workflows/build-images.yaml)
   - [`services/vault-proxies/Dockerfile.db-proxy`](../../services/vault-proxies/Dockerfile.db-proxy), [`services/vault-proxies/Dockerfile.ai-proxy`](../../services/vault-proxies/Dockerfile.ai-proxy), [`services/vault-proxies/Dockerfile.notify-proxy`](../../services/vault-proxies/Dockerfile.notify-proxy)
 - **Vault Auth, Policies & Scripts:**
-  - [`scripts/vault/vault-configure-k8s-auth.sh`](../../scripts/vault/vault-configure-k8s-auth.sh)
+  - [`infra/vault/`](../../infra/vault/) (replaces retired `scripts/vault/vault-configure-k8s-auth.sh`)
   - [`scripts/vault/vault-rotate.sh`](../../scripts/vault/vault-rotate.sh)
   - [`deploy/platform/vault/policies/postgres-server.hcl`](../../deploy/platform/vault/policies/postgres-server.hcl), [`postgres-init.hcl`](../../deploy/platform/vault/policies/postgres-init.hcl), [`keycloak-broker.hcl`](../../deploy/platform/vault/policies/keycloak-broker.hcl), [`gateway-transit.hcl`](../../deploy/platform/vault/policies/gateway-transit.hcl), [`raft-snapshot.hcl`](../../deploy/platform/vault/policies/raft-snapshot.hcl)
   - [`deploy/platform/vault/service-accounts.yaml`](../../deploy/platform/vault/service-accounts.yaml), [`deploy/platform/vault/backup-cronjob.yaml`](../../deploy/platform/vault/backup-cronjob.yaml)

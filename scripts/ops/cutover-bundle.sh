@@ -560,8 +560,87 @@ else
   fi
 fi
 
+rebind_openbao_k8s_auth() {
+  local local_port="${OPENBAO_LOCAL_PORT:-18200}"
+  if (echo >"/dev/tcp/127.0.0.1/${local_port}") >/dev/null 2>&1; then
+    echo "Error: local port 127.0.0.1:${local_port} is already in use; refusing to forward OpenBao or send VAULT_TOKEN." >&2
+    return 1
+  fi
+
+  kubectl -n vault port-forward --address 127.0.0.1 pod/openbao-0 "${local_port}:8200" >/dev/null 2>&1 &
+  local pf_pid=$!
+  local pf_ready=0
+  for _ in $(seq 1 25); do
+    if ! kill -0 "${pf_pid}" 2>/dev/null; then
+      break
+    fi
+    if (echo >"/dev/tcp/127.0.0.1/${local_port}") >/dev/null 2>&1; then
+      pf_ready=1
+      break
+    fi
+    sleep 0.2
+  done
+  if [[ "${pf_ready}" -ne 1 ]] || ! kill -0 "${pf_pid}" 2>/dev/null; then
+    kill "${pf_pid}" >/dev/null 2>&1 || true
+    wait "${pf_pid}" >/dev/null 2>&1 || true
+    echo "Error: OpenBao loopback port-forward on 127.0.0.1:${local_port} failed to become ready." >&2
+    return 1
+  fi
+
+  local tf_dir="${REPO_ROOT}/infra/vault"
+  local tf_workdir=""
+  local -a tf_init_flags=(-reconfigure -lockfile=readonly -input=false)
+  local -a tf_var_args=(-var="token_reviewer_jwt_version=$(date +%s)")
+
+  if [[ "${TARGET_ENV}" != "gke" ]]; then
+    tf_workdir="$(mktemp -d)"
+    local tf_file base
+    for tf_file in "${REPO_ROOT}/infra/vault"/*.tf; do
+      base="$(basename "${tf_file}")"
+      if [[ "${base}" != "backend.tf" ]]; then
+        cp "${tf_file}" "${tf_workdir}/${base}"
+      fi
+    done
+    cp "${REPO_ROOT}/infra/vault/.terraform.lock.hcl" "${tf_workdir}/.terraform.lock.hcl"
+    tf_dir="${tf_workdir}"
+    tf_init_flags=(-lockfile=readonly -input=false)
+    if [[ -d "${REPO_ROOT}/infra/vault/.terraform/providers" ]]; then
+      tf_init_flags+=("-plugin-dir=${REPO_ROOT}/infra/vault/.terraform/providers")
+    fi
+    tf_var_args+=(-var="policies_dir=${REPO_ROOT}/deploy/platform/vault/policies")
+  fi
+
+  local rc=0
+  VAULT_ADDR="http://127.0.0.1:${local_port}" VAULT_TOKEN="${VAULT_TOKEN}" \
+    terraform -chdir="${tf_dir}" init "${tf_init_flags[@]}" || rc=$?
+
+  if [[ "${rc}" -eq 0 ]]; then
+    if ! VAULT_ADDR="http://127.0.0.1:${local_port}" VAULT_TOKEN="${VAULT_TOKEN}" \
+      terraform -chdir="${tf_dir}" state show vault_auth_backend.kubernetes >/dev/null 2>&1; then
+      VAULT_ADDR="http://127.0.0.1:${local_port}" VAULT_TOKEN="${VAULT_TOKEN}" \
+        terraform -chdir="${tf_dir}" import -input=false "${tf_var_args[@]}" \
+        vault_auth_backend.kubernetes kubernetes >/dev/null 2>&1 || true
+    fi
+    if ! VAULT_ADDR="http://127.0.0.1:${local_port}" VAULT_TOKEN="${VAULT_TOKEN}" \
+      terraform -chdir="${tf_dir}" state show vault_kubernetes_auth_backend_config.this >/dev/null 2>&1; then
+      VAULT_ADDR="http://127.0.0.1:${local_port}" VAULT_TOKEN="${VAULT_TOKEN}" \
+        terraform -chdir="${tf_dir}" import -input=false "${tf_var_args[@]}" \
+        vault_kubernetes_auth_backend_config.this auth/kubernetes/config >/dev/null 2>&1 || true
+    fi
+    VAULT_ADDR="http://127.0.0.1:${local_port}" VAULT_TOKEN="${VAULT_TOKEN}" \
+      terraform -chdir="${tf_dir}" apply -auto-approve -input=false "${tf_var_args[@]}" || rc=$?
+  fi
+
+  kill "${pf_pid}" >/dev/null 2>&1 || true
+  wait "${pf_pid}" >/dev/null 2>&1 || true
+  if [[ -n "${tf_workdir}" ]]; then
+    rm -rf "${tf_workdir}"
+  fi
+  return "${rc}"
+}
+
 echo "Re-binding OpenBao Kubernetes auth to '${TARGET_ENV}'..."
-ALLOW_SSH_FALLBACK=false VAULT_TOKEN="${VAULT_TOKEN}" "${REPO_ROOT}/scripts/vault/vault-configure-k8s-auth.sh"
+rebind_openbao_k8s_auth
 VAULT_TOKEN="${VAULT_TOKEN}" "${REPO_ROOT}/scripts/vault/vault-reconcile.sh" --confirm
 
 echo "=== [5/7] Resuming Flux 'vault' and Waiting for PostgreSQL ==="

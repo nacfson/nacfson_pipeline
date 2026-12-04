@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,8 @@ const (
 
 	selfTestNamespace = "__selftest_ns__"
 	selfTestAppLabel  = "__selftest_pod__"
+	adminCSRFHeader   = "X-Requested-With"
+	adminCSRFValue    = "vault-notify-proxy-admin"
 )
 
 type selfTestIdentityKey struct{}
@@ -73,8 +76,10 @@ func ParseGrants(s string) ([]Grant, error) {
 }
 
 type VaultStore interface {
+	CheckAuth(ctx context.Context) error
 	LoadWebhook(ctx context.Context, channel string) (string, error)
 	SaveWebhook(ctx context.Context, channel, url string) error
+	DeleteWebhook(ctx context.Context, channel string) error
 }
 
 type NotifyProxyConfig struct {
@@ -89,9 +94,12 @@ type NotifyProxyConfig struct {
 }
 
 type channelState struct {
-	webhook string
-	sent    int
-	failed  int
+	webhook   []byte
+	grants    []string
+	sent      int
+	failed    int
+	lastError string
+	gen       uint64
 }
 
 type NotifyProxy struct {
@@ -114,7 +122,25 @@ func NewNotifyProxy(cfg NotifyProxyConfig) *NotifyProxy {
 		p.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	for _, g := range cfg.Grants {
-		p.channels[g.Channel] = &channelState{}
+		cs, ok := p.channels[g.Channel]
+		if !ok {
+			cs = &channelState{}
+			p.channels[g.Channel] = cs
+		}
+		caller := g.Namespace + "/" + g.AppLabel
+		seen := false
+		for _, existing := range cs.grants {
+			if existing == caller {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			cs.grants = append(cs.grants, caller)
+		}
+	}
+	for _, cs := range p.channels {
+		sort.Strings(cs.grants)
 	}
 	p.dataMux = p.buildDataMux()
 	p.adminMux = p.buildAdminMux()
@@ -135,9 +161,76 @@ func (p *NotifyProxy) buildDataMux() http.Handler {
 
 func (p *NotifyProxy) buildAdminMux() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /admin/set-webhook", p.handleAdminSetWebhook)
+	mux.HandleFunc("GET /", p.handleAdminDashboard)
 	mux.HandleFunc("GET /admin/status", p.handleAdminStatus)
-	return mux
+	mux.HandleFunc("POST /admin/set-webhook", p.handleAdminSetWebhook)
+	mux.HandleFunc("DELETE /admin/webhook", p.handleAdminDeleteWebhook)
+	mux.HandleFunc("POST /admin/test", p.handleAdminTestWebhook)
+	return adminSecurityMiddleware(mux)
+}
+
+func isLoopbackHost(hostHeader string) bool {
+	hostHeader = strings.TrimSpace(hostHeader)
+	if hostHeader == "" {
+		return false
+	}
+	host := hostHeader
+	if h, port, err := net.SplitHostPort(hostHeader); err == nil {
+		if port == "" {
+			return false
+		}
+		for _, r := range port {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		host = h
+	} else if strings.HasPrefix(hostHeader, "[") && strings.HasSuffix(hostHeader, "]") {
+		host = hostHeader[1 : len(hostHeader)-1]
+	}
+	host = strings.ToLower(host)
+	return host == "127.0.0.1" || host == "::1" || host == "localhost"
+}
+
+func adminSecurityMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		w.Header().Set("Cache-Control", "no-store")
+
+		if !isLoopbackHost(r.Host) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden host"})
+			return
+		}
+		if sfs := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")); sfs != "" && sfs != "same-origin" && sfs != "none" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site request blocked"})
+			return
+		}
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !isLoopbackHost(u.Host) || !strings.EqualFold(u.Host, strings.TrimSpace(r.Host)) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin request blocked"})
+				return
+			}
+		}
+		switch r.Method {
+		case http.MethodPost, http.MethodDelete, http.MethodPut, http.MethodPatch:
+			if r.Header.Get(adminCSRFHeader) != adminCSRFValue {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "missing admin csrf header"})
+				return
+			}
+			if r.URL.Path == "/admin/set-webhook" {
+				mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+				if err != nil || mediaType != "application/json" {
+					writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func isStrictLoopbackAddr(addr string) bool {
@@ -155,6 +248,33 @@ func isStrictLoopbackAddr(addr string) bool {
 	return ip.IsLoopback()
 }
 
+func wipeBytes(b []byte) {
+	for i := range b {
+		b[i] = 0
+	}
+}
+
+func redactWebhookURLs(s string) string {
+	for _, marker := range []string{"https://discord.com/api/webhooks/", "http://discord.com/api/webhooks/", "/api/webhooks/"} {
+		for {
+			idx := strings.Index(s, marker)
+			if idx < 0 {
+				break
+			}
+			end := idx + len(marker)
+			for end < len(s) {
+				c := s[end]
+				if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '"' || c == '\'' || c == '>' || c == ')' {
+					break
+				}
+				end++
+			}
+			s = s[:idx] + "[REDACTED-WEBHOOK]" + s[end:]
+		}
+	}
+	return s
+}
+
 func (p *NotifyProxy) granted(channel string, id *podid.Identity) bool {
 	for _, g := range p.cfg.Grants {
 		if g.Channel == channel && g.Namespace == id.Namespace && g.AppLabel == id.AppLabel {
@@ -167,9 +287,13 @@ func (p *NotifyProxy) granted(channel string, id *podid.Identity) bool {
 func (p *NotifyProxy) webhookFor(ctx context.Context, channel string) (string, error) {
 	p.mu.Lock()
 	cs := p.channels[channel]
-	cached := ""
+	var cached string
+	var genBefore uint64
 	if cs != nil {
-		cached = cs.webhook
+		genBefore = cs.gen
+		if len(cs.webhook) > 0 {
+			cached = string(cs.webhook)
+		}
 	}
 	p.mu.Unlock()
 	if cached != "" {
@@ -186,31 +310,75 @@ func (p *NotifyProxy) webhookFor(ctx context.Context, channel string) (string, e
 		return "", errors.New("webhook not configured")
 	}
 	p.mu.Lock()
-	if cs := p.channels[channel]; cs != nil {
-		cs.webhook = loaded
+	if cs := p.channels[channel]; cs != nil && cs.gen == genBefore && len(cs.webhook) == 0 {
+		cs.webhook = []byte(loaded)
+		cs.lastError = ""
+		p.mu.Unlock()
+		return loaded, nil
+	}
+	if cs := p.channels[channel]; cs != nil && len(cs.webhook) > 0 {
+		current := string(cs.webhook)
+		p.mu.Unlock()
+		return current, nil
 	}
 	p.mu.Unlock()
-	return loaded, nil
+	return "", errors.New("webhook not configured")
 }
 
-func (p *NotifyProxy) count(channel string, ok bool) {
+func (p *NotifyProxy) setLastError(channel, errMsg string) {
+	p.mu.Lock()
+	if cs := p.channels[channel]; cs != nil {
+		cs.lastError = redactWebhookURLs(errMsg)
+	}
+	p.mu.Unlock()
+}
+
+func (p *NotifyProxy) recordDelivery(channel string, ok bool, errMsg string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if cs := p.channels[channel]; cs != nil {
 		if ok {
 			cs.sent++
+			cs.lastError = ""
 		} else {
 			cs.failed++
+			cs.lastError = redactWebhookURLs(errMsg)
 		}
 	}
 }
 
-func (p *NotifyProxy) handleNotify(w http.ResponseWriter, r *http.Request) {
-	channel := r.PathValue("channel")
+func (p *NotifyProxy) setCachedWebhook(channel, rawURL string) {
+	p.mu.Lock()
+	if cs := p.channels[channel]; cs != nil {
+		wipeBytes(cs.webhook)
+		cs.webhook = []byte(rawURL)
+		cs.lastError = ""
+		cs.gen++
+	}
+	p.mu.Unlock()
+}
+
+func (p *NotifyProxy) clearCachedWebhook(channel string) {
+	p.mu.Lock()
+	if cs := p.channels[channel]; cs != nil {
+		wipeBytes(cs.webhook)
+		cs.webhook = nil
+		cs.lastError = ""
+		cs.gen++
+	}
+	p.mu.Unlock()
+}
+
+func (p *NotifyProxy) channelExists(channel string) bool {
 	p.mu.Lock()
 	_, known := p.channels[channel]
 	p.mu.Unlock()
-	if !known {
+	return known
+}
+
+func (p *NotifyProxy) handleNotify(w http.ResponseWriter, r *http.Request) {
+	channel := r.PathValue("channel")
+	if !p.channelExists(channel) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown channel"})
 		return
 	}
@@ -241,7 +409,8 @@ func (p *NotifyProxy) handleNotify(w http.ResponseWriter, r *http.Request) {
 
 	webhook, err := p.webhookFor(r.Context(), channel)
 	if err != nil {
-		p.log.Warn("webhook unavailable", "channel", channel, "error", err.Error())
+		p.setLastError(channel, err.Error())
+		p.log.Warn("webhook unavailable", "channel", channel, "error", redactWebhookURLs(err.Error()))
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "channel webhook not configured"})
 		return
 	}
@@ -250,12 +419,12 @@ func (p *NotifyProxy) handleNotify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := p.cfg.Send(r.Context(), webhook, n); err != nil {
-		p.count(channel, false)
-		p.log.Warn("delivery failed", "channel", channel, "namespace", id.Namespace, "pod", id.PodName, "error", err.Error())
+		p.recordDelivery(channel, false, err.Error())
+		p.log.Warn("delivery failed", "channel", channel, "namespace", id.Namespace, "pod", id.PodName, "error", redactWebhookURLs(err.Error()))
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "delivery failed"})
 		return
 	}
-	p.count(channel, true)
+	p.recordDelivery(channel, true, "")
 	p.log.Info("notification delivered", "channel", channel, "namespace", id.Namespace, "pod", id.PodName, "severity", n.Severity)
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
 }
@@ -279,10 +448,7 @@ func validateWebhookURL(raw string) error {
 
 func (p *NotifyProxy) handleAdminSetWebhook(w http.ResponseWriter, r *http.Request) {
 	channel := r.URL.Query().Get("channel")
-	p.mu.Lock()
-	_, known := p.channels[channel]
-	p.mu.Unlock()
-	if !known {
+	if !p.channelExists(channel) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown channel"})
 		return
 	}
@@ -303,32 +469,160 @@ func (p *NotifyProxy) handleAdminSetWebhook(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := p.cfg.Vault.SaveWebhook(r.Context(), channel, body.URL); err != nil {
-		p.log.Warn("save webhook failed", "channel", channel, "error", err.Error())
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "failed to persist webhook"})
+		detail := redactWebhookURLs(err.Error())
+		p.setLastError(channel, detail)
+		p.log.Warn("save webhook failed", "channel", channel, "error", detail)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "failed to persist webhook", "detail": detail})
 		return
 	}
-	p.mu.Lock()
-	p.channels[channel].webhook = body.URL
-	p.mu.Unlock()
+	p.setCachedWebhook(channel, body.URL)
 	p.log.Info("webhook updated", "channel", channel)
 	writeJSON(w, http.StatusOK, map[string]any{"channel": channel, "configured": true})
 }
 
-func (p *NotifyProxy) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
-	type row struct {
-		Channel    string `json:"channel"`
-		Configured bool   `json:"configured"`
-		Sent       int    `json:"sent"`
-		Failed     int    `json:"failed"`
+func (p *NotifyProxy) handleAdminDeleteWebhook(w http.ResponseWriter, r *http.Request) {
+	channel := r.URL.Query().Get("channel")
+	if !p.channelExists(channel) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown channel"})
+		return
 	}
+	if p.cfg.Vault == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no vault configured"})
+		return
+	}
+	if err := p.cfg.Vault.DeleteWebhook(r.Context(), channel); err != nil {
+		detail := redactWebhookURLs(err.Error())
+		p.setLastError(channel, detail)
+		p.log.Warn("delete webhook failed", "channel", channel, "error", detail)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "failed to remove webhook", "detail": detail})
+		return
+	}
+	p.clearCachedWebhook(channel)
+	p.log.Info("webhook unregistered", "channel", channel)
+	writeJSON(w, http.StatusOK, map[string]any{"channel": channel, "configured": false})
+}
+
+func (p *NotifyProxy) handleAdminTestWebhook(w http.ResponseWriter, r *http.Request) {
+	channel := r.URL.Query().Get("channel")
+	if !p.channelExists(channel) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown channel"})
+		return
+	}
+	webhook, err := p.webhookFor(r.Context(), channel)
+	if err != nil {
+		detail := redactWebhookURLs(err.Error())
+		p.setLastError(channel, detail)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": detail})
+		return
+	}
+	if p.cfg.Send == nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "delivery failed"})
+		return
+	}
+	n := Notification{
+		Title:    "Test notification (" + channel + ")",
+		Severity: "info",
+		Fields: []Field{
+			{Name: "channel", Value: channel},
+			{Name: "source", Value: "vault-notify-proxy"},
+		},
+		Body: "Synthetic delivery check from vault-notify-proxy admin UI.",
+	}
+	if err := p.cfg.Send(r.Context(), webhook, n); err != nil {
+		detail := redactWebhookURLs(err.Error())
+		p.recordDelivery(channel, false, detail)
+		p.log.Warn("test notification failed", "channel", channel, "error", detail)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "delivery failed"})
+		return
+	}
+	p.recordDelivery(channel, true, "")
+	p.log.Info("test notification delivered", "channel", channel)
+	writeJSON(w, http.StatusOK, map[string]string{"channel": channel, "status": "delivered"})
+}
+
+func (p *NotifyProxy) hydrateUncached(ctx context.Context) {
+	type uncachedEntry struct {
+		name string
+		gen  uint64
+	}
+	p.mu.Lock()
+	var uncached []uncachedEntry
+	for name, cs := range p.channels {
+		if len(cs.webhook) == 0 {
+			uncached = append(uncached, uncachedEntry{name: name, gen: cs.gen})
+		}
+	}
+	p.mu.Unlock()
+	sort.Slice(uncached, func(i, j int) bool { return uncached[i].name < uncached[j].name })
+
+	for _, entry := range uncached {
+		loaded, err := p.cfg.Vault.LoadWebhook(ctx, entry.name)
+		p.mu.Lock()
+		cs := p.channels[entry.name]
+		if cs != nil && cs.gen == entry.gen {
+			if err != nil {
+				cs.lastError = redactWebhookURLs(err.Error())
+			} else {
+				cs.lastError = ""
+				if loaded != "" && len(cs.webhook) == 0 {
+					cs.webhook = []byte(loaded)
+				}
+			}
+		}
+		p.mu.Unlock()
+	}
+}
+
+func (p *NotifyProxy) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
+	authStatus := "unconfigured"
+	authErr := ""
+	if p.cfg.Vault != nil {
+		if err := p.cfg.Vault.CheckAuth(r.Context()); err != nil {
+			authStatus = "error"
+			authErr = redactWebhookURLs(err.Error())
+		} else {
+			authStatus = "ok"
+			p.hydrateUncached(r.Context())
+		}
+	}
+
+	type row struct {
+		Channel    string   `json:"channel"`
+		Configured bool     `json:"configured"`
+		Grants     []string `json:"grants"`
+		Sent       int      `json:"sent"`
+		Failed     int      `json:"failed"`
+		LastError  string   `json:"last_error"`
+	}
+	type response struct {
+		OpenBaoAuth  string `json:"openbao_auth"`
+		OpenBaoError string `json:"openbao_error"`
+		Channels     []row  `json:"channels"`
+	}
+
 	p.mu.Lock()
 	rows := make([]row, 0, len(p.channels))
 	for name, cs := range p.channels {
-		rows = append(rows, row{Channel: name, Configured: cs.webhook != "", Sent: cs.sent, Failed: cs.failed})
+		grants := append([]string(nil), cs.grants...)
+		if grants == nil {
+			grants = []string{}
+		}
+		rows = append(rows, row{
+			Channel:    name,
+			Configured: len(cs.webhook) > 0,
+			Grants:     grants,
+			Sent:       cs.sent,
+			Failed:     cs.failed,
+			LastError:  cs.lastError,
+		})
 	}
 	p.mu.Unlock()
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Channel < rows[j].Channel })
-	writeJSON(w, http.StatusOK, rows)
+	writeJSON(w, http.StatusOK, response{
+		OpenBaoAuth:  authStatus,
+		OpenBaoError: authErr,
+		Channels:     rows,
+	})
 }
 
 func (p *NotifyProxy) RunStartupSelfTest() error {
@@ -340,13 +634,16 @@ func (p *NotifyProxy) RunStartupSelfTest() error {
 	}
 
 	for _, probe := range []struct{ method, path string }{
-		{http.MethodPost, "/admin/set-webhook?channel=errors"},
+		{http.MethodGet, "/"},
 		{http.MethodGet, "/admin/status"},
+		{http.MethodPost, "/admin/set-webhook?channel=errors"},
+		{http.MethodDelete, "/admin/webhook?channel=errors"},
+		{http.MethodPost, "/admin/test?channel=errors"},
 	} {
 		rec := httptest.NewRecorder()
 		p.dataMux.ServeHTTP(rec, httptest.NewRequest(probe.method, probe.path, nil))
 		if rec.Code != http.StatusNotFound {
-			return fmt.Errorf("vulnerability detected: DataMux (:8080) responded with %d instead of 404 on %s", rec.Code, probe.path)
+			return fmt.Errorf("vulnerability detected: DataMux (:8080) responded with %d instead of 404 on %s %s", rec.Code, probe.method, probe.path)
 		}
 	}
 
@@ -373,7 +670,7 @@ func (p *NotifyProxy) RunStartupSelfTest() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		for _, ch := range channels {
 			if _, err := p.webhookFor(ctx, ch); err != nil {
-				p.log.Warn("webhook preload failed", "channel", ch, "error", err.Error())
+				p.log.Warn("webhook preload failed", "channel", ch, "error", redactWebhookURLs(err.Error()))
 			}
 		}
 		cancel()
@@ -419,6 +716,7 @@ func (p *NotifyProxy) handleHealthz(w http.ResponseWriter, r *http.Request) {
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
 }
