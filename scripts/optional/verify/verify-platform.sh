@@ -3,7 +3,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 
 FAILED_TESTS=()
 PASSED_TESTS=()
@@ -40,7 +40,7 @@ run_suite "Scenario 1: Capacity Discovery & 1/n Resource Budgeting" \
      --capacity '$REPO_ROOT/tests/preflight/fixtures/valid_capacity.yaml'"
 
 run_suite "Scenarios 2 & 3: Restricted PSA Sandboxing & Network Isolation" \
-  "bash '$REPO_ROOT/scripts/verify/verify-isolation.sh'"
+  "bash '$REPO_ROOT/scripts/optional/verify/verify-isolation.sh'"
 
 run_suite "Scenario 4: Go Authentication Gateway Contracts & Header Sanitization" \
   "if grep -q 'forward-auth' '$REPO_ROOT/deploy/projects/pn/workloads/ingress-route.yaml'; then \
@@ -54,17 +54,16 @@ run_suite "Scenario 4: Go Authentication Gateway Contracts & Header Sanitization
    fi"
 
 run_suite "Scenario 5: Instant Cross-Project Session Revocation & CSRF Protection" \
-  "bash '$REPO_ROOT/scripts/verify/verify-revocation.sh'"
+  "bash '$REPO_ROOT/scripts/optional/verify/verify-revocation.sh'"
 
 run_suite "Scenario 6a: PostgreSQL Data Persistence & Catalog Isolation" \
-  "bash '$REPO_ROOT/scripts/verify/verify-persistence.sh'"
+  "bash '$REPO_ROOT/scripts/optional/verify/verify-persistence.sh'"
 
 run_suite "Scenario 6b: Disaster Recovery Backup & Automated Restore" \
-  "bash '$REPO_ROOT/scripts/verify/verify-backup.sh'"
+  "bash '$REPO_ROOT/scripts/optional/verify/verify-backup.sh'"
 
 run_suite "Cross-Cutting: Declarative GitOps Layer Validation" \
-  "bash '$REPO_ROOT/scripts/ci/render-validate.sh' local-k3s >/dev/null && \
-   bash '$REPO_ROOT/scripts/ci/render-validate.sh' vps-k3s >/dev/null"
+  "bash '$REPO_ROOT/scripts/ci/render-validate.sh' gke >/dev/null"
 
 run_suite "Scenario 7: Post-Vault Workload Secret Ingestion & PSA Compliance (Spec 005)" \
   "grep -q 'name: secret-fetcher' '$REPO_ROOT/deploy/platform/database/postgres-statefulset.yaml' && \
@@ -76,7 +75,7 @@ run_suite "Scenario 7: Post-Vault Workload Secret Ingestion & PSA Compliance (Sp
    grep -q 'vault_kubernetes_auth_backend_config' '$REPO_ROOT/infra/vault/auth.tf'"
 
 run_suite "Scenario 8: Declarative Identity Realm Auto-Import & Vault Integration" \
-  "bash '$REPO_ROOT/scripts/verify/verify-identity.sh'"
+  "bash '$REPO_ROOT/scripts/optional/verify/verify-identity.sh'"
 
 echo ""
 echo "================================================================================"

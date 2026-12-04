@@ -557,7 +557,7 @@ spec:
 
         with open(os.path.join(BASE_DIR, "scripts", "vault", "vault-seed-inventory.sh"), encoding="utf-8") as fh:
             seed_script = fh.read()
-        with open(os.path.join(BASE_DIR, "scripts", "vault", "vault-rotate.sh"), encoding="utf-8") as fh:
+        with open(os.path.join(BASE_DIR, "scripts", "optional", "vault", "vault-rotate.sh"), encoding="utf-8") as fh:
             rotate_script = fh.read()
 
         for slug in slugs:

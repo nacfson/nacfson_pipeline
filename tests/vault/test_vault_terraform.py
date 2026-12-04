@@ -91,18 +91,6 @@ class VaultTerraformContractTest(unittest.TestCase):
         variables_tf = (INFRA_VAULT / "variables.tf").read_text(encoding="utf-8")
         self.assertIn('variable "policies_dir"', variables_tf)
 
-    def test_vault_reset_script_has_no_oracle_cloud_ssh_fallback(self):
-        reset_sh = (REPO_ROOT / "scripts" / "vault" / "vault-reset-unseal-key.sh").read_text(encoding="utf-8")
-        self.assertNotIn("oracleCloud", reset_sh)
-        self.assertIn('VAULT_TF_TARGET="${VAULT_TF_TARGET:-local-k3s}"', reset_sh)
-        self.assertNotIn('ln -s "${REPO_ROOT}/infra/vault/.terraform"', reset_sh)
-        self.assertIn("-plugin-dir=", reset_sh)
-
-    def test_cutover_bundle_uses_plugin_dir_not_shared_dot_terraform(self):
-        cutover_sh = (REPO_ROOT / "scripts" / "ops" / "cutover-bundle.sh").read_text(encoding="utf-8")
-        self.assertNotIn('ln -s "${REPO_ROOT}/infra/vault/.terraform"', cutover_sh)
-        self.assertIn("-plugin-dir=", cutover_sh)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -125,13 +125,11 @@ python3 -m unittest discover tests/hooks
 python3 -m unittest discover tests/observability
 python3 -m unittest discover tests/skills
 
-# 3d. Vault script tests, OpenBao status classifier, and the hand-written status guard
+# 3d. Vault Terraform and policy tests
 python3 -m unittest discover tests/vault
 
-# 4. Full Kustomize render, kubeconform schema validation & preflight gate (gke, local-k3s & vps-k3s)
+# 4. Full Kustomize render, kubeconform schema validation & preflight gate (gke)
 ./scripts/ci/render-validate.sh gke
-./scripts/ci/render-validate.sh local-k3s
-./scripts/ci/render-validate.sh vps-k3s
 
 # 5. Canonical Architecture Handbook synchronization & invariant check
 python3 scripts/hooks/check-arch-doc-sync.py --worktree
@@ -141,7 +139,7 @@ python3 -m unittest discover tests/review_cycle
 python3 scripts/hooks/review-cycle.py verify --scope staged
 python3 scripts/hooks/review-cycle.py classify-risk --scope branch
 python3 scripts/hooks/review-cycle.py eval
-./scripts/ops/rollback-change.sh --dry-run HEAD
+./scripts/optional/ops/rollback-change.sh --dry-run HEAD
 ```
 
 Before `git commit`, ask the user whether to run the [`code-review`](.agents/skills/code-review/SKILL.md) skill on the staged diff or skip it. If they choose review, run the skill and let it set `"pipeline": "code-review"`. The agent hooks deny the commit until that field is present and name the skill. They check the field; they do not detect a forged field. If they choose to skip, commit with `SKIP_REVIEW_GATE=1` and add `Review: skipped at the user's request.` to the commit message. Never skip without that explicit answer. An answer covers one commit only; ask again for the next commit.
