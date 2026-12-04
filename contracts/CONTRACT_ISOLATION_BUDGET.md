@@ -1,8 +1,8 @@
 # CONTRACT_ISOLATION_BUDGET: Workload Isolation, Restricted PSS & $1/n$ Resource Budgeting
 
 **Status**: Enforced (`platform-preflight.py`, `render-invariants.py`, `manual-change-policy.yaml`)  
-**Governing Principles**: [Constitution Principles I, II, IV & Amendment 2.3.0](../.specify/memory/constitution.md)  
-**Related Specs**: [`specs/001-project-platform/`](../specs/001-project-platform/), [`specs/004-flux-gitops-reconciliation/`](../specs/004-flux-gitops-reconciliation/), & [`specs/012-gke-platform-migration/`](../specs/012-gke-platform-migration/)
+**Governing Principles**: [Constitution Principles I, II, IV & Amendment 2.3.0](../CONSTITUTION.md)  
+**Related Specs**: [`spec001-project-platform.md`](../docs/designs/spec001-project-platform.md), [`spec004-flux-gitops-reconciliation.md`](../docs/designs/spec004-flux-gitops-reconciliation.md), & [`spec012-gke-platform-migration.md`](../docs/designs/spec012-gke-platform-migration.md)
 
 ---
 
@@ -19,7 +19,7 @@ Every project namespace (`deploy/projects/<slug>/boundary/`) and workload (`depl
    - `automountServiceAccountToken: false` is mandatory on all project pods.
 4. **Allowed Project Manifest Kinds & Services**:
    - Project layers may render only `Deployment`, `Service`, `ConfigMap`, and `IngressRoute` (enforced by Invariant 6 in [`scripts/ci/render-invariants.py`](../scripts/ci/render-invariants.py)).
-   - All project `Service` objects MUST be `type: ClusterIP` (and on `gke`, the only `LoadBalancer` allowed cluster-wide is the platform edge `platform/traefik` with `loadBalancerClass: networking.gke.io/l4-regional-external`, `externalTrafficPolicy: Local` and the reserved-address annotation; Spec 015, `specs/015-gke-terraform-infra/contracts/traefik-l4-edge.md`). `NodePort`, `LoadBalancer`, `hostNetwork`, `hostPID`, `hostIPC`, and `hostPath` volumes are strictly rejected in project namespaces. Under Constitution Amendment `2.3.0`, only `DaemonSet/fluent-bit` in platform namespace `observability` may mount `/var/log/pods` (`readOnly: true`) and `/var/lib/fluent-bit-state` (`readOnly: false`, `DirectoryOrCreate`, capped at `256 MiB`/node). Under Constitution Amendment `2.5.0`, `DaemonSet/wg-slot-agent` in platform namespace `oci-link` may use `hostNetwork: true`, the single added capability `NET_ADMIN`, and `/var/lib/fluent-bit-state` read-only; no other `oci-link` workload gets host rights. If Spec 013 spike S1 fails, `DaemonSet/fluent-bit` and `Deployment/ops-relay` in `observability` may also use `hostNetwork: true`.
+   - All project `Service` objects MUST be `type: ClusterIP` (and on `gke`, the only `LoadBalancer` allowed cluster-wide is the platform edge `platform/traefik` with `loadBalancerClass: networking.gke.io/l4-regional-external`, `externalTrafficPolicy: Local` and the reserved-address annotation; [Spec 015](../docs/designs/spec015-gke-terraform-infra.md)). `NodePort`, `LoadBalancer`, `hostNetwork`, `hostPID`, `hostIPC`, and `hostPath` volumes are strictly rejected in project namespaces. Under Constitution Amendment `2.3.0`, only `DaemonSet/fluent-bit` in platform namespace `observability` may mount `/var/log/pods` (`readOnly: true`) and `/var/lib/fluent-bit-state` (`readOnly: false`, `DirectoryOrCreate`, capped at `256 MiB`/node). Under Constitution Amendment `2.5.0`, `DaemonSet/wg-slot-agent` in platform namespace `oci-link` may use `hostNetwork: true`, the single added capability `NET_ADMIN`, and `/var/lib/fluent-bit-state` read-only; no other `oci-link` workload gets host rights. If Spec 013 spike S1 fails, `DaemonSet/fluent-bit` and `Deployment/ops-relay` in `observability` may also use `hostNetwork: true`.
 
 ---
 

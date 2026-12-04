@@ -23,7 +23,7 @@ class TestCiGovernanceAndEvals(unittest.TestCase):
             "/gateway/",
             "/deploy/platform/",
             "/.github/workflows/",
-            "/.specify/memory/constitution.md",
+            "/CONSTITUTION.md",
         ):
             self.assertIn(protected, codeowners)
 

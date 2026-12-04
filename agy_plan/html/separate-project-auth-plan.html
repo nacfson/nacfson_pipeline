@@ -59,7 +59,7 @@
 <body>
 <main>
   <h1>Separate project entry from sign-in</h1>
-  <p class="meta">Branch 006-separate-project-auth · 2026-10-09 · Spec <a href="../../specs/006-separate-project-auth/spec.md">specs/006-separate-project-auth/spec.md</a></p>
+  <p class="meta">Branch 006-separate-project-auth · 2026-10-09 · Spec <a href="../../docs/designs/spec006-separate-project-auth.md">docs/designs/spec006-separate-project-auth.md</a></p>
   <p>The visitor road into a project stays that project's door. Sign-in only answers who the user is, and only after the project asks. Project PN keeps its site on port 80 and its API on port 8080. The sign-in check comes off those routes. Constitution 2.0.0 is part of the same revision.</p>
 
   <h2>Architecture</h2>
@@ -134,7 +134,7 @@
       <tr><td>Door candidate on port 9090</td><td>Rejected. The previous door remains.</td></tr>
     </tbody>
   </table>
-  <p>Commands and the full expected outcomes are in <a href="../../specs/006-separate-project-auth/quickstart.md">quickstart.md</a>.</p>
+  <p>Commands and the full expected outcomes are in <a href="../../docs/designs/spec006-separate-project-auth.md">spec006-separate-project-auth.md</a>.</p>
 
   <h2>Gate</h2>
   <p>Constitution 1.4.1 fails this design until amendment 2.0.0 is in the same revision. After that amendment, the design passes: the project door is not a sign-in check, and a failed confirmation leaves only the asking part unsigned-in.</p>

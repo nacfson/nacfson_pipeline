@@ -1,7 +1,7 @@
 # CONTRACT_DATABASE: Standardized Project PostgreSQL, Wire Proxy & Multi-Model Persistence
 
 **Status**: Enforced (`platform-preflight.py`, `vault-db-proxy`, `postgres-init-job`)  
-**Governing Principles**: [Constitution Principles IV, V, VI, VII](../.specify/memory/constitution.md)  
+**Governing Principles**: [Constitution Principles IV, V, VI, VII](../CONSTITUTION.md)  
 **Platform Implementations**:
 - Wire Proxy: [`services/vault-proxies/cmd/db-proxy/main.go`](../services/vault-proxies/cmd/db-proxy/main.go) & [`deploy/platform/vault-proxies/db-proxy.yaml`](../deploy/platform/vault-proxies/db-proxy.yaml)
 - Shared PostgreSQL 16: [`deploy/platform/database/postgres-statefulset.yaml`](../deploy/platform/database/postgres-statefulset.yaml)
@@ -166,7 +166,7 @@ In Kubernetes GitOps (`FluxCD`), **Schema Migrations (DDL)** and **Data Dump Res
 
 ## 7. Multi-Model & Alternative Database Architecture (MySQL / NoSQL Decision Matrix)
 
-When a project considers a non-relational (NoSQL/Document/Key-Value) or MySQL data model on `nacfson_pipeline`, follow this **3-Tier Decision Hierarchy** to respect the $1/n$ resource budget ([`CONTRACT_ISOLATION_BUDGET.md`](CONTRACT_ISOLATION_BUDGET.md)) and Zero-Plaintext Vault rules ([Constitution Principle V](../.specify/memory/constitution.md#L19-L21)):
+When a project considers a non-relational (NoSQL/Document/Key-Value) or MySQL data model on `nacfson_pipeline`, follow this **3-Tier Decision Hierarchy** to respect the $1/n$ resource budget ([`CONTRACT_ISOLATION_BUDGET.md`](CONTRACT_ISOLATION_BUDGET.md)) and Zero-Plaintext Vault rules ([Constitution Principle V](../CONSTITUTION.md)):
 
 ```mermaid
 flowchart TD
@@ -198,7 +198,7 @@ If a single project strictly requires a non-PostgreSQL engine (e.g., an existing
    - Zero network credentials, zero proxy needed, and minimal memory footprint.
 2. **Option 2B — Dedicated Engine inside `proj-<slug>`**:
    - Run the engine inside `proj-<slug>` so its Guaranteed QoS (`requests == limits`) is accounted against **that project's own $1/n$ budget slice**, without shrinking other projects' slices.
-   - Because [Constitution Principle V](../.specify/memory/constitution.md#L19-L21) forbids Kubernetes `Secret` objects for backend credentials, authenticate via a pod-local Unix domain socket (`emptyDir` shared between app container and sidecar DB container) or via a Vault proxy.
+   - Because [Constitution Principle V](../CONSTITUTION.md) forbids Kubernetes `Secret` objects for backend credentials, authenticate via a pod-local Unix domain socket (`emptyDir` shared between app container and sidecar DB container) or via a Vault proxy.
 
 ### Tier 3 (Shared Multi-Tenant Engine): Platform StatefulSet + Go Stdlib Wire Proxy
 If multiple projects require a shared MySQL, MongoDB, or Redis cluster:

@@ -26,7 +26,7 @@ The gateway returns this 503 for **any** failed code-for-token exchange with Key
 python3 scripts/ops/debug-signin.py all --since 24h
 ```
 
-`all` runs the five subcommands below. They only read (`get`, `logs`) and `exec`. They create, change, or delete nothing, so the [manual-change policy](../specs/004-flux-gitops-reconciliation/contracts/manual-change-policy.md) (which never matches `exec`) does not apply.
+`all` runs the five subcommands below. They only read (`get`, `logs`) and `exec`. They create, change, or delete nothing, so the [manual-change policy](designs/spec004-flux-gitops-reconciliation.md) (which never matches `exec`) does not apply.
 
 | Subcommand | Cause tested | What it does |
 |---|---|---|
@@ -62,7 +62,7 @@ Each worker calls `/oauth/start`, then the Keycloak authorize URL with the SSO c
 
 ## Step 3: full Keycloak trace (break-glass)
 
-Successful Keycloak events are hidden at the default log level. Turning on the trace changes `flux-system` and `identity`, which the manual-change policy guards. The write commands therefore require `--break-glass <operator>`. The script then adds `--as=break-glass:<operator> --as-group=platform:break-glass` to those writes only ([operations §12](../specs/004-flux-gitops-reconciliation/contracts/operations.md)). Reads and `exec` keep your normal identity.
+Successful Keycloak events are hidden at the default log level. Turning on the trace changes `flux-system` and `identity`, which the manual-change policy guards. The write commands therefore require `--break-glass <operator>`. The script then adds `--as=break-glass:<operator> --as-group=platform:break-glass` to those writes only ([operations §12](designs/spec004-flux-gitops-reconciliation.md)). Reads and `exec` keep your normal identity.
 
 ```bash
 python3 scripts/ops/debug-signin.py --break-glass "$USER" trace-on

@@ -20,8 +20,8 @@ ARCH_WATCH_PREFIXES = (
     "services/",
     "bootstrap/",
     "contracts/",
-    "specs/",
-    ".specify/memory/constitution.md",
+    "docs/designs/",
+    "CONSTITUTION.md",
     "scripts/ci/platform-preflight.py",
     "scripts/ci/render-invariants.py",
     "ARCHITECTURE.md",
@@ -51,7 +51,7 @@ REQUIRED_FLOW_KEYS = (
 
 
 def get_constitution_version() -> str | None:
-    const_path = REPO_ROOT / ".specify/memory/constitution.md"
+    const_path = REPO_ROOT / "CONSTITUTION.md"
     if not const_path.exists():
         return None
     text = const_path.read_text(encoding="utf-8")
@@ -60,16 +60,16 @@ def get_constitution_version() -> str | None:
 
 
 def get_spec_numbers() -> list[str]:
-    specs_dir = REPO_ROOT / "specs"
-    if not specs_dir.exists():
+    designs_dir = REPO_ROOT / "docs/designs"
+    if not designs_dir.exists():
         return []
-    nums = []
-    for entry in sorted(specs_dir.iterdir()):
-        if entry.is_dir():
-            m = re.match(r"^(\d{3})-", entry.name)
+    nums: set[str] = set()
+    for entry in sorted(designs_dir.iterdir()):
+        if entry.is_file() and entry.suffix == ".md" and not entry.name.endswith("-draft.md"):
+            m = re.match(r"^spec(\d{3})-", entry.name)
             if m:
-                nums.append(m.group(1))
-    return nums
+                nums.add(m.group(1))
+    return sorted(nums)
 
 
 def get_flux_layer_names() -> list[str]:
@@ -97,13 +97,13 @@ def check_static_invariants() -> list[str]:
     if version and f"v{version}" not in html:
         errors.append(
             f"{HTML_REL_PATH} is missing current Constitution version 'v{version}' "
-            f"(from .specify/memory/constitution.md)."
+            f"(from CONSTITUTION.md)."
         )
 
     for spec_num in get_spec_numbers():
         if f"Spec {spec_num}" not in html and f"Specs 001–{spec_num}" not in html:
             errors.append(
-                f"{HTML_REL_PATH} does not reference 'Spec {spec_num}' from specs/{spec_num}-*."
+                f"{HTML_REL_PATH} does not reference 'Spec {spec_num}' from docs/designs/spec{spec_num}-*.md."
             )
 
     for layer in get_flux_layer_names():
@@ -161,6 +161,8 @@ def get_changed_files(mode: str) -> list[str]:
 
 
 def is_arch_affecting(rel_path: str) -> bool:
+    if rel_path.startswith("docs/designs/") and rel_path.endswith("-draft.md"):
+        return False
     for prefix in ARCH_WATCH_PREFIXES:
         if rel_path == prefix or rel_path.startswith(prefix):
             return True

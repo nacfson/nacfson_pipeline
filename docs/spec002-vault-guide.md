@@ -1,7 +1,7 @@
 # Spec 002: Internal Cluster Vault — Practical Guide & Concepts
 
-**Reference**: Corresponds to [specs/002-internal-cluster-vault/spec.md](file:///Users/hyungjuyu/Projects/Brain/nacfson_pipeline/specs/002-internal-cluster-vault/spec.md)  
-**Visual Interactive Diagram**: [docs/ghcr-token-lifecycle.html](file:///Users/hyungjuyu/Projects/Brain/nacfson_pipeline/docs/ghcr-token-lifecycle.html)  
+**Reference**: Corresponds to [`docs/designs/spec002-internal-cluster-vault.md`](designs/spec002-internal-cluster-vault.md)  
+**Visual Interactive Diagram**: [docs/ghcr-token-lifecycle.html](ghcr-token-lifecycle.html)  
 **Created**: 2026-10-03  
 **Status**: Architecture Reference & Operational Knowledge Base
 
@@ -11,7 +11,7 @@
 
 In specification-driven architecture, `spec.md` intentionally omits vendor-specific tools (HashiCorp Vault vs. OpenBao, specific database drivers, or exact secret strings) to focus on **security invariants, state guarantees, and verifiable boundaries**:
 
-1. **Zero Plaintext Secrets**: Under [Constitution Principle V](file:///Users/hyungjuyu/Projects/Brain/nacfson_pipeline/.specify/memory/constitution.md#L30-L32), secret values are never committed to Git or specs. All test scenarios use synthetic dummy values.
+1. **Zero Plaintext Secrets**: Under [Constitution Principle V](../CONSTITUTION.md), secret values are never committed to Git or specs. All test scenarios use synthetic dummy values.
 2. **Operations Over Credential Delivery**: Traditional Kubernetes delivers secrets to pods via `k8s Secrets`. Spec 002 shifts to an **Operation Execution Model** where worker nodes and pods never receive credentials, even in memory. Pods only receive authorized operation results (e.g., image layer blobs or database query rows).
 
 ---
@@ -72,7 +72,7 @@ sequenceDiagram
 The GHCR token itself **never** has permissions to create or revoke tokens on GitHub:
 * **Principle of Least Privilege**: The token only needs `read:packages`.
 * **Privilege Escalation Prevention**: If an image-pull token had token-creation rights, compromising the pull proxy would grant full control over your GitHub account.
-* **Separation of Custody**: Token creation/deletion is an operator administrative action, strictly separated from internal cluster usage ([FR-015](file:///Users/hyungjuyu/Projects/Brain/nacfson_pipeline/specs/002-internal-cluster-vault/spec.md#L139), [Line 190](file:///Users/hyungjuyu/Projects/Brain/nacfson_pipeline/specs/002-internal-cluster-vault/spec.md#L190)).
+* **Separation of Custody**: Token creation/deletion is an operator administrative action, strictly separated from internal cluster usage ([FR-015](designs/spec002-internal-cluster-vault.md)).
 
 ---
 
@@ -82,7 +82,7 @@ The GHCR token itself **never** has permissions to create or revoke tokens on Gi
 * **Answer**: **Yes, absolutely.**
 * **Why**:
   1. The initial bootstrap token was handled outside the Vault (in shell scripts, Ansible, or temporary Kubernetes manifests) and is considered potentially tainted.
-  2. Under [FR-016](file:///Users/hyungjuyu/Projects/Brain/nacfson_pipeline/specs/002-internal-cluster-vault/spec.md#L140) and [SC-003](file:///Users/hyungjuyu/Projects/Brain/nacfson_pipeline/specs/002-internal-cluster-vault/spec.md#L169), cutover requires removing all legacy caller-side copies (e.g. deleting old `imagePullSecrets`) and invalidating exposed credentials at the issuer.
+  2. Under [FR-016 and SC-003](designs/spec002-internal-cluster-vault.md), cutover requires removing all legacy caller-side copies (e.g. deleting old `imagePullSecrets`) and invalidating exposed credentials at the issuer.
   3. Once the Vault is healthy, you rotate to `v2` and delete `v1` on GitHub, ensuring only the Vault possesses valid credentials.
 
 ---
@@ -139,19 +139,19 @@ flowchart TD
 ```
 
 #### Task Breakdown:
-1. **Task 1 (Bootstrap Fresh VM)**: Provision a replacement VM and run [Spec 003 minimal-vm-bootstrap](file:///Users/hyungjuyu/Projects/Brain/nacfson_pipeline/specs/003-minimal-vm-bootstrap/spec.md) to install K3s.
-2. **Task 2 (Deploy Vault without Circular Dependency)**: The Vault container is pulled from a public registry or local archive, avoiding a circular dependency on the private GHCR pull proxy ([FR-015](file:///Users/hyungjuyu/Projects/Brain/nacfson_pipeline/specs/002-internal-cluster-vault/spec.md#L139)).
+1. **Task 1 (Bootstrap Fresh VM)**: Provision a replacement VM and run [Spec 003 minimal-vm-bootstrap](designs/spec003-minimal-vm-bootstrap.md) to install K3s.
+2. **Task 2 (Deploy Vault without Circular Dependency)**: The Vault container is pulled from a public registry or local archive, avoiding a circular dependency on the private GHCR pull proxy ([FR-015](designs/spec002-internal-cluster-vault.md)).
 3. **Task 3 (Restore Snapshot)**: Download the daily encrypted snapshot from Object Storage and decrypt it using the master key held separately in the operator's password manager.
 4. **Task 4 (The Anti-Zombie Reconciliation Gate)**:
    * *The Problem*: The backup was taken at 00:00 UTC. What if a token was compromised and revoked at 10:00 AM? Restoring the midnight backup would restore the revoked token as valid.
-   * *The Guarantee ([FR-014](file:///Users/hyungjuyu/Projects/Brain/nacfson_pipeline/specs/002-internal-cluster-vault/spec.md#L138))*: The Vault boots with **execution disabled**. The operator verifies that no revoked secrets were reintroduced before unlocking traffic.
+   * *The Guarantee ([FR-014](designs/spec002-internal-cluster-vault.md))*: The Vault boots with **execution disabled**. The operator verifies that no revoked secrets were reintroduced before unlocking traffic.
 5. **Task 5 (Resume Traffic)**: Operator runs `vault enable-traffic`. Applications reconnect and resume normal operations.
 
 ---
 
 ### 3.3 What Values Are Explicitly Restored?
 
-According to [Spec 002 (Scenario 4.3, FR-006, FR-013)](file:///Users/hyungjuyu/Projects/Brain/nacfson_pipeline/specs/002-internal-cluster-vault/spec.md#L101), the backup restores the **Triad of State**:
+According to [Spec 002 (Scenario 4.3, FR-006, FR-013)](designs/spec002-internal-cluster-vault.md), the backup restores the **Triad of State**:
 
 | Restored Category | Contents | Concrete Example |
 | :--- | :--- | :--- |

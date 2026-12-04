@@ -17,7 +17,7 @@
 - Header `X-MCP-Toolsets` is exactly `context,issues`.
 - No PAT, bearer token, or `gho_` string in any committed file. Env fallback, only if OAuth fails, is `Authorization: Bearer {env:GITHUB_PERSONAL_ACCESS_TOKEN}` plus `"oauth": false`.
 - Do not run `opencode mcp auth` from a shell step.
-- Do not edit `contracts/`, `deploy/`, `clusters/`, `gateway/`, `services/`, `bootstrap/`, `specs/`, `ARCHITECTURE.md`, `DEPENDENCIES.md`, or `docs/platform-architecture.html`.
+- Do not edit `contracts/`, `deploy/`, `clusters/`, `gateway/`, `services/`, `bootstrap/`, `docs/designs/`, `ARCHITECTURE.md`, `DEPENDENCIES.md`, or `docs/platform-architecture.html`.
 - Do not rewrite `.opencode/plugins/arch-doc-sync.js`.
 - Do not commit unrelated dirty files (`.agents/teamwork/`, `docs/security-and-complexity-audit.md`, the 2026-10-19 translation-egress plan/spec).
 - Do not `git push`. Direct push to `main` is rejected.

@@ -43,7 +43,7 @@
   <h1>Implementation Plan: Platform-Owned TLS Termination</h1>
   <div class="meta">
     Spec 008 · Branch <code>008-platform-tls-termination</code> · 2026-10-12 ·
-    Sources: <code>specs/008-platform-tls-termination/</code> (spec.md, plan.md, research.md, data-model.md, contracts/, quickstart.md)
+    Sources: <code>docs/designs/spec008-platform-tls-termination.md</code>
   </div>
 
   <div class="callout ok">
@@ -203,7 +203,7 @@
     <tr><td><code>scripts/platform-preflight.py</code></td><td>A, B</td><td><code>check_edge_tls</code> TLS-1…6; PR B extends TLS-2 to platform routes</td></tr>
     <tr><td><code>tests/preflight/*</code></td><td>A</td><td>New fixtures and cases; update 2 door fixtures</td></tr>
     <tr><td><code>scripts/verify-tls.sh</code></td><td>A</td><td><strong>New</strong> read-only status plus <code>--external</code></td></tr>
-    <tr><td><code>.specify/memory/constitution.md</code></td><td>A</td><td>Amendment 2.2.0 on top of <code>origin/main</code></td></tr>
+    <tr><td><code>CONSTITUTION.md</code></td><td>A</td><td>Amendment 2.2.0 on top of <code>origin/main</code></td></tr>
     <tr><td><code>docs/tls-certificates.md</code></td><td>A, B</td><td>Platform-owned model</td></tr>
     <tr><td><code>deploy/platform/ingress/ingress-allowlist.yaml</code></td><td>B</td><td>Auth route <code>tls: {}</code></td></tr>
     <tr><td><code>deploy/platform/governance/manual-change-policy.yaml</code></td><td>B</td><td>cert-manager clause limited to <code>platform</code>, <code>cert-manager</code></td></tr>

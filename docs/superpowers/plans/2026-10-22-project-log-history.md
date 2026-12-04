@@ -25,9 +25,9 @@
 - Log schema: `contracts/CONTRACT_LOG_SCHEMA.md` is the GitOps source for the envelope. The Fluent Bit ConfigMap must match its field names and stream fields. Do not add a schema-registry pod. Do not parse `message`.
 - Initial resources: Fluent Bit `cpu 50m` request / `memory 64Mi`; VictoriaLogs `cpu 100m` request / `memory 384Mi` (memory request == limit for both). Reservation delta must be exactly `+150m` CPU and `+448Mi` memory.
 - Same manifests on `local-k3s` and `vps-k3s`. Flux layer `observability` `dependsOn: cni, governance` only (not `vault`).
-- Any change under `deploy/`, `clusters/`, `scripts/platform-preflight.py`, `.specify/memory/constitution.md` also updates `docs/platform-architecture.html` in the same change (AGENTS.md rule 8).
+- Any change under `deploy/`, `clusters/`, `scripts/platform-preflight.py`, `CONSTITUTION.md` also updates `docs/platform-architecture.html` in the same change (AGENTS.md rule 8).
 - Commits, pushes, and pull requests use `git` and `gh` on a feature branch. `gh-mcp` is gone. Never push to `main`. Never merge a feature branch into local `main`; the `main_PR` ruleset rejects it.
-- Handbook co-update: a commit that stages a path under `deploy/`, `clusters/`, `contracts/`, `specs/`, `.specify/memory/constitution.md`, `scripts/platform-preflight.py`, `ARCHITECTURE.md`, or `DEPENDENCIES.md` must also stage `docs/platform-architecture.html`. Run `python3 scripts/check-arch-doc-sync.py --staged` and require exit 0 before the commit. The checker reads the working tree: the HTML must contain `v` plus the constitution version, every Flux layer name from `clusters/vps-k3s/layers.yaml` as `'<name>'` or `selectDagLayer('<name>')`, and the budget digits hardcoded in `check_static_invariants()` (today `1595` and `5312`). Split the handbook edits below so each commit still passes.
+- Handbook co-update: a commit that stages a path under `deploy/`, `clusters/`, `contracts/`, `docs/designs/`, `CONSTITUTION.md`, `scripts/platform-preflight.py`, `ARCHITECTURE.md`, or `DEPENDENCIES.md` must also stage `docs/platform-architecture.html`. Run `python3 scripts/check-arch-doc-sync.py --staged` and require exit 0 before the commit. The checker reads the working tree: the HTML must contain `v` plus the constitution version, every Flux layer name from `clusters/vps-k3s/layers.yaml` as `'<name>'` or `selectDagLayer('<name>')`, and the budget digits hardcoded in `check_static_invariants()` (today `1595` and `5312`). Split the handbook edits below so each commit still passes.
 - Rule 4 applies to platform containers: every container sets cpu and memory requests and limits, or preflight returns `REJECTED_UNBOUNDED`. Reservation counts CPU requests and memory limits.
 - Budget source: HTML `1595` is stale against `DEPENDENCIES.md` `1920m`. Do not add 150 to 1595. Task 4 measures `platformReservations`; Tasks 6 and 7 write that measured pair.
 
@@ -40,7 +40,7 @@
 5. A Fluent Bit restart must keep its tail position on PVC `fluent-bit-state` and must not add a second `hostPath`. Exactly one `hostPath`, read-only `/var/log/pods` → Task 3 test.
 6. A future edit must not expose the UI: no `IngressRoute`/`Ingress`/non-ClusterIP in the render → Task 2 and Task 3 tests.
 
-Files changed by pre-existing uncommitted work in the main checkout (`contracts/CONTRACT_AUTH_DOOR.md`, `docs/platform-architecture.html`, `specs/001-project-platform/contracts/session-revocation.md`, and the untracked `kubectl` binary) are **not** part of this plan; work in a separate worktree so they are never staged.
+Files changed by pre-existing uncommitted work in the main checkout (`contracts/CONTRACT_AUTH_DOOR.md`, `docs/platform-architecture.html`, `docs/designs/spec001-project-platform.md`, and the untracked `kubectl` binary) are **not** part of this plan; work in a separate worktree so they are never staged.
 
 ---
 
@@ -145,7 +145,7 @@ Files changed by pre-existing uncommitted work in the main checkout (`contracts/
 - Consumes: manifests path `./deploy/platform/observability`.
 - Produces: Flux layer name `observability` in both environments; recorded baseline and new platform reservation numbers (used by Tasks 6 and 7).
 
-- [ ] **Step 1: Record the baseline.** Before editing, run `./scripts/render-validate.sh vps-k3s | tail -n 1` and the preflight (commands in `specs/010-cilium-hubble-observability/quickstart.md` §1); note `platformReservations` for both environments (expected `1920m` / `5312Mi` per `DEPENDENCIES.md`). Write the numbers in the PR description draft.
+- [ ] **Step 1: Record the baseline.** Before editing, run `./scripts/render-validate.sh vps-k3s | tail -n 1` and the preflight (commands in `docs/designs/spec010-cilium-hubble-observability.md`); note `platformReservations` for both environments (expected `1920m` / `5312Mi` per `DEPENDENCIES.md`). Write the numbers in the PR description draft.
 
 - [ ] **Step 2: Write failing tests** (class `TestLayerWiring`), for both `clusters/local-k3s/layers.yaml` and `clusters/vps-k3s/layers.yaml`:
   - `test_observability_layer`: a `Kustomization` named `observability` in `flux-system` with `path: ./deploy/platform/observability`, `wait: true`, `prune: true`, `dependsOn` exactly `[cni, governance]`, and `healthChecks` for `DaemonSet/fluent-bit` and `StatefulSet/victorialogs` in `observability`.
@@ -190,7 +190,7 @@ Files changed by pre-existing uncommitted work in the main checkout (`contracts/
 ### Task 6: Constitution note, sync gate and architecture handbook
 
 **Files:**
-- Modify: `.specify/memory/constitution.md` (clarifying note after Amendment 2.2.0; footer to `**Version**: 2.2.1 | **Ratified**: 2026-10-01 | **Last Amended**: 2026-10-22`)
+- Modify: `CONSTITUTION.md` (clarifying note after Amendment 2.2.0; footer to `**Version**: 2.2.1 | **Ratified**: 2026-10-01 | **Last Amended**: 2026-10-22`)
 - Modify: `scripts/check-arch-doc-sync.py` (budget constants at lines ~142–146)
 - Modify: `docs/platform-architecture.html`
 
@@ -207,7 +207,7 @@ Files changed by pre-existing uncommitted work in the main checkout (`contracts/
 
 - [ ] **Step 4: Run the sync gate.** `python3 scripts/check-arch-doc-sync.py --worktree` → exit 0.
 
-- [ ] **Step 5: Commit** (`git_commit`, files: `.specify/memory/constitution.md`, `scripts/check-arch-doc-sync.py`, `docs/platform-architecture.html`). `python3 scripts/check-arch-doc-sync.py --staged` → exit 0. Message: `docs(constitution): clarify observability hostPath and sync architecture handbook`.
+- [ ] **Step 5: Commit** (`git_commit`, files: `CONSTITUTION.md`, `scripts/check-arch-doc-sync.py`, `docs/platform-architecture.html`). `python3 scripts/check-arch-doc-sync.py --staged` → exit 0. Message: `docs(constitution): clarify observability hostPath and sync architecture handbook`.
 
 ---
 
@@ -215,7 +215,7 @@ Files changed by pre-existing uncommitted work in the main checkout (`contracts/
 
 **Files:**
 - Modify: `docs/operations-runbook.md` (new section `## 15. Project Log History (VictoriaLogs)`; add a Headlamp live-logs paragraph to §6)
-- Modify: `ARCHITECTURE.md` (new §3.7), `DEPENDENCIES.md` (§4 budget table numbers + pinned versions of Fluent Bit and VictoriaLogs), `INDEX.md` (new paths, including `contracts/CONTRACT_LOG_SCHEMA.md`), `contracts/CONTRACT_ISOLATION_BUDGET.md` (line 22: `hostPath` ban is for project namespaces; platform `observability` collector is the documented exception), `specs/004-flux-gitops-reconciliation/contracts/platform-preflight.md` (Rule 2 note and `PLATFORM_NAMESPACES` now includes `observability`). `contracts/CONTRACT_LOG_SCHEMA.md` already exists; do not invent a second schema file.
+- Modify: `ARCHITECTURE.md` (new §3.7), `DEPENDENCIES.md` (§4 budget table numbers + pinned versions of Fluent Bit and VictoriaLogs), `INDEX.md` (new paths, including `contracts/CONTRACT_LOG_SCHEMA.md`), `contracts/CONTRACT_ISOLATION_BUDGET.md` (line 22: `hostPath` ban is for project namespaces; platform `observability` collector is the documented exception), `docs/designs/spec004-flux-gitops-reconciliation.md` (Rule 2 note and `PLATFORM_NAMESPACES` now includes `observability`). `contracts/CONTRACT_LOG_SCHEMA.md` already exists; do not invent a second schema file.
 
 **Interfaces:**
 - Consumes: measured `platformReservations` from Task 4. Per-project slice is `(4000 - measured CPU millicores)` and `(24576 - measured memory MiB)` for `vps-k3s`, `(8192 - measured memory MiB)` for `local-k3s`. If the measured reservation is `2070`/`5760`, the slices are `1930m`/`18816 MiB` and `1930m`/`2432 MiB`. Do not compute slices from `1745`.

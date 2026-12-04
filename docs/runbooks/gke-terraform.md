@@ -3,7 +3,7 @@
 This runbook creates, changes, hands off and removes the Google Cloud resources that the
 `clusters/gke/` overlay runs on. It is written for someone who has never used Terraform.
 
-- **Spec**: [`specs/015-gke-terraform-infra/`](../../specs/015-gke-terraform-infra/spec.md)
+- **Spec**: [`docs/designs/spec015-gke-terraform-infra.md`](../designs/spec015-gke-terraform-infra.md)
 - **Code**: [`infra/gcp/`](../../infra/gcp/) (three folders, applied in order: `bootstrap` → `project` → `gke`)
 - **Where to run it**: Google Cloud Shell, signed in as the operator account. Nothing here runs from CI.
 - **Short version**: [`gke-deploy.md`](gke-deploy.md) runs the same steps from your own PC, compactly.
@@ -169,7 +169,7 @@ OpenBao needs to reach the API to check Kubernetes service-account tokens.
 Every change goes through Git first. Nobody edits resources in the console.
 
 The operator applies by hand after each merge. Automating apply (a CI pipeline or Flux's Tofu
-Controller) is an open decision: see [Spec 015 research R14](../../specs/015-gke-terraform-infra/research.md)
+Controller) is an open decision: see [Spec 015 R14](../designs/spec015-gke-terraform-infra.md)
 and constitution Clarification 2.4.1. Neither may be added without a constitution amendment.
 
 1. Edit a `.tf` file (or `infra/gcp/shared-values.json`) on a branch.
@@ -232,7 +232,7 @@ kubectl -n flux-system rollout status deployment/kustomize-controller --timeout=
 
 From here Flux creates everything inside the cluster, including `Service/platform/traefik` of type
 `LoadBalancer`. GKE sees that Service and builds the web load balancer on the reserved address
-`gke-ingress-ip` (contract: `specs/015-gke-terraform-infra/contracts/traefik-l4-edge.md`).
+`gke-ingress-ip` (contract: [`spec015-gke-terraform-infra.md`](../designs/spec015-gke-terraform-infra.md)).
 
 ### 3.2 Checkpoint "ready for restore"
 
@@ -257,7 +257,7 @@ curl -sk --resolve auth.nacfson.cloud:443:$IP https://auth.nacfson.cloud/ -o /de
 
 The restore (`scripts/ops/cutover-bundle.sh restore --target gke`, run from the control center) restores and
 migrates OpenBao first, then lets Flux start Postgres, loads the databases, and only then starts Keycloak
-([Spec 012 contract §2.3](../../specs/012-gke-platform-migration/contracts/fluentbit-recovery-and-cutover-bundle.md)).
+([Spec 012 cutover restore](../designs/spec012-gke-platform-migration.md)).
 
 **If `EXTERNAL-IP` is set but `curl` times out:** the web firewall rule is Terraform's, not GKE's. Check it with `gcloud compute firewall-rules describe nacfson-gke-allow-web` (TCP 80/443 to `ingress_ip`) and run `terraform -chdir=infra/gcp/gke plan` for drift.
 **If `EXTERNAL-IP` stays `<pending>`:** `kubectl describe svc -n platform traefik` shows the reason in
@@ -319,7 +319,7 @@ EOF
 ### 3.4 Hand-off
 
 Run the Spec 012 restore from the control center with a **fresh** export from vps-k3s
-(`specs/012-gke-platform-migration/quickstart.md`, Gate 4). This runbook ends here.
+([`docs/designs/spec012-gke-platform-migration.md`](../designs/spec012-gke-platform-migration.md), Gate 4). This runbook ends here.
 
 ---
 

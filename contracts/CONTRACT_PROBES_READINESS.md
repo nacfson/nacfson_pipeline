@@ -1,8 +1,8 @@
 # CONTRACT_PROBES_READINESS: Startup, Readiness (`/readyz`), Liveness (`/healthz`) & Browser CORS
 
 **Status**: Enforced (`platform-preflight.py`, `probe-matrix.md`, `db-proxy.yaml`)  
-**Governing Principles**: [Constitution Principle VII (Amendment 2.1.0)](../.specify/memory/constitution.md#L28-L32)  
-**Related Specs**: [`specs/007-pn-readiness-restart/`](../specs/007-pn-readiness-restart/) & [`CONTRACT_DATABASE.md`](CONTRACT_DATABASE.md)
+**Governing Principles**: [Constitution Principle VII (Amendment 2.1.0)](../CONSTITUTION.md)  
+**Related Specs**: [`spec007-pn-readiness-restart.md`](../docs/designs/spec007-pn-readiness-restart.md) & [`CONTRACT_DATABASE.md`](CONTRACT_DATABASE.md)
 
 ---
 

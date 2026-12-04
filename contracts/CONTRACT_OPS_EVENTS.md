@@ -2,7 +2,7 @@
 
 **Topics**: `ops.platform.events`, `ops.platform.metrics` | **Version**: schema 1 | **Implements**: Spec 013 FR-023, FR-030; Spec 014
 
-This is the live copy of the contract designed in [Spec 013](../specs/013-oci-kafka-cluster/contracts/ops-events-and-metrics.md) and extended by [Spec 014](../docs/designs/spec014-observability-and-ai-proxy.md). Producers are the OCI event agents; the GKE-side metrics come from Lease annotations. Consumers are `ops-relay` and OCI `Vector`. A field rename or removal is a new schema number and a pull request that changes this contract, the Lua rules, and the relay together.
+This is the live copy of the contract designed in [Spec 013](../docs/designs/spec013-oci-kafka-cluster.md) and extended by [Spec 014](../docs/designs/spec014-observability-and-ai-proxy.md). Producers are the OCI event agents; the GKE-side metrics come from Lease annotations. Consumers are `ops-relay` and OCI `Vector`. A field rename or removal is a new schema number and a pull request that changes this contract, the Lua rules, and the relay together.
 
 ## Common rules
 
@@ -30,7 +30,7 @@ This is the live copy of the contract designed in [Spec 013](../specs/013-oci-ka
 | `schema` | yes | `1` |
 | `kind` | yes | table below |
 | `state` | yes | `down`, `up`, `warn`, `ok` |
-| `subject` | yes | see [Spec 013 data-model.md §5](../specs/013-oci-kafka-cluster/data-model.md#5-ops-event) |
+| `subject` | yes | see [Spec 013 `ops_event`](../docs/designs/spec013-oci-kafka-cluster.md) |
 | `vm` | yes | VM the subject belongs to |
 | `observed_by` | yes | VM whose agent produced the record |
 | `source` | yes | `kafka-controller-log`, `kafka-broker-log`, `systemd`, `sample`, `cert-check`, `heartbeat` |

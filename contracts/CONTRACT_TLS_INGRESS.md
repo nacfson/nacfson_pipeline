@@ -1,8 +1,8 @@
 # CONTRACT_TLS_INGRESS: Platform-Owned Edge TLS & Ingress Routing
 
 **Status**: Enforced (`platform-preflight.py`, `render-invariants.py`)  
-**Governing Principles**: [Constitution Principle V (Edge TLS Key Exception) & Amendment 2.2.0](../.specify/memory/constitution.md#L22-L23)  
-**Related Specs**: [`specs/008-platform-tls-termination/`](../specs/008-platform-tls-termination/) & [`docs/tls-certificates.md`](../docs/tls-certificates.md)
+**Governing Principles**: [Constitution Principle V (Edge TLS Key Exception) & Amendment 2.2.0](../CONSTITUTION.md)  
+**Related Specs**: [`spec008-platform-tls-termination.md`](../docs/designs/spec008-platform-tls-termination.md) & [`docs/tls-certificates.md`](../docs/tls-certificates.md)
 
 ---
 

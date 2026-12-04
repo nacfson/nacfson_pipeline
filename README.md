@@ -1,9 +1,9 @@
 # nacfson_pipeline: Personal Project Platform
 
-[![Constitution](https://img.shields.io/badge/governance-constitution%20v3.1.0-blue.svg)](.specify/memory/constitution.md)
-[![Specs](https://img.shields.io/badge/specs-001--015-success.svg)](specs/)
-[![Security Profile](https://img.shields.io/badge/pod--security-restricted-green.svg)](.specify/memory/constitution.md)
-[![Secrets Model](https://img.shields.io/badge/secrets-zero--plaintext%20vault-critical.svg)](specs/002-internal-cluster-vault/spec.md)
+[![Constitution](https://img.shields.io/badge/governance-constitution%20v3.1.0-blue.svg)](CONSTITUTION.md)
+[![Specs](https://img.shields.io/badge/specs-001--015-success.svg)](docs/designs/SITEMAP.md)
+[![Security Profile](https://img.shields.io/badge/pod--security-restricted-green.svg)](CONSTITUTION.md)
+[![Secrets Model](https://img.shields.io/badge/secrets-zero--plaintext%20vault-critical.svg)](docs/designs/spec002-internal-cluster-vault.md)
 
 A multi-tenant Kubernetes platform for running personal projects on modest compute resources (zonal GKE Standard in `nacfson-pipeline` / `asia-northeast3-a` as the primary production target, with lockstep local Linux K3s in `local-k3s` and transitional `vps-k3s`). 
 
@@ -20,26 +20,12 @@ nacfson_pipeline/
 ├── README.md                                    # Tier 2: Master System Portal & Index
 ├── SPEC.md                                      # Tier 2: Initial Platform Specification Baseline
 ├── TROUBLESHOOTING.md                           # Tier 4: Incident Runbook (CPU budget, OpenBao, GHCR pulls, OAuth callback)
-├── .specify/memory/constitution.md              # Tier 1: Authoritative Invariants & Governance Rules
-│
-├── specs/                                       # Tier 3: Feature Specifications (SpecKit Packages 001..015)
-│   ├── 001-project-platform/                    #   ├── Ingress, Auth Gateway & Workload Sandboxing
-│   ├── 002-internal-cluster-vault/              #   ├── Zero-Plaintext OpenBao Vault & Proxies
-│   ├── 003-minimal-vm-bootstrap/                #   ├── Host OS, Networking & K3s Bootstrap
-│   ├── 004-flux-gitops-reconciliation/          #   ├── FluxCD GitOps Layers & Preflight Gate
-│   ├── 005-post-vault-automation/               #   ├── Post-Unseal Workload Wiring
-│   ├── 006-separate-project-auth/               #   ├── Project Door vs Shared Sign-In
-│   ├── 007-pn-readiness-restart/                #   ├── Separate Startup/Readiness/Liveness Probes & CORS
-│   ├── 008-platform-tls-termination/            #   ├── Platform-Owned Edge TLS
-│   ├── 009-host-scoped-shared-auth/             #   ├── Host-Scoped Cookies & Direct OIDC
-│   ├── 010-cilium-hubble-observability/         #   ├── Cilium eBPF CNI & Hubble Observability
-│   ├── 011-project-log-contract/                #   ├── Fluent Bit, VictoriaLogs & Error Detector
-│   ├── 012-gke-platform-migration/              #   ├── Multi-Node GKE Portability & Cloud KMS Unseal
-│   └── 015-gke-terraform-infra/                 #   └── GKE Terraform Infrastructure & L4 LoadBalancer Edge
+├── CONSTITUTION.md                              # Tier 1: Authoritative Invariants & Governance Rules
 │
 ├── contracts/                                   # Tier 2: Canonical Preflight-Enforced Contracts (CONTRACT_*.md)
 │
-└── docs/                                        # Tier 4: Operations, Guides & Visual Explanations
+└── docs/                                        # Tiers 3 & 4: EGM Designs, Operations & Visual Guides
+    ├── designs/                                 #   ├── Tier 3: EGM Feature Specifications (SITEMAP + spec001..spec015)
     ├── platform-architecture.html               #   ├── Canonical Interactive Architecture Handbook (Hook-Synced)
     ├── operations-runbook.md                    #   ├── Production deployment sequence & incident triage
     ├── spec002-vault-guide.md                   #   ├── Internal Cluster Vault concepts & rotation lifecycle
@@ -51,24 +37,24 @@ nacfson_pipeline/
 
 | Tier | Category | Scope & Purpose | Precedence & Rules |
 | :--- | :--- | :--- | :--- |
-| **Tier 1** | **Constitution & Invariants** | Immutable architectural laws, security boundaries, and QoS invariants. | **Supreme Authority**: Any manifest, spec, or code change that contradicts [`.specify/memory/constitution.md`](.specify/memory/constitution.md) MUST fail review. |
+| **Tier 1** | **Constitution & Invariants** | Immutable architectural laws, security boundaries, and QoS invariants. | **Supreme Authority**: Any manifest, spec, or code change that contradicts [`CONSTITUTION.md`](CONSTITUTION.md) MUST fail review. |
 | **Tier 2** | **System Architecture & Navigation** | Global mental model, canonical contracts, and master index. | High-level system orientation ([`README.md`](README.md), [`INDEX.md`](INDEX.md), [`ARCHITECTURE.md`](ARCHITECTURE.md), [`contracts/README.md`](contracts/README.md), and [`SPEC.md`](SPEC.md)). |
-| **Tier 3** | **Feature Specifications (`specs/`)** | SpecKit packages detailing user stories, contracts, and execution tasks. | Formal contract: `spec.md` specifies *what* (requirements), `plan.md` specifies *how* (architecture), `contracts/` specifies *protocols*, `tasks.md` tracks *execution*. |
+| **Tier 3** | **Design Specifications (`docs/designs/`)** | EGM single-file feature specifications (`specNNN-*.md` & `SITEMAP.md`). | Formal architecture specs: goals, CUJs, contracts, alternatives considered, and implementation references. |
 | **Tier 4** | **Operations & Runbooks (`docs/`)** | Day-2 operations, disaster recovery drills, and procedural runbooks. | Practical guidance for human operators executing deployment scripts and incident triage. |
 
 ---
 
 ## 2. Constitutional Invariants & Non-Negotiable Constraints
 
-All platform components and project workloads strictly adhere to the 7 principles ratified in [`.specify/memory/constitution.md`](.specify/memory/constitution.md):
+All platform components and project workloads strictly adhere to the 7 principles ratified in [`CONSTITUTION.md`](CONSTITUTION.md):
 
-* **[Principle I: Declarative Phased GitOps](.specify/memory/constitution.md)**: Git is the single source of truth. Continuous reconciliation via 14-layer Flux GitOps controllers with automated drift detection and correction. Images MUST use immutable `@sha256:...` digests (projects) or pinned exact version tags (infrastructure).
-* **[Principle II: Workload Isolation & Restricted Pod Security](.specify/memory/constitution.md)**: Project namespaces MUST enforce the Kubernetes `Restricted` Pod Security profile (audit/warn modes strictly prohibited). Containers run non-root, drop all capabilities (allowing at most `NET_BIND_SERVICE`), and use dedicated platform ServiceAccounts with auto-token-mount disabled. Project services are `ClusterIP` only.
-* **[Principle III: Defense-in-Depth Identity & Standard-Library Gateway](.specify/memory/constitution.md)**: Ingress exposes only public browser-facing login/callback routes and current-session revocation. Keycloak admin, metrics (port 9000), and internal JWKS are strictly private. The Authentication Gateway is written in pure standard-library Go with **zero runtime third-party dependencies** and fails closed (HTTP 503).
-* **[Principle IV: Bounded 1/n Resource Budgeting](.specify/memory/constitution.md)**: Containers MUST enforce strict `requests == limits`. Compute is sliced equally across projects ($1/n$). Candidate deployments exceeding budgets or lowering existing memory limits during the interim freeze are rejected by the platform-preflight CI gate ([`scripts/ci/platform-preflight.py`](scripts/ci/platform-preflight.py)).
-* **[Principle V: Zero Plaintext Secrets & Centralized Cluster Vault](.specify/memory/constitution.md)**: Plaintext secrets are NEVER committed to Git, embedded in Helm/Kustomize, or delivered to application pods via Kubernetes Secrets or volume mounts (with the sole constitutional exception of platform-owned edge TLS Secrets in `platform` and ACME account keys in `cert-manager`). Applications invoke authorized operations via internal Vault Proxies (`ai-proxy`, `db-proxy`, `notify-proxy`), receiving sanitized results without ever holding backend credentials. Spec 012 retired `registry-proxy` in favor of anonymous `@sha256`-pinned pulls from public GAR and GHCR.
-* **[Principle VI: Environmental Portability](.specify/memory/constitution.md)**: Zero application code changes across single-VPS K3s, local Linux K3s, AWS EKS, and GCP GKE.
-* **[Principle VII: Distinct Lifecycle Signals for Dependent Project Workloads](.specify/memory/constitution.md)**: Dependent project workloads separate `startupProbe` (initial cluster dependency hop), `readinessProbe` (continuous cluster hop / disconnect signal), and `livenessProbe` (process-local only), declare `restartPolicy: Always`, and include `PUBLIC_APP_URL` in backend `ALLOWED_ORIGINS`.
+* **[Principle I: Declarative Phased GitOps](CONSTITUTION.md)**: Git is the single source of truth. Continuous reconciliation via 14-layer Flux GitOps controllers with automated drift detection and correction. Images MUST use immutable `@sha256:...` digests (projects) or pinned exact version tags (infrastructure).
+* **[Principle II: Workload Isolation & Restricted Pod Security](CONSTITUTION.md)**: Project namespaces MUST enforce the Kubernetes `Restricted` Pod Security profile (audit/warn modes strictly prohibited). Containers run non-root, drop all capabilities (allowing at most `NET_BIND_SERVICE`), and use dedicated platform ServiceAccounts with auto-token-mount disabled. Project services are `ClusterIP` only.
+* **[Principle III: Defense-in-Depth Identity & Standard-Library Gateway](CONSTITUTION.md)**: Ingress exposes only public browser-facing login/callback routes and current-session revocation. Keycloak admin, metrics (port 9000), and internal JWKS are strictly private. The Authentication Gateway is written in pure standard-library Go with **zero runtime third-party dependencies** and fails closed (HTTP 503).
+* **[Principle IV: Bounded 1/n Resource Budgeting](CONSTITUTION.md)**: Containers MUST enforce strict `requests == limits`. Compute is sliced equally across projects ($1/n$). Candidate deployments exceeding budgets or lowering existing memory limits during the interim freeze are rejected by the platform-preflight CI gate ([`scripts/ci/platform-preflight.py`](scripts/ci/platform-preflight.py)).
+* **[Principle V: Zero Plaintext Secrets & Centralized Cluster Vault](CONSTITUTION.md)**: Plaintext secrets are NEVER committed to Git, embedded in Helm/Kustomize, or delivered to application pods via Kubernetes Secrets or volume mounts (with the sole constitutional exception of platform-owned edge TLS Secrets in `platform` and ACME account keys in `cert-manager`). Applications invoke authorized operations via internal Vault Proxies (`ai-proxy`, `db-proxy`, `notify-proxy`), receiving sanitized results without ever holding backend credentials. Spec 012 retired `registry-proxy` in favor of anonymous `@sha256`-pinned pulls from public GAR and GHCR.
+* **[Principle VI: Environmental Portability](CONSTITUTION.md)**: Zero application code changes across single-VPS K3s, local Linux K3s, AWS EKS, and GCP GKE.
+* **[Principle VII: Distinct Lifecycle Signals for Dependent Project Workloads](CONSTITUTION.md)**: Dependent project workloads separate `startupProbe` (initial cluster dependency hop), `readinessProbe` (continuous cluster hop / disconnect signal), and `livenessProbe` (process-local only), declare `restartPolicy: Always`, and include `PUBLIC_APP_URL` in backend `ALLOWED_ORIGINS`.
 
 ---
 
@@ -231,33 +217,19 @@ Beyond the Spec 013 OCI Kafka cluster, the planned observability layer ([`docs/d
 
 ## 4. Master Specification & Contract Index
 
-All features follow the SpecKit methodology. See [`INDEX.md`](INDEX.md#3-feature-specifications-specs) for the full `001`–`012` catalog and [`contracts/README.md`](contracts/README.md) for the consolidated preflight-enforced contracts (`CONTRACT_*.md`). Core baseline phases:
+All features follow the Elephant-Goldfish Model (EGM) design workflow. See [`docs/designs/SITEMAP.md`](docs/designs/SITEMAP.md) for the full `001`–`015` catalog and [`contracts/README.md`](contracts/README.md) for the consolidated preflight-enforced contracts (`CONTRACT_*.md`). Core baseline phases:
 
 ### Phase 0: Infrastructure & Host Provisioning
-* **Feature Package**: [`specs/003-minimal-vm-bootstrap/`](specs/003-minimal-vm-bootstrap/)
-* **Specification**: [`specs/003-minimal-vm-bootstrap/spec.md`](specs/003-minimal-vm-bootstrap/spec.md) | **Plan**: [`specs/003-minimal-vm-bootstrap/plan.md`](specs/003-minimal-vm-bootstrap/plan.md) | **Tasks**: [`specs/003-minimal-vm-bootstrap/tasks.md`](specs/003-minimal-vm-bootstrap/tasks.md)
-* **Contracts**:
-  * [`contracts/bootstrap.md`](specs/003-minimal-vm-bootstrap/contracts/bootstrap.md) — Ansible playbook specification for VM preparation and K3s installation.
+* **Design Specification**: [`docs/designs/spec003-minimal-vm-bootstrap.md`](docs/designs/spec003-minimal-vm-bootstrap.md) — Ansible playbook specification for VM preparation and K3s installation.
 * **Scope Guide**: [`docs/bootstrap-scope.md`](docs/bootstrap-scope.md)
 
 ### Phase 1: Core Platform & Workload Sandboxing
-* **Feature Package**: [`specs/001-project-platform/`](specs/001-project-platform/)
-* **Specification**: [`specs/001-project-platform/spec.md`](specs/001-project-platform/spec.md) | **Plan**: [`specs/001-project-platform/plan.md`](specs/001-project-platform/plan.md) | **Tasks**: [`specs/001-project-platform/tasks.md`](specs/001-project-platform/tasks.md)
-* **Contracts**:
-  * [`contracts/gateway-forwardauth.md`](specs/001-project-platform/contracts/gateway-forwardauth.md) — ForwardAuth protocol between Traefik and Go Gateway.
-  * [`contracts/session-revocation.md`](specs/001-project-platform/contracts/session-revocation.md) — Real-time CSRF-protected session revocation across active projects.
-* **Runbook**: [`docs/operations-runbook.md`](docs/operations-runbook.md)
+* **Design Specification**: [`docs/designs/spec001-project-platform.md`](docs/designs/spec001-project-platform.md) — Traefik ingress, ForwardAuth gateway, session revocation, Restricted PSS, and 1/n resource budgets.
+* **Live Contracts & Runbook**: [`contracts/CONTRACT_AUTH_DOOR.md`](contracts/CONTRACT_AUTH_DOOR.md) | [`contracts/CONTRACT_ISOLATION_BUDGET.md`](contracts/CONTRACT_ISOLATION_BUDGET.md) | [`docs/operations-runbook.md`](docs/operations-runbook.md)
 
 ### Phase 2: Zero-Plaintext Internal Cluster Vault
-* **Feature Package**: [`specs/002-internal-cluster-vault/`](specs/002-internal-cluster-vault/)
-* **Specification**: [`specs/002-internal-cluster-vault/spec.md`](specs/002-internal-cluster-vault/spec.md) | **Plan**: [`specs/002-internal-cluster-vault/plan.md`](specs/002-internal-cluster-vault/plan.md) | **Tasks**: [`specs/002-internal-cluster-vault/tasks.md`](specs/002-internal-cluster-vault/tasks.md)
-* **Contracts**:
-  * [`contracts/database-proxy.md`](specs/002-internal-cluster-vault/contracts/database-proxy.md) — Query proxy isolating PostgreSQL credentials from applications.
-  * [`contracts/registry-proxy.md`](specs/002-internal-cluster-vault/contracts/registry-proxy.md) — *(Retired in Spec 012)* Historical image pull proxy prior to public GAR/GHCR `@sha256` pulls.
-  * [`contracts/database-provisioning-backup.md`](specs/002-internal-cluster-vault/contracts/database-provisioning-backup.md) — Automated database provisioning and snapshot verification.
-  * [`contracts/google-oauth-broker.md`](specs/002-internal-cluster-vault/contracts/google-oauth-broker.md) — Keycloak broker client secret injection without plaintext leaks.
-  * [`contracts/transit-signing.md`](specs/002-internal-cluster-vault/contracts/transit-signing.md) — Asymmetric token signing via Vault Transit Engine.
-* **Guide & Visualizer**: [`docs/spec002-vault-guide.md`](docs/spec002-vault-guide.md) | [`docs/ghcr-token-lifecycle.html`](docs/ghcr-token-lifecycle.html)
+* **Design Specification**: [`docs/designs/spec002-internal-cluster-vault.md`](docs/designs/spec002-internal-cluster-vault.md) — Database proxy, database provisioning/backup, Google OAuth broker, Transit signing, and historical `registry-proxy` (retired in Spec 012).
+* **Live Contract, Guide & Visualizer**: [`contracts/CONTRACT_DATABASE.md`](contracts/CONTRACT_DATABASE.md) | [`docs/spec002-vault-guide.md`](docs/spec002-vault-guide.md) | [`docs/ghcr-token-lifecycle.html`](docs/ghcr-token-lifecycle.html)
 
 ---
 
@@ -265,18 +237,18 @@ All features follow the SpecKit methodology. See [`INDEX.md`](INDEX.md#3-feature
 
 The table below maps constitutional requirements to contracts, code modules, and automated verification suites:
 
-| Capability | Governing Contract | Implementation Path | Verification Harness | Constitutional Anchor |
+| Capability | Governing Spec / Contract | Implementation Path | Verification Harness | Constitutional Anchor |
 | :--- | :--- | :--- | :--- | :--- |
-| **Host K3s Bootstrap** | [`contracts/bootstrap.md`](specs/003-minimal-vm-bootstrap/contracts/bootstrap.md) | [`bootstrap/`](bootstrap/) | [`bootstrap/tasks/verify.yml`](bootstrap/tasks/verify.yml) | [Principle VI](.specify/memory/constitution.md) |
-| **Authentication ForwardAuth** | [`contracts/gateway-forwardauth.md`](specs/001-project-platform/contracts/gateway-forwardauth.md) | [`gateway/`](gateway/) | [`gateway/tests/contract_test.go`](gateway/tests/contract_test.go) | [Principle III](.specify/memory/constitution.md) |
-| **Online Session Revocation** | [`contracts/session-revocation.md`](specs/001-project-platform/contracts/session-revocation.md) | [`gateway/internal/auth/`](gateway/internal/auth/) | [`scripts/verify/verify-revocation.sh`](scripts/verify/verify-revocation.sh) | [Principle III](.specify/memory/constitution.md) |
-| **Restricted Workload Sandboxing** | [`specs/001-project-platform/spec.md`](specs/001-project-platform/spec.md) | [`deploy/platform/governance/`](deploy/platform/governance/) | [`scripts/verify/verify-isolation.sh`](scripts/verify/verify-isolation.sh) | [Principle II](.specify/memory/constitution.md) |
-| **1/n Resource Budget Gating** | [`contracts/platform-preflight.md`](specs/004-flux-gitops-reconciliation/contracts/platform-preflight.md) | [`clusters/`](clusters/) | [`scripts/ci/platform-preflight.py`](scripts/ci/platform-preflight.py) | [Principle IV](.specify/memory/constitution.md) |
-| **Zero-Plaintext DB Proxy** | [`contracts/database-proxy.md`](specs/002-internal-cluster-vault/contracts/database-proxy.md) | [`services/vault-proxies/`](services/vault-proxies/) | [`tests/vault/test_db_proxy.sh`](tests/vault/test_db_proxy.sh) | [Principle V](.specify/memory/constitution.md) |
-| **GKE Infrastructure & L4 Edge** | [`contracts/traefik-l4-edge.md`](specs/015-gke-terraform-infra/contracts/traefik-l4-edge.md) | [`infra/gcp/`](infra/gcp/), [`deploy/platform/traefik/`](deploy/platform/traefik/) | [`scripts/ci/check-gcp-shared-values.py`](scripts/ci/check-gcp-shared-values.py) | [Principle VI](.specify/memory/constitution.md) |
-| **Public GAR Multi-Arch Delivery** | [`contracts/portable-network-policy-and-gar.md`](specs/012-gke-platform-migration/contracts/portable-network-policy-and-gar.md) | [`deploy/gcp/cloudbuild.yaml`](deploy/gcp/cloudbuild.yaml) | [`scripts/ci/platform-preflight.py`](scripts/ci/platform-preflight.py) | [Principle I & V](.specify/memory/constitution.md) |
-| **Zero-Downtime Credential Rotation** | [`specs/002-internal-cluster-vault/spec.md`](specs/002-internal-cluster-vault/spec.md) | [`scripts/vault/vault-rotate.sh`](scripts/vault/vault-rotate.sh) | [`tests/vault/test_rotation_drill.sh`](tests/vault/test_rotation_drill.sh) | [Principle V](.specify/memory/constitution.md) |
-| **Disaster Recovery & Backup Restore** | [`contracts/database-provisioning-backup.md`](specs/002-internal-cluster-vault/contracts/database-provisioning-backup.md) | [`scripts/verify/verify-backup.sh`](scripts/verify/verify-backup.sh) | [`tests/vault/test_disaster_recovery.sh`](tests/vault/test_disaster_recovery.sh) | [Quality Gates](.specify/memory/constitution.md) |
+| **Host K3s Bootstrap** | [`docs/designs/spec003-minimal-vm-bootstrap.md`](docs/designs/spec003-minimal-vm-bootstrap.md) | [`bootstrap/`](bootstrap/) | [`bootstrap/tasks/verify.yml`](bootstrap/tasks/verify.yml) | [Principle VI](CONSTITUTION.md) |
+| **Authentication ForwardAuth** | [`contracts/CONTRACT_AUTH_DOOR.md`](contracts/CONTRACT_AUTH_DOOR.md) | [`gateway/`](gateway/) | [`gateway/tests/contract_test.go`](gateway/tests/contract_test.go) | [Principle III](CONSTITUTION.md) |
+| **Online Session Revocation** | [`docs/designs/spec001-project-platform.md`](docs/designs/spec001-project-platform.md) | [`gateway/internal/auth/`](gateway/internal/auth/) | [`scripts/verify/verify-revocation.sh`](scripts/verify/verify-revocation.sh) | [Principle III](CONSTITUTION.md) |
+| **Restricted Workload Sandboxing** | [`contracts/CONTRACT_ISOLATION_BUDGET.md`](contracts/CONTRACT_ISOLATION_BUDGET.md) | [`deploy/platform/governance/`](deploy/platform/governance/) | [`scripts/verify/verify-isolation.sh`](scripts/verify/verify-isolation.sh) | [Principle II](CONSTITUTION.md) |
+| **1/n Resource Budget Gating** | [`docs/designs/spec004-flux-gitops-reconciliation.md`](docs/designs/spec004-flux-gitops-reconciliation.md) | [`clusters/`](clusters/) | [`scripts/ci/platform-preflight.py`](scripts/ci/platform-preflight.py) | [Principle IV](CONSTITUTION.md) |
+| **Zero-Plaintext DB Proxy** | [`contracts/CONTRACT_DATABASE.md`](contracts/CONTRACT_DATABASE.md) | [`services/vault-proxies/`](services/vault-proxies/) | [`tests/vault/test_db_proxy.sh`](tests/vault/test_db_proxy.sh) | [Principle V](CONSTITUTION.md) |
+| **GKE Infrastructure & L4 Edge** | [`docs/designs/spec015-gke-terraform-infra.md`](docs/designs/spec015-gke-terraform-infra.md) | [`infra/gcp/`](infra/gcp/), [`deploy/platform/traefik/`](deploy/platform/traefik/) | [`scripts/ci/check-gcp-shared-values.py`](scripts/ci/check-gcp-shared-values.py) | [Principle VI](CONSTITUTION.md) |
+| **Public GAR Multi-Arch Delivery** | [`docs/designs/spec012-gke-platform-migration.md`](docs/designs/spec012-gke-platform-migration.md) | [`deploy/gcp/cloudbuild.yaml`](deploy/gcp/cloudbuild.yaml) | [`scripts/ci/platform-preflight.py`](scripts/ci/platform-preflight.py) | [Principle I & V](CONSTITUTION.md) |
+| **Zero-Downtime Credential Rotation** | [`docs/designs/spec002-internal-cluster-vault.md`](docs/designs/spec002-internal-cluster-vault.md) | [`scripts/vault/vault-rotate.sh`](scripts/vault/vault-rotate.sh) | [`tests/vault/test_rotation_drill.sh`](tests/vault/test_rotation_drill.sh) | [Principle V](CONSTITUTION.md) |
+| **Disaster Recovery & Backup Restore** | [`contracts/CONTRACT_DATABASE.md`](contracts/CONTRACT_DATABASE.md) | [`scripts/verify/verify-backup.sh`](scripts/verify/verify-backup.sh) | [`tests/vault/test_disaster_recovery.sh`](tests/vault/test_disaster_recovery.sh) | [Quality Gates](CONSTITUTION.md) |
 
 ---
 
@@ -284,9 +256,9 @@ The table below maps constitutional requirements to contracts, code modules, and
 
 ```text
 .
-├── .agents/                   # Specialized agent skills, review prompts & hooks
+├── .agents/                   # Specialized agent skills (incl. nacfson-elephant), review prompts & hooks
 ├── .github/workflows/         # CI, GitOps, lint, secret-scan & review workflows
-├── .specify/                  # SpecKit memory, constitution, templates & workflows
+├── CONSTITUTION.md            # Supreme invariants, principles I–VII & amendments
 ├── agy_plan/                  # Generated HTML implementation plans
 ├── bootstrap/                 # Ansible automation for local Linux K3s VM and Flux reconciler
 ├── clusters/                  # Flux GitOps entrypoints and layer declarations (gke, local-k3s, vps-k3s)
@@ -296,13 +268,13 @@ The table below maps constitutional requirements to contracts, code modules, and
 │   ├── gcp/                   #   ├── Google Cloud Build multi-arch pipeline & GAR cleanup policy
 │   ├── platform/              #   ├── cert-manager, cni, database, governance, identity, ingress, observability, tls, traefik, vault, vault-proxies
 │   └── projects/              #   └── tenant projects (pn, health, blog)
-├── docs/                      # Operations runbooks, conceptual guides & HTML architecture handbook
+├── docs/                      # EGM designs (`designs/`), runbooks, conceptual guides & HTML architecture handbook
+│   └── designs/               #   └── EGM feature specifications (`SITEMAP.md` + `spec001`..`spec015`)
 ├── gateway/                   # Go standard-library authentication gateway service
 ├── infra/gcp/                 # Terraform for the GKE environment (bootstrap, project, gke roots; Spec 015)
 ├── services/                  # Cluster auxiliary services
 │   └── vault-proxies/         #   └── Zero-plaintext ai-proxy, db-proxy & notify-proxy
 ├── scripts/                   # Operator release, rotation, observability, and validation scripts
-├── specs/                     # Formal SpecKit specifications (001 through 012, 015)
 └── tests/                     # Preflight, observability, skills, review-cycle, hooks & vault test suites
 ```
 

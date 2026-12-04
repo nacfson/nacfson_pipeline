@@ -3,7 +3,7 @@
 - Issue: https://github.com/nacfson/nacfson_pipeline/issues/57
 - State: OPEN. Handler, revoker wiring, and realm-import role grant are in this change. Not verified against a live Keycloak 24.0.5. The production 403 was inferred from the import, not observed.
 - Live contract: [`contracts/CONTRACT_AUTH_DOOR.md`](../../contracts/CONTRACT_AUTH_DOOR.md) §3.4
-- Older contract: [`specs/001-project-platform/contracts/session-revocation.md`](../../specs/001-project-platform/contracts/session-revocation.md) Case C
+- Older contract: [`docs/designs/spec001-project-platform.md`](../designs/spec001-project-platform.md) (session revocation Case C)
 
 ## What is wrong
 
@@ -19,7 +19,7 @@ The live rule, added with this note:
 - `200` / `302` success is allowed only after that delete succeeds.
 - If the delete fails, return `502` or `503`. Do not claim `revoked`. The platform cookie MUST NOT be cleared on failure. The same `session_handle` is not revoked.
 
-`specs/009-host-scoped-shared-auth/contracts/gateway-internal-auth-api.md` §5 still says logout always returns `200`. That note does not override the live contract.
+[`docs/designs/spec009-host-scoped-shared-auth.md`](../designs/spec009-host-scoped-shared-auth.md) notes logout returning `200`. That note does not override the live contract.
 
 ## How to check
 

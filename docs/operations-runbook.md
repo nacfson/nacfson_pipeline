@@ -3,7 +3,7 @@
 **Feature**: `004-flux-gitops-reconciliation`, `012-gke-platform-migration`  
 **System**: Personal Project Platform GitOps Operations  
 **Target Environments**: `local-k3s`, `gke` (primary cloud target in `nacfson-pipeline` / `asia-northeast3-a`), `vps-k3s` (transitional until Gate 4 cutover)  
-**Governing Contracts**: `specs/004-flux-gitops-reconciliation/contracts/operations.md`, `contracts/manual-change-policy.md`, `contracts/reconciliation-layers.md`, `specs/012-gke-platform-migration/contracts/`
+**Governing Specs**: [`spec004-flux-gitops-reconciliation.md`](designs/spec004-flux-gitops-reconciliation.md), [`spec012-gke-platform-migration.md`](designs/spec012-gke-platform-migration.md), [`CONTRACT_ISOLATION_BUDGET.md`](../contracts/CONTRACT_ISOLATION_BUDGET.md)
 
 ---
 
@@ -364,7 +364,7 @@ Across both `local-k3s` and `gke`, `DaemonSet/fluent-bit` replaces the retired s
 
 ## 16. GKE Platform Cutover & Recovery Drills (Spec 012 Gates 2–4)
 
-Cloud provisioning and production cutover follow strict sequential gates after Gate 1 offline verification passes (`specs/012-gke-platform-migration/quickstart.md`).
+Cloud provisioning and production cutover follow strict sequential gates after Gate 1 offline verification passes ([`spec012-gke-platform-migration.md`](designs/spec012-gke-platform-migration.md)).
 
 ### 16.1 Gate 2 — Local Fluent Bit Outage & Crash Recovery Drill (`local-k3s`)
 
@@ -409,7 +409,7 @@ Execute only after Gate 2 and Gate 3 pass:
 1. **Provision GCP prerequisites (`nacfson-pipeline`, `asia-northeast3-a`) with Terraform (Spec 015)**:
    - Follow [`docs/runbooks/gke-terraform.md`](runbooks/gke-terraform.md) Part 1 from Cloud Shell: `infra/gcp/bootstrap` → `project` → `gke`, each with `plan -out` and `apply <saved plan>`.
    - It creates the dedicated VPC (Private Google Access), the zonal cluster and both Design 1 pools, the Artifact Registry `nacfson-public` with `deploy/gcp/gar-cleanup-policy.json`, the Cloud KMS key `nacfson-vault/openbao-unseal` with `openbao-kms@nacfson-pipeline.iam.gserviceaccount.com` and its Workload Identity binding, and the reserved web address `gke-ingress-ip`.
-   - No node static IP or manual firewall rule: web traffic enters through the single L4 pass-through load balancer that GKE builds from `Service/platform/traefik` (contract `specs/015-gke-terraform-infra/contracts/traefik-l4-edge.md`).
+   - No node static IP or manual firewall rule: web traffic enters through the single L4 pass-through load balancer that GKE builds from `Service/platform/traefik` ([`spec015-gke-terraform-infra.md`](designs/spec015-gke-terraform-infra.md)).
    - Run `deploy/gcp/cloudbuild.yaml` to publish pinned `@sha256` multi-arch images.
 2. **Measure live GKE node pools & bootstrap Flux**:
    - Verify `kubectl get nodes -o jsonpath` allocatable values match `clusters/gke/capacity.yaml` (`2870m / 7158Mi`).
@@ -427,7 +427,7 @@ Execute only after Gate 2 and Gate 3 pass:
    - Re-applies the live `seal "gcpckms"` config and runs `bao operator unseal -migrate`, so GKE node upgrades auto-unseal `openbao-0` via Workload Identity.
    - Runs `scripts/vault/vault-configure-k8s-auth.sh` + `scripts/vault/vault-reconcile.sh --confirm` to replace K3s's CA/JWT with GKE's `ConfigMap/kube-root-ca.crt`.
    - Resumes `vault`, waits for the `database` layer and `postgres-0`, then restores `keycloak.dump.gz`, `proj_pn.dump.gz` and `proj_health.dump.gz`.
-   - Resumes `identity`, so Keycloak starts on the restored database. Full order: [Spec 012 contract §2.3](../specs/012-gke-platform-migration/contracts/fluentbit-recovery-and-cutover-bundle.md).
+   - Resumes `identity`, so Keycloak starts on the restored database. Full order: [Spec 012 cutover restore](designs/spec012-gke-platform-migration.md).
 4. **Pre-DNS `--resolve` verification & Cloudflare/DNS cutover**:
    - Run `./scripts/verify/smoke-auth-chain.sh` using `curl --resolve <host>:443:<NODE1_STATIC_IP>` across `auth.nacfson.cloud`, `pn.nacfson.cloud`, `health.nacfson.cloud`, and `blog.nacfson.cloud`; verify zero TLS warnings and intact OIDC sessions (`SC-004`).
    - Update DNS `A` records to `<NODE1_STATIC_IP>` and re-run `./scripts/verify/smoke-auth-chain.sh` against live public DNS.

@@ -1,0 +1,44 @@
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "hooks" / "check-arch-doc-sync.py"
+
+SPEC = importlib.util.spec_from_file_location("check_arch_doc_sync", SCRIPT)
+MODULE = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(MODULE)
+
+
+class TestArchDocSync(unittest.TestCase):
+    def test_constitution_version_from_root_file(self) -> None:
+        self.assertEqual(MODULE.get_constitution_version(), "3.1.0")
+
+    def test_spec_numbers_cover_baseline_and_ignore_drafts(self) -> None:
+        nums = set(MODULE.get_spec_numbers())
+        expected = {f"{n:03d}" for n in range(1, 16)}
+        self.assertTrue(expected.issubset(nums))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            designs = Path(tmp) / "docs" / "designs"
+            designs.mkdir(parents=True)
+            (designs / "spec099-sample.md").write_text("# Spec 099\n", encoding="utf-8")
+            (designs / "spec098-sample-draft.md").write_text("# Draft 098\n", encoding="utf-8")
+            (designs / "SITEMAP.md").write_text("# Sitemap\n", encoding="utf-8")
+            with mock.patch.object(MODULE, "REPO_ROOT", Path(tmp)):
+                self.assertEqual(MODULE.get_spec_numbers(), ["099"])
+
+    def test_arch_affecting_paths_ignore_drafts(self) -> None:
+        self.assertTrue(MODULE.is_arch_affecting("CONSTITUTION.md"))
+        self.assertTrue(MODULE.is_arch_affecting("docs/designs/spec014-observability-and-ai-proxy.md"))
+        self.assertFalse(MODULE.is_arch_affecting("docs/designs/spec016-private-admin-console-draft.md"))
+
+    def test_static_invariants_pass(self) -> None:
+        self.assertEqual(MODULE.check_static_invariants(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

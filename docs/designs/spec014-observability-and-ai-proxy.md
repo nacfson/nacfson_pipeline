@@ -23,7 +23,7 @@ This specification defines a self-hosted, vendor-neutral OSS observability and e
 
 ### The Problem
 
-1. **Unalerted Production Errors:** After [Spec 012](../../specs/012-gke-platform-migration/spec.md) removed VictoriaLogs from GKE, `error-detector` was scaled to `replicas: 0` (leaving `#errors` paused while still reserving `25m / 64 MiB` in `platform-preflight.py` and holding an unused Persistent Disk PVC). No consumer currently reads `logs.proj.valid` or `logs.proj.quarantine`.
+1. **Unalerted Production Errors:** After [Spec 012](./spec012-gke-platform-migration.md) removed VictoriaLogs from GKE, `error-detector` was scaled to `replicas: 0` (leaving `#errors` paused while still reserving `25m / 64 MiB` in `platform-preflight.py` and holding an unused Persistent Disk PVC). No consumer currently reads `logs.proj.valid` or `logs.proj.quarantine`.
 2. **No Searchable Log or Metrics UI:** Operators must run raw CLI commands (`kcat` / `kubectl logs`) to inspect logs or correlate Kafka/VM health metrics.
 3. **Strict GKE Memory Ceiling and Cost Boundaries:** GKE runs under the **Interim Memory Limit Freeze** (Spec 013 R16: total GKE platform reservations are capped so each hosted project retains at least a `310m / 762 MiB` Guaranteed QoS `1/n` slice) and GCP outbound internet egress is billed per GB. Heavy observability storage or UI proxying cannot run on GKE.
 
@@ -260,9 +260,9 @@ flowchart LR
 ## Non-Functional Requirements
 
 ### Security & Governance
-- **Constitution Alignment:** [Constitution Principle I](../../.specify/memory/constitution.md) prohibits floating image tags; **Principle III** requires strong named operator authentication; **Principle V** prohibits persistent plaintext secrets outside OpenBao.
+- **Constitution Alignment:** [Constitution Principle I](../../CONSTITUTION.md) prohibits floating image tags; **Principle III** requires strong named operator authentication; **Principle V** prohibits persistent plaintext secrets outside OpenBao.
   - **Zero backend secrets on OCI:** All Discord webhooks remain inside GKE OpenBao (`vault-notify-proxy`).
-  - **Constitution Amendment (`v3.0.0`, after Spec 013 `v2.5.0`):** Because `/etc/grafana/admin-password` (`0400`, owned `472:472`, mounted read-only via `GF_SECURITY_ADMIN_PASSWORD__FILE`) and static operator WireGuard keys on `A1-1` relax Principles III and V for the external OCI UI host, a formal **MAJOR `3.0.0`** amendment (including the 4-part impact assessment: rationale, security/quota/portability impact, maintainer approval, and migration plan) is required per `.specify/memory/constitution.md` §Governance, synced across `README.md`, `AGENTS.md`, and `docs/platform-architecture.html`.
+  - **Constitution Amendment (`v3.0.0`, after Spec 013 `v2.5.0`):** Because `/etc/grafana/admin-password` (`0400`, owned `472:472`, mounted read-only via `GF_SECURITY_ADMIN_PASSWORD__FILE`) and static operator WireGuard keys on `A1-1` relax Principles III and V for the external OCI UI host, a formal **MAJOR `3.0.0`** amendment (including the 4-part impact assessment: rationale, security/quota/portability impact, maintainer approval, and migration plan) is required per [`CONSTITUTION.md`](../../CONSTITUTION.md) §Governance, synced across `README.md`, `AGENTS.md`, and `docs/platform-architecture.html`.
 - **Network Boundaries:**
   - `A1-1` public UDP `51820` only (no public TCP ports). `nftables` narrows `wg0` `:9092` to `ip saddr 10.201.0.0/28` (GKE) and allows `10.201.1.0/28` (operators) only to `10.200.0.11:3000`.
   - `A1-2` Loki `:3100` accepts mTLS (`kafka-mtls-ca`) only from loopback (`iif "lo" accept`) and `10.200.0.11/32` (`A1-1`), permitted at the VCN layer via a manual `terraform plan`/`apply` of `infra/oci/terraform/network.tf` prior to `site.yml`.
@@ -297,10 +297,10 @@ flowchart LR
 
 ## Additional Resources
 
-- [`.specify/memory/constitution.md`](../../.specify/memory/constitution.md) — Core platform principles (I, III, V), Amendment `2.4.0` (zero comments in code), and governance versioning rules.
+- [`CONSTITUTION.md`](../../CONSTITUTION.md) — Core platform principles (I, III, V), Amendment `2.4.0` (zero comments in code), and governance versioning rules.
 - [`contracts/CONTRACT_LOG_SCHEMA.md`](../../contracts/CONTRACT_LOG_SCHEMA.md) — OTel v3 log schema, §3 fingerprinting (`error.fingerprint`, `exception.type`), and §4 unstructured crash signatures.
 - [`contracts/CONTRACT_OPS_EVENTS.md`](../../contracts/CONTRACT_OPS_EVENTS.md) — `ops.platform.events` and `ops.platform.metrics` contract (Kafka `LogAppendTime`, watched units, disk metrics).
-- [`specs/013-oci-kafka-cluster/research.md`](../../specs/013-oci-kafka-cluster/research.md) — OCI Kafka KRaft design (R4–R6, R11–R13, R16–R17, R21–R23) and [`contracts/ansible-runner.md`](../../specs/013-oci-kafka-cluster/contracts/ansible-runner.md).
+- [`spec013-oci-kafka-cluster.md`](./spec013-oci-kafka-cluster.md) — OCI Kafka KRaft design (R4–R6, R11–R13, R16–R17, R21–R23) and Ansible runner contract.
 - [`docs/superpowers/specs/2026-10-29-error-pipeline-design.md`](../superpowers/specs/2026-10-29-error-pipeline-design.md) — Existing `error-detector` and `vault-notify-proxy` design baseline.
 - [`README.md`](../../README.md) §3.3 — Planned Spec 014 architecture and revisable raw WireGuard policy.
 
@@ -323,7 +323,7 @@ flowchart LR
 ### Phase 1 — Governance, Contracts, Kafka Declarations & OCI Network
 
 #### 1. Constitution Amendment & Governance Docs
-- **Modify:** `.specify/memory/constitution.md`, `README.md`, `AGENTS.md`, `contracts/CONTRACT_OPS_EVENTS.md`
+- **Modify:** `CONSTITUTION.md`, `README.md`, `AGENTS.md`, `contracts/CONTRACT_OPS_EVENTS.md`
 - **Action:**
   - From Constitution `v2.5.0` (already merged in Spec 013 PR #182), draft formal MAJOR `v3.0.0` amendment (with 4-part impact assessment) narrowly permitting `/etc/grafana/admin-password` (`0400`, owned `472:472`, mounted read-only via `GF_SECURITY_ADMIN_PASSWORD__FILE`) and operator WireGuard peers (`10.201.1.0/28`) on OCI `A1-1` while confirming zero backend secrets or webhooks on OCI.
   - Update Constitution version badge in `README.md` (`line 3`) and `AGENTS.md` (`line 22`).

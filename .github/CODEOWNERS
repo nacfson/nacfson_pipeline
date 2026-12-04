@@ -4,7 +4,7 @@
 /clusters/ @nacfson
 /bootstrap/ @nacfson
 /.github/workflows/ @nacfson
-/.specify/memory/constitution.md @nacfson
+/CONSTITUTION.md @nacfson
 /contracts/ @nacfson
 /REVIEW.md @nacfson
 /config/review-policy.json @nacfson

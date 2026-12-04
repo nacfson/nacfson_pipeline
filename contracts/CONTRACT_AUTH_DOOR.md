@@ -1,8 +1,8 @@
 # CONTRACT_AUTH_DOOR: Project Door Separation, Sign-In Choice & Session Verification
 
 **Status**: Enforced (`platform-preflight.py`, `gateway/`)  
-**Governing Principles**: [Constitution Principle III & Amendment 2.0.0](../.specify/memory/constitution.md#L13-L15)  
-**Related Specs**: [`specs/001-project-platform/`](../specs/001-project-platform/), [`specs/006-separate-project-auth/`](../specs/006-separate-project-auth/), [`specs/009-host-scoped-shared-auth/`](../specs/009-host-scoped-shared-auth/)
+**Governing Principles**: [Constitution Principle III & Amendment 2.0.0](../CONSTITUTION.md)  
+**Related Specs**: [`spec001-project-platform.md`](../docs/designs/spec001-project-platform.md), [`spec006-separate-project-auth.md`](../docs/designs/spec006-separate-project-auth.md), [`spec009-host-scoped-shared-auth.md`](../docs/designs/spec009-host-scoped-shared-auth.md)
 
 ---
 
@@ -48,7 +48,7 @@ Each project declares its relationship with the platform sign-in service in `sig
    - The same `session_handle` stays active. The next `GET /auth` MUST still confirm that session until a later delete succeeds.
    - **Logout Redirect Allowlist**: The optional `redirect_uri` (form or query) is honored only if it passes the same check as sign-in: `https` scheme, no userinfo, and a host listed in `PROJECT_RETURN_HOSTS` (`AllowedReturnHosts`). A `302` is returned only after the delete succeeds; failure responses MUST NOT set `Location`. Protocol-relative (`//host`), `javascript:`, other schemes, and unlisted hosts MUST NOT be returned as `Location`. The gateway ignores an invalid `redirect_uri` and returns the `200` JSON confirmation (only after the delete succeeds). It MUST NOT redirect to it.
    - **Logout CSRF Origin**: The `Origin`/`Referer` check MUST accept only a host under the cookie domain or a registered project host. The `localhost` and `127.0.0.1` exemption MUST NOT apply in production.
-   - A later spec note that logout always returns `200 {"status":"revoked"}` ([`specs/009-host-scoped-shared-auth/contracts/gateway-internal-auth-api.md`](../specs/009-host-scoped-shared-auth/contracts/gateway-internal-auth-api.md) §5) does not override this failure rule.
+   - A later spec note that logout always returns `200 {"status":"revoked"}` ([`spec009-host-scoped-shared-auth.md`](../docs/designs/spec009-host-scoped-shared-auth.md)) does not override this failure rule.
 
 ---
 

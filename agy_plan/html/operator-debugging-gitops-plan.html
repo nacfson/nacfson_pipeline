@@ -301,8 +301,8 @@
 
       <h3>A. Spec 004: Flux GitOps Reconciliation</h3>
       <ul>
-        <li><strong><code>specs/004/spec.md</code> (FR-015, Story 7)</strong>: Formally specify that operator workstation inspection includes cluster-scoped node status, metrics inspection, and pod port-forwarding, while preserving rejection of mutations.</li>
-        <li><strong><code>specs/004/contracts/operations.md §13</code></strong>: Update exit criteria for workstation verification:
+        <li><strong><code>docs/designs/spec004-flux-gitops-reconciliation.md</code> (FR-015, Story 7)</strong>: Formally specify that operator workstation inspection includes cluster-scoped node status, metrics inspection, and pod port-forwarding, while preserving rejection of mutations.</li>
+        <li><strong><code>docs/designs/spec004-flux-gitops-reconciliation.md (operations §13)</code></strong>: Update exit criteria for workstation verification:
           <pre><code># Test node status inspection
 KUBECONFIG=$OUTPUT_FILE kubectl get nodes
 
@@ -315,13 +315,13 @@ KUBECONFIG=$OUTPUT_FILE kubectl port-forward -n vault openbao-0 8200:8200 &
 # Assert write mutation rejection (Forbidden by RBAC / Denied by VAP)
 KUBECONFIG=$OUTPUT_FILE kubectl create deployment test --image=busybox -n identity   # Expected: denied</code></pre>
         </li>
-        <li><strong><code>specs/004/contracts/manual-change-policy.md</code></strong>: Update Object and Identity tables with the new <code>operator-diagnostics</code> ClusterRole.</li>
+        <li><strong><code>docs/designs/spec004-flux-gitops-reconciliation.md (manual-change-policy)</code></strong>: Update Object and Identity tables with the new <code>operator-diagnostics</code> ClusterRole.</li>
       </ul>
 
       <h3>B. Spec 003: Minimal VM Bootstrap</h3>
       <ul>
-        <li><strong><code>specs/003/contracts/bootstrap.md</code> & <code>quickstart.md</code></strong>: Formalize that the installer creates symlinks in <code>/usr/bin/kubectl</code>, <code>/usr/bin/k3s</code>, and provisions a mode-<code>0600</code> kubeconfig at <code>~/.kube/config</code> for the SSH user.</li>
-        <li><strong><code>specs/003/validation.md</code></strong>: Add validation rows verifying non-root <code>kubectl get nodes</code> execution directly after bootstrap.</li>
+        <li><strong><code>docs/designs/spec003-minimal-vm-bootstrap.md</code></strong>: Formalize that the installer creates symlinks in <code>/usr/bin/kubectl</code>, <code>/usr/bin/k3s</code>, and provisions a mode-<code>0600</code> kubeconfig at <code>~/.kube/config</code> for the SSH user.</li>
+        <li><strong><code>docs/designs/spec003-minimal-vm-bootstrap.md (validation)</code></strong>: Add validation rows verifying non-root <code>kubectl get nodes</code> execution directly after bootstrap.</li>
       </ul>
 
       <h3>C. Operations Runbook</h3>

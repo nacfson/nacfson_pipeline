@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import importlib.util
 import re
 import subprocess
 import sys
@@ -28,6 +29,13 @@ VALID_RESOLUTIONS = {"fixed", "false_positive", "intentional", "wont_fix"}
 SUPPRESSING_RESOLUTIONS = {"false_positive", "intentional", "wont_fix"}
 CODE_REVIEW_PIPELINE = "code-review"
 CODE_REVIEW_SKILL = ".agents/skills/code-review/SKILL.md"
+
+
+_ARCH_SYNC_PATH = Path(__file__).resolve().parent / "check-arch-doc-sync.py"
+_ARCH_SYNC_SPEC = importlib.util.spec_from_file_location("check_arch_doc_sync", _ARCH_SYNC_PATH)
+assert _ARCH_SYNC_SPEC and _ARCH_SYNC_SPEC.loader
+_ARCH_SYNC_MOD = importlib.util.module_from_spec(_ARCH_SYNC_SPEC)
+_ARCH_SYNC_SPEC.loader.exec_module(_ARCH_SYNC_MOD)
 
 
 def code_review_required(detail: str) -> str:
@@ -651,26 +659,7 @@ def run_domain_verification(
 
     sync_flag = "--staged" if scope == "staged" else "--worktree"
     if any(
-        f.startswith(
-            (
-                "deploy/",
-                "clusters/",
-                "gateway/",
-                "services/",
-                "bootstrap/",
-                "contracts/",
-                "specs/",
-            )
-        )
-        or f
-        in {
-            ".specify/memory/constitution.md",
-            "scripts/ci/platform-preflight.py",
-            "scripts/ci/render-invariants.py",
-            "ARCHITECTURE.md",
-            "DEPENDENCIES.md",
-            "docs/platform-architecture.html",
-        }
+        _ARCH_SYNC_MOD.is_arch_affecting(f) or f == _ARCH_SYNC_MOD.HTML_REL_PATH
         for f in changed
     ):
         commands.append(["python3", "scripts/hooks/check-arch-doc-sync.py", sync_flag])
