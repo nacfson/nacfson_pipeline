@@ -28,7 +28,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: notify-proxy
-          image: ghcr.io/nacfson/vault-notify-proxy@sha256:27a559c8f07cef4c7a79d62fd4780999b0eb19e3281cc84e4975b4ba13381fbc
+          image: ghcr.io/nacfson/vault-notify-proxy@sha256:fba89918edb72637b3cc595395891513ac4db1708b2e381e2b18fc97ae04e961
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
