@@ -2092,7 +2092,7 @@
         deps: 'None (Root)',
         desc: 'Establishes core namespaces (identity, platform, governance), base NetworkPolicies, break-glass RBAC, operator access, and the ValidatingAdmissionPolicies that block manual kubectl changes while allowlisting GKE control-plane principals and CRD suffixes.',
         yaml: {
-          'gke': `dependsOn: [] (Root Layer)\nresources:\n  - namespaces.yaml, base-network-policy.yaml, openbao-rbac.yaml\n  - manual-change-policy.yaml (allowlists system:gke-common-webhooks,\n    system:gcp-controller-manager, system:addon-manager, system:cluster-autoscaler,\n    system:serviceaccount:gke-managed-*, system:l7-lb-controller-neg for\n    servicenetworkendpointgroups only, and *.gke.io / *.cloud.google.com CRDs)`,
+          'gke': `dependsOn: [] (Root Layer)\nresources:\n  - namespaces.yaml, base-network-policy.yaml, openbao-rbac.yaml\n  - manual-change-policy.yaml (allowlists system:gke-common-webhooks,\n    system:gcp-controller-manager, system:addon-manager, system:cluster-autoscaler,\n    system:serviceaccount:gke-managed-*, system:l7-lb-controller-neg for\n    servicenetworkendpointgroups only, *.gke.io / *.cloud.google.com CRDs,\n    and serviceaccounts/token CREATE for governance/operator-readonly and vault/openbao-token-reviewer)`,
           'vps-k3s': `resources:\n  - namespaces.yaml (identity, platform, governance)\n  - base-network-policy.yaml & manual-change-policy.yaml\n  - break-glass-rbac.yaml, operator-access.yaml & openbao-rbac.yaml`,
           'local-k3s': `resources:\n  - Identical governance manifests shared with clusters/gke/`
         }
@@ -2158,7 +2158,7 @@
         deps: 'vault',
         desc: 'Deploys vault-db-proxy (:5432 PostgreSQL wire proxy), vault-ai-proxy (:8080 internal AI gateway + 127.0.0.1:8081 Kill Switch), and vault-notify-proxy (:8080 pod-attributed notify API + 127.0.0.1:8081 loopback webhook Admin UI) in namespace vault. (vault-registry-proxy retired in Spec 012.)',
         yaml: {
-          'gke': `dependsOn: [vault]\nresources:\n  - db-proxy.yaml (20m/64Mi req)\n  - ai-proxy.yaml (20m/64Mi req)\n  - notify-proxy.yaml (15m/64Mi req)`,
+          'gke': `dependsOn: [vault]\nresources:\n  - db-proxy.yaml (20m/64Mi req)\n  - ai-proxy.yaml (20m/64Mi req)\n  - notify-proxy.yaml (15m/32Mi req, :8081 loopback admin UI digest pinned)`,
           'vps-k3s': `dependsOn: [vault]\nresources:\n  - db-proxy.yaml (ALLOWED_PROJECTS="pn,health")\n  - ai-proxy.yaml & notify-proxy.yaml (registry-proxy retired)`,
           'local-k3s': `dependsOn: [vault]\nresources:\n  - db-proxy.yaml, ai-proxy.yaml & notify-proxy.yaml`
         }
