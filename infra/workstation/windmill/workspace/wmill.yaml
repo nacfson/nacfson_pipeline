@@ -1,0 +1,7 @@
+includes:
+  - "f/**"
+excludes: []
+skipSecrets: true
+skipVariables: true
+skipResources: true
+skipResourceTypes: true

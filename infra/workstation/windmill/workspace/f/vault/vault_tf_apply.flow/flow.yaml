@@ -1,0 +1,54 @@
+summary: OpenBao Vault Terraform Apply (infra/vault)
+description: Directly triggered Community Edition apply flow that verifies an operator-supplied plan_id and plan_sha256 against the saved binary plan before running terraform apply.
+value:
+  modules:
+    - id: apply
+      summary: Apply verified saved terraform plan
+      value:
+        type: script
+        path: f/vault/run_tf_apply
+        input_transforms:
+          plan_id:
+            type: javascript
+            expr: flow_input.plan_id
+          expected_plan_sha256:
+            type: javascript
+            expr: flow_input.plan_sha256
+          approver_note:
+            type: javascript
+            expr: flow_input.approver_note ?? ""
+          kubeconfig_context:
+            type: javascript
+            expr: flow_input.kubeconfig_context ?? ""
+schema:
+  $schema: "https://json-schema.org/draft/2020-12/schema"
+  type: object
+  order:
+    - plan_id
+    - plan_sha256
+    - approver_note
+    - kubeconfig_context
+  properties:
+    plan_id:
+      type: string
+      title: Plan ID
+      description: Saved plan identifier printed by f/vault/vault_tf_plan
+      pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+    plan_sha256:
+      type: string
+      title: Approved Plan SHA-256
+      description: Exact 64-character lowercase hex SHA-256 printed by f/vault/vault_tf_plan to authorize apply
+      pattern: "^[0-9a-f]{64}$"
+    approver_note:
+      type: string
+      title: Approver Note
+      description: Optional audit note recorded by the operator triggering apply
+      default: ""
+    kubeconfig_context:
+      type: string
+      title: Kubeconfig Context
+      description: Optional kubeconfig context recorded alongside the plan
+      default: ""
+  required:
+    - plan_id
+    - plan_sha256

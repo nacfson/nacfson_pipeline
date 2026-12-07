@@ -1,0 +1,32 @@
+summary: OpenBao Vault Terraform Plan (infra/vault)
+description: Runs read-only terraform plan against infra/vault and outputs plan_id, plan_sha256, and has_changes.
+value:
+  modules:
+    - id: plan
+      summary: Run terraform plan on infra/vault
+      value:
+        type: script
+        path: f/vault/run_tf_plan
+        input_transforms:
+          kubeconfig_context:
+            type: javascript
+            expr: flow_input.kubeconfig_context ?? ""
+          plan_id:
+            type: javascript
+            expr: flow_input.plan_id ?? ""
+schema:
+  $schema: "https://json-schema.org/draft/2020-12/schema"
+  type: object
+  order:
+    - kubeconfig_context
+    - plan_id
+  properties:
+    kubeconfig_context:
+      type: string
+      description: Optional kubeconfig context passed to infra/vault
+      default: ""
+    plan_id:
+      type: string
+      description: Optional explicit plan identifier
+      default: ""
+  required: []

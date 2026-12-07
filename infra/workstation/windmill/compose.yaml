@@ -1,0 +1,99 @@
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:16.8-alpine}
+    restart: "no"
+    shm_size: 256m
+    environment:
+      POSTGRES_USER: windmill
+      POSTGRES_DB: windmill
+      POSTGRES_PASSWORD: "${WINDMILL_DB_PASSWORD:-ephemeral}"
+    volumes:
+      - windmill_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U windmill -d windmill"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  windmill_server:
+    image: ${WINDMILL_IMAGE:-ghcr.io/windmill-labs/windmill:1.901.0}
+    restart: "no"
+    ports:
+      - "127.0.0.1:${WINDMILL_PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: "postgres://windmill:${WINDMILL_DB_PASSWORD:-ephemeral}@db:5432/windmill?sslmode=disable"
+      MODE: server
+      BASE_URL: "http://127.0.0.1:${WINDMILL_PORT:-8000}"
+      SUPERADMIN_SECRET: "${WINDMILL_SUPERADMIN_SECRET:-}"
+      DISABLE_TELEMETRY: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/version"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - windmill_logs:/tmp/windmill/logs
+
+  windmill_worker:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    image: nacfson-windmill-worker:1.901.0-tf1.17.2
+    restart: "no"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      DATABASE_URL: "postgres://windmill:${WINDMILL_DB_PASSWORD:-ephemeral}@db:5432/windmill?sslmode=disable"
+      MODE: worker
+      WORKER_GROUP: default
+      BASE_INTERNAL_URL: "http://windmill_server:8000"
+      DISABLE_NSJAIL: "true"
+      WHITELIST_ENVS: "VAULT_ADDR,TF_IN_AUTOMATION,TF_CLI_ARGS,TF_DATA_DIR,KUBECONFIG,CLOUDSDK_CONFIG,GOOGLE_APPLICATION_CREDENTIALS"
+      VAULT_ADDR: "${VAULT_ADDR:-http://host.docker.internal:8200}"
+      TF_IN_AUTOMATION: "true"
+      TF_CLI_ARGS: "-no-color"
+      TF_DATA_DIR: "/var/lib/windmill-plans/tf-data"
+      KUBECONFIG: "/run/kube/config"
+      CLOUDSDK_CONFIG: "/run/gcloud"
+      DISABLE_TELEMETRY: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+      windmill_server:
+        condition: service_healthy
+    volumes:
+      - ../../../infra/vault:/workspace/infra/vault:ro
+      - ../../../deploy/platform/vault/policies:/workspace/deploy/platform/vault/policies:ro
+      - windmill_plans:/var/lib/windmill-plans
+      - windmill_logs:/tmp/windmill/logs
+      - windmill_worker_cache:/tmp/windmill/cache
+      - ${KUBECONFIG_MOUNT_SOURCE:-/run/empty/nacfson-windmill/empty-kubeconfig}:/run/kube/config:ro
+      - ${GCLOUD_CONFIG_MOUNT_SOURCE:-/run/empty/nacfson-windmill/empty-gcloud}:/run/gcloud:ro
+
+  windmill_sync:
+    profiles:
+      - sync
+    image: ${WINDMILL_IMAGE:-ghcr.io/windmill-labs/windmill:1.901.0}
+    restart: "no"
+    working_dir: /tmp/sync
+    entrypoint: ["/bin/bash", "/sync/bootstrap-sync.sh"]
+    environment:
+      WINDMILL_INTERNAL_URL: "http://windmill_server:8000"
+      WINDMILL_WORKSPACE: "${WINDMILL_WORKSPACE:-ops}"
+      WINDMILL_SUPERADMIN_SECRET: "${WINDMILL_SUPERADMIN_SECRET:-}"
+      WINDMILL_ADMIN_PASSWORD: "${WINDMILL_ADMIN_PASSWORD:-}"
+      VAULT_ADDR: "${VAULT_ADDR:-http://host.docker.internal:8200}"
+    volumes:
+      - ./workspace:/sync:ro
+    depends_on:
+      windmill_server:
+        condition: service_healthy
+
+volumes:
+  windmill_db_data:
+  windmill_plans:
+  windmill_logs:
+  windmill_worker_cache:

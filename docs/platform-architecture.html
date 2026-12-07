@@ -366,7 +366,7 @@
               <text x="14" y="22" font-size="14">🏦</text>
               <text x="36" y="22" fill="#ecfdf5" font-size="11.5" font-weight="700">OpenBao Vault v2.0.0 (:8200)</text>
               <text x="14" y="39" fill="#6ee7b7" font-size="9.5" font-family="'JetBrains Mono'">KV v2 + Transit + K8s Auth + gcpckms</text>
-              <text x="14" y="51" fill="#a7f3d0" font-size="8.5" font-family="'JetBrains Mono'">7 HCL Policies · 10Gi PVC · Snapshot Cron</text>
+              <text x="14" y="51" fill="#a7f3d0" font-size="8.5" font-family="'JetBrains Mono'">11 HCL Policies · 10Gi PVC · Snapshot Cron</text>
             </g>
 
             <!-- 15. Vault DB Proxy -->
@@ -2112,10 +2112,10 @@
         title: '2b. vault (OpenBao Server & Portable Policies)',
         path: './deploy/platform/vault',
         deps: 'governance (plus cni on K3s)',
-        desc: 'Deploys OpenBao 2.0.0 StatefulSet in namespace vault, 7 HCL policies (registry-proxy retired), portable NetworkPolicy, and daily Raft snapshot CronJob. On GKE, enables Cloud KMS (gcpckms) auto-unseal via Workload Identity.',
+        desc: 'Deploys OpenBao 2.0.0 StatefulSet in namespace vault, 11 HCL policies (10 Terraform-managed in infra/vault/policies.tf + 1 bootstrap-managed vault-terraform policy excluded from Terraform to prevent self-ACL rewrite; registry-proxy retired), portable NetworkPolicy, and daily Raft snapshot CronJob. On GKE, enables Cloud KMS (gcpckms) auto-unseal via Workload Identity.',
         yaml: {
           'gke': `dependsOn: [governance]\nwait: false  # unused backup PVC stays Pending on standard-rwo; gate on openbao only\nhealthChecks: [StatefulSet/openbao]\npatches:\n  - ServiceAccount/openbao: iam.gke.io/gcp-service-account=openbao-kms@nacfson-pipeline.iam.gserviceaccount.com\n  - StatefulSet/openbao: seal "gcpckms" (project=nacfson-pipeline, region=asia-northeast3)\n  - NetworkPolicy/openbao-ingress-policy: +169.254.169.254/32:80,988 & 199.36.153.8/30:443 (0.0.0.0/0 forbidden)`,
-          'vps-k3s': `dependsOn: [cni, governance]\nhealthChecks:\n  - kind: StatefulSet, name: openbao, namespace: vault\npolicies: db-proxy, ai-proxy, notify-proxy, gateway-transit, keycloak-broker, postgres-*, raft-snapshot, operator-admin`,
+          'vps-k3s': `dependsOn: [cni, governance]\nhealthChecks:\n  - kind: StatefulSet, name: openbao, namespace: vault\npolicies: db-proxy, ai-proxy, notify-proxy, gateway-transit, keycloak-broker, postgres-*, raft-snapshot, operator-admin, vault-terraform (bootstrap-managed)`,
           'local-k3s': `dependsOn: [cni, governance]\nhealthChecks:\n  - kind: StatefulSet, name: openbao, namespace: vault`
         }
       },
