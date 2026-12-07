@@ -1,3 +1,4 @@
+import fnmatch
 import importlib.util
 import re
 import unittest
@@ -32,39 +33,68 @@ class VaultTerraformPolicyTests(unittest.TestCase):
         text = POLICY_PATH.read_text(encoding="utf-8")
         self.assertEqual(strip_hcl_comments(text), text)
 
-    def test_policy_grants_exact_three_paths_and_capabilities(self):
+    def test_policy_grants_exact_narrowed_paths_and_capabilities(self):
         text = POLICY_PATH.read_text(encoding="utf-8")
         blocks = parse_hcl_policy(text)
         expected = {
-            "sys/auth/kubernetes*": {"create", "read", "update", "delete", "list", "sudo"},
-            "auth/kubernetes/*": {"create", "read", "update", "delete", "list"},
-            "sys/policies/acl/*": {"create", "read", "update", "delete", "list"},
+            "sys/mounts/auth/kubernetes": {"read"},
+            "sys/mounts/auth/kubernetes/tune": {"read", "update"},
+            "auth/kubernetes/config": {"create", "read", "update"},
+            "auth/kubernetes/role/*": {"create", "read", "update", "delete"},
+            "sys/policies/acl/*": {"create", "read", "update", "delete"},
+            "sys/policies/acl/vault-terraform": {"deny"},
         }
         self.assertEqual(set(blocks.keys()), set(expected.keys()))
         self.assertEqual(blocks, expected)
 
-    def test_policy_denies_kv_transit_mounts_storage_tokens_and_wildcards(self):
+    def test_policy_forbids_mount_lifecycle_login_secrets_and_sudo(self):
         text = POLICY_PATH.read_text(encoding="utf-8")
+        blocks = parse_hcl_policy(text)
+        self.assertIn("sys/mounts/auth/kubernetes", blocks)
+        self.assertEqual(blocks["sys/mounts/auth/kubernetes"], {"read"})
+
+        for path_name, caps in blocks.items():
+            self.assertFalse(path_name.startswith("sys/auth"), f"unexpected mount lifecycle path {path_name}")
+            if path_name.startswith("sys/mounts"):
+                self.assertNotIn("create", caps, f"mount create forbidden on {path_name}")
+                self.assertNotIn("delete", caps, f"mount delete forbidden on {path_name}")
+            self.assertNotIn("sudo", caps, f"sudo forbidden on {path_name}")
+            self.assertNotIn("list", caps, f"list forbidden on {path_name}")
+            if "deny" not in caps:
+                self.assertFalse(
+                    fnmatch.fnmatchcase("auth/kubernetes/login", path_name),
+                    f"path {path_name} must not match auth/kubernetes/login",
+                )
+
+        self.assertNotIn("sys/mounts", blocks)
+        self.assertNotIn("sys/mounts/*", blocks)
+        self.assertNotIn("auth/kubernetes/*", blocks)
+        self.assertNotIn("auth/kubernetes/login", blocks)
+        self.assertEqual(blocks.get("sys/policies/acl/vault-terraform"), {"deny"})
+
         for forbidden in (
             "kv/",
             "kv/data/",
             "kv/metadata/",
             "transit/",
-            "sys/mounts",
             "sys/storage",
             "auth/token",
+            "auth/kubernetes/login",
             'path "*"',
             "path '*'",
+            "sys/auth",
         ):
             self.assertNotIn(forbidden, text)
-        blocks = parse_hcl_policy(text)
-        self.assertNotIn("sudo", blocks["auth/kubernetes/*"])
-        self.assertNotIn("sudo", blocks["sys/policies/acl/*"])
 
-    def test_policies_tf_autoloads_hcl_files(self):
+    def test_policies_tf_excludes_vault_terraform_hcl(self):
         tf_text = POLICIES_TF_PATH.read_text(encoding="utf-8")
         self.assertIn("deploy/platform/vault/policies", tf_text)
         self.assertIn('fileset(local.policies_dir, "*.hcl")', tf_text)
+        self.assertIn('"vault-terraform.hcl"', tf_text)
+        self.assertRegex(
+            tf_text,
+            r'setsubtract\(\s*fileset\(\s*local\.policies_dir\s*,\s*"\*\.hcl"\s*\)\s*,\s*local\.excluded_policy_files\s*\)',
+        )
 
 
 if __name__ == "__main__":

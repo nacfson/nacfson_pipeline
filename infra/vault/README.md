@@ -1,6 +1,6 @@
 # OpenBao Kubernetes Auth, Policies, and Roles (`infra/vault/`)
 
-Declarative Terraform module managing OpenBao's `kubernetes` auth backend, cluster API/CA binding (`disable_local_ca_jwt = false`), ACL policies (`deploy/platform/vault/policies/*.hcl`), and per-workload ServiceAccount roles. Works identically on Linux, macOS, and Windows with Terraform `>= 1.11.0`.
+Declarative Terraform module managing OpenBao's `kubernetes` auth backend, cluster API/CA binding (`disable_local_ca_jwt = false`), workload ACL policies (`deploy/platform/vault/policies/*.hcl`, excluding bootstrap-managed `vault-terraform.hcl`), and per-workload ServiceAccount roles. Works identically on Linux, macOS, and Windows with Terraform `>= 1.11.0`.
 
 ## Prerequisites
 
@@ -78,6 +78,10 @@ Open `http://127.0.0.1:18082` in any browser to:
 - **Test Ping** a channel immediately end-to-end
 - **Unregister** a channel's webhook (removes it from OpenBao `kv/notify/discord/<channel>` and wipes it from RAM)
 
-## Ephemeral Local Windmill 2-Step Approval Flow
+## Ephemeral Local Windmill Two-Flow Plan & Apply
 
-To run `terraform plan` -> human SHA-256 approval -> `terraform apply` against `infra/vault/` from a throwaway `127.0.0.1` Windmill stack instead of a standing root token, use [`infra/workstation/windmill/README.md`](../workstation/windmill/README.md). That stack syncs the `f/vault/vault_tf_plan` and `f/vault/vault_tf_apply` flows from Git and runs with a short-lived token scoped to [`deploy/platform/vault/policies/vault-terraform.hcl`](../../deploy/platform/vault/policies/vault-terraform.hcl) (`sys/auth/kubernetes*`, `auth/kubernetes/*`, and `sys/policies/acl/*` only, with zero `kv/data/*` access).
+To run `terraform plan` -> operator SHA-256 verification -> `terraform apply` against `infra/vault/` from a throwaway `127.0.0.1` Windmill Community Edition stack instead of keeping a standing root token in shell env, use [`infra/workstation/windmill/README.md`](../workstation/windmill/README.md). That stack syncs two separate flows from Git (`f/vault/vault_tf_plan` and `f/vault/vault_tf_apply`).
+
+[`deploy/platform/vault/policies/vault-terraform.hcl`](../../deploy/platform/vault/policies/vault-terraform.hcl) is excluded from `infra/vault/policies.tf` and must be installed once out-of-band with the bootstrap/root token (`bao policy write vault-terraform deploy/platform/vault/policies/vault-terraform.hcl`) so a normal Terraform run never writes its own ACL policy. It grants only `sys/mounts/auth/kubernetes` (`read`), `sys/mounts/auth/kubernetes/tune` (`read`, `update`), `auth/kubernetes/config` (`create`, `read`, `update`), `auth/kubernetes/role/*` (`create`, `read`, `update`, `delete`), and `sys/policies/acl/*` (`create`, `read`, `update`, `delete`), while explicitly denying `sys/policies/acl/vault-terraform`.
+
+**Trust boundary**: This token has zero direct `kv/*`, `transit/*`, `sys/storage/*`, `auth/kubernetes/login`, mount create/delete, or self-policy rewrite access, **but** it can still manage other OpenBao ACL policies and Kubernetes auth roles. Treat it as a privileged control-plane credential.
