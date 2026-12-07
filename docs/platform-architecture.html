@@ -1089,7 +1089,7 @@
                 <span class="font-mono text-xs font-bold text-teal-300">Spec 005 — Post-Vault Automation</span>
                 <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">docs/designs/spec005-post-vault-automation.md</span>
               </div>
-              <p class="text-xs text-slate-400 mt-1">Manages OpenBao Kubernetes SA auth binding declaratively in <code class="text-teal-300">infra/vault/</code> Terraform (<code class="text-teal-300">default/kubernetes</code> ClusterIP + write-only <code class="text-teal-300">token_reviewer_jwt_wo</code> so OpenBao avoids DNS), secret seeding, and initContainer memory secret hydration after OpenBao unseal.</p>
+              <p class="text-xs text-slate-400 mt-1">Manages OpenBao Kubernetes SA auth binding declaratively in <code class="text-teal-300">infra/vault/</code> Terraform (<code class="text-teal-300">default/kubernetes</code> ClusterIP + local kubelet-rotated <code class="text-teal-300">ServiceAccount/openbao</code> JWT with <code class="text-teal-300">disable_local_ca_jwt = false</code> so OpenBao avoids DNS and GKE 48h static token expiry), secret seeding, and initContainer memory secret hydration after OpenBao unseal.</p>
             </div>
             <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
               <div class="flex justify-between items-center">
@@ -2092,7 +2092,7 @@
         deps: 'None (Root)',
         desc: 'Establishes core namespaces (identity, platform, governance), base NetworkPolicies, break-glass RBAC, operator access, and the ValidatingAdmissionPolicies that block manual kubectl changes while allowlisting GKE control-plane principals and CRD suffixes.',
         yaml: {
-          'gke': `dependsOn: [] (Root Layer)\nresources:\n  - namespaces.yaml, base-network-policy.yaml, openbao-rbac.yaml\n  - manual-change-policy.yaml (allowlists system:gke-common-webhooks,\n    system:gcp-controller-manager, system:addon-manager, system:cluster-autoscaler,\n    system:serviceaccount:gke-managed-*, system:l7-lb-controller-neg for\n    servicenetworkendpointgroups only, *.gke.io / *.cloud.google.com CRDs,\n    and serviceaccounts/token CREATE for governance/operator-readonly and vault/openbao-token-reviewer)`,
+          'gke': `dependsOn: [] (Root Layer)\nresources:\n  - namespaces.yaml, base-network-policy.yaml, openbao-rbac.yaml (system:auth-delegator -> vault/openbao)\n  - manual-change-policy.yaml (allowlists system:gke-common-webhooks,\n    system:gcp-controller-manager, system:addon-manager, system:cluster-autoscaler,\n    system:serviceaccount:gke-managed-*, system:l7-lb-controller-neg for\n    servicenetworkendpointgroups only, *.gke.io / *.cloud.google.com CRDs,\n    and serviceaccounts/token CREATE for governance/operator-readonly)`,
           'vps-k3s': `resources:\n  - namespaces.yaml (identity, platform, governance)\n  - base-network-policy.yaml & manual-change-policy.yaml\n  - break-glass-rbac.yaml, operator-access.yaml & openbao-rbac.yaml`,
           'local-k3s': `resources:\n  - Identical governance manifests shared with clusters/gke/`
         }

@@ -3,9 +3,13 @@ import re
 import unittest
 from pathlib import Path
 
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 INFRA_VAULT = REPO_ROOT / "infra" / "vault"
 POLICIES_DIR = REPO_ROOT / "deploy" / "platform" / "vault" / "policies"
+VAULT_DIR = REPO_ROOT / "deploy" / "platform" / "vault"
+GOVERNANCE_DIR = REPO_ROOT / "deploy" / "platform" / "governance"
 
 _spec = importlib.util.spec_from_file_location(
     "check_gcp_shared_values",
@@ -44,17 +48,48 @@ class VaultTerraformContractTest(unittest.TestCase):
                 f"forbidden comment found in {path.relative_to(REPO_ROOT)}",
             )
 
-    def test_kubernetes_auth_uses_cluster_ip_and_write_only_ephemeral_token(self):
+    def test_kubernetes_auth_uses_cluster_ip_and_local_sa_jwt(self):
         auth_tf = (INFRA_VAULT / "auth.tf").read_text(encoding="utf-8")
+        variables_tf = (INFRA_VAULT / "variables.tf").read_text(encoding="utf-8")
         self.assertIn('resource "vault_auth_backend" "kubernetes"', auth_tf)
         self.assertIn('resource "vault_kubernetes_auth_backend_config" "this"', auth_tf)
         self.assertIn('data "kubernetes_service_v1" "apiserver"', auth_tf)
         self.assertIn('data "kubernetes_config_map_v1" "kube_root_ca"', auth_tf)
-        self.assertIn('ephemeral "kubernetes_token_request_v1" "openbao_reviewer"', auth_tf)
-        self.assertIn("token_reviewer_jwt_wo", auth_tf)
-        self.assertIn("token_reviewer_jwt_wo_version", auth_tf)
+        self.assertIn('resource "terraform_data" "local_sa_jwt_mode"', auth_tf)
+        self.assertIn("replace_triggered_by", auth_tf)
+        self.assertIsNotNone(re.search(r"\bdisable_local_ca_jwt\s*=\s*false\b", auth_tf))
         self.assertNotIn("kubernetes.default.svc", auth_tf)
-        self.assertIsNone(re.search(r"\btoken_reviewer_jwt\s*=", auth_tf))
+        self.assertNotIn("kubernetes_token_request_v1", auth_tf)
+        self.assertIsNone(re.search(r"\btoken_reviewer_jwt(?:_wo)?\s*=", auth_tf))
+        self.assertIn('variable "token_reviewer_jwt_version"', variables_tf)
+
+    def test_openbao_rbac_and_statefulset_mount_local_sa_jwt(self):
+        rbac_doc = yaml.safe_load((GOVERNANCE_DIR / "openbao-rbac.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(rbac_doc["metadata"]["name"], "openbao-auth-delegator")
+        self.assertEqual(rbac_doc["roleRef"]["name"], "system:auth-delegator")
+        self.assertEqual(
+            rbac_doc["subjects"],
+            [{"kind": "ServiceAccount", "name": "openbao", "namespace": "vault"}],
+        )
+
+        sts_doc = yaml.safe_load((VAULT_DIR / "openbao-statefulset.yaml").read_text(encoding="utf-8"))
+        pod_spec = sts_doc["spec"]["template"]["spec"]
+        self.assertEqual(pod_spec.get("serviceAccountName"), "openbao")
+        self.assertIs(pod_spec.get("automountServiceAccountToken"), True)
+
+        sa_docs = [
+            doc
+            for doc in yaml.safe_load_all((VAULT_DIR / "service-accounts.yaml").read_text(encoding="utf-8"))
+            if doc
+        ]
+        sa_by_name = {doc["metadata"]["name"]: doc for doc in sa_docs if doc.get("kind") == "ServiceAccount"}
+        self.assertIn("openbao", sa_by_name)
+        self.assertIs(sa_by_name["openbao"].get("automountServiceAccountToken"), True)
+        self.assertNotIn("openbao-token-reviewer", sa_by_name)
+
+        policy_text = (GOVERNANCE_DIR / "manual-change-policy.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("openbao-token-reviewer", policy_text)
+        self.assertIn("operator-readonly", policy_text)
 
     def test_policies_tf_loads_all_hcl_policies(self):
         policies_tf = (INFRA_VAULT / "policies.tf").read_text(encoding="utf-8")
@@ -83,7 +118,7 @@ class VaultTerraformContractTest(unittest.TestCase):
             self.assertIsNotNone(m, f"missing {path_prefix}")
             self.assertIn('"delete"', m.group(1), f"{path_prefix} must permit delete")
 
-    def test_versions_tf_requires_terraform_1_11_for_write_only(self):
+    def test_versions_tf_pins_terraform_range(self):
         versions_tf = (INFRA_VAULT / "versions.tf").read_text(encoding="utf-8")
         self.assertIn('required_version = ">= 1.11.0, < 2.0.0"', versions_tf)
 

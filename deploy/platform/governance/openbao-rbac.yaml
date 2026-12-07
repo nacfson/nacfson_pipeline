@@ -12,5 +12,5 @@ roleRef:
   name: system:auth-delegator
 subjects:
   - kind: ServiceAccount
-    name: openbao-token-reviewer
+    name: openbao
     namespace: vault

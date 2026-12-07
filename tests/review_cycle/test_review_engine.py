@@ -303,6 +303,70 @@ class TestReviewEngine(unittest.TestCase):
             f"expected vault-proxies go test in commands_run, got {res['commands_run']}",
         )
 
+    def test_record_receipt_tracks_review_level_and_validates(self):
+        eng = _load_engine()
+        diff = "diff --git a/gateway/main.go b/gateway/main.go\n--- a/gateway/main.go\n+++ b/gateway/main.go\n@@ -1 +1 @@\n-a\n+b\n"
+        diff_sha = eng.compute_diff_sha256(diff)
+        with tempfile.TemporaryDirectory() as tmp:
+            r_path = Path(tmp) / "receipt.json"
+            s_path = Path(tmp) / "state.json"
+
+            default_receipt = eng.validate_and_record_receipt(
+                {
+                    "pipeline": "code-review",
+                    "verification": {"passed": True, "commands_run": ["ok"]},
+                    "findings": [],
+                },
+                r_path,
+                s_path,
+                diff_sha,
+                ["gateway/main.go"],
+                self.policy,
+                self.breaker,
+            )
+            self.assertEqual(default_receipt["review_level"], "Deep")
+
+            standard_receipt = eng.validate_and_record_receipt(
+                {
+                    "pipeline": "code-review",
+                    "review_level": "Standard",
+                    "verification": {"passed": True, "commands_run": ["ok"]},
+                    "findings": [],
+                },
+                r_path,
+                s_path,
+                diff_sha,
+                ["gateway/main.go"],
+                self.policy,
+                self.breaker,
+            )
+            self.assertEqual(standard_receipt["review_level"], "Standard")
+            self.assertIn("level: `Standard`", eng.format_markdown_summary(standard_receipt))
+            ok, errs = eng.check_gate(
+                "staged",
+                r_path,
+                diff_text_override=diff,
+                changed_files_override=["gateway/main.go"],
+                require_pipeline="code-review",
+            )
+            self.assertTrue(ok, errs)
+
+            with self.assertRaises(ValueError):
+                eng.validate_and_record_receipt(
+                    {
+                        "pipeline": "code-review",
+                        "review_level": "Ultra",
+                        "verification": {"passed": True, "commands_run": ["ok"]},
+                        "findings": [],
+                    },
+                    r_path,
+                    s_path,
+                    diff_sha,
+                    ["gateway/main.go"],
+                    self.policy,
+                    self.breaker,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

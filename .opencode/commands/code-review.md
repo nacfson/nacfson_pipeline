@@ -14,5 +14,5 @@ $ARGUMENTS
 2. Run deterministic verification and risk classification:
    - `python3 scripts/hooks/review-cycle.py verify --scope staged --json`
    - `python3 scripts/hooks/review-cycle.py classify-risk --scope staged --json`
-3. Execute the review passes defined in `.agents/review-prompts/{diff-simplifier,e2e-behavior,bug-reviewer,security-reviewer,contract-reviewer,risk-classifier,finding-verifier}.md`.
-4. Persist the verified receipt with `python3 scripts/hooks/review-cycle.py record-receipt --scope staged --input -`. The payload must include `"pipeline": "code-review"`. Then verify the gate with `python3 scripts/hooks/review-cycle.py check-gate --scope staged --require-pipeline code-review`.
+3. Execute only the review passes for the selected level (`Quick`, `Standard`, or `Deep`, skipping `.agents/review-prompts/finding-verifier.md` when Stage 1 returns 0 candidate findings) per `.agents/skills/code-review/SKILL.md`.
+4. Persist the verified receipt with `python3 scripts/hooks/review-cycle.py record-receipt --scope staged --input -`. The payload must include `"pipeline": "code-review"` and `"review_level": "<Quick|Standard|Deep>"`. Then verify the gate with `python3 scripts/hooks/review-cycle.py check-gate --scope staged --require-pipeline code-review`.
