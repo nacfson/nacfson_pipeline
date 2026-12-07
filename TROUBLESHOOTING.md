@@ -402,7 +402,7 @@ To guarantee this issue cannot recur when adding new projects or updating servic
 ### Symptoms
 - Clicking Sign In on every `signIn: shared` project (`https://pn.nacfson.cloud` and `https://health.nacfson.cloud`) redirects to `https://accounts.google.com/signin/oauth/error` with `Error 401: deleted_client` ("The OAuth client was deleted"). Meanwhile, `https://blog.nacfson.cloud` (`signIn: "none"`) continues serving normally.
 - Both [`scripts/verify/smoke-auth-chain.sh`](scripts/verify/smoke-auth-chain.sh) and [`scripts/ops/debug-signin.py`](scripts/ops/debug-signin.py) report passing checks, and `kubectl logs -n identity deploy/keycloak` records zero `LOGIN_ERROR` or `CODE_TO_TOKEN_ERROR` events.
-- Restarting `deployment/keycloak` on `gke` more than 48 hours after [`scripts/vault/vault-configure-k8s-auth.sh`](scripts/vault/vault-configure-k8s-auth.sh) last ran leaves the replacement pod stuck in `Init:Error` with `curl: (22) The requested URL returned error: 403` inside `secret-fetcher`. Because [`deploy/platform/identity/keycloak-deployment.yaml`](deploy/platform/identity/keycloak-deployment.yaml) sets `maxSurge: 0` and `maxUnavailable: 1`, `endpoints/keycloak-service` drops to zero ready pods during that stall and Traefik returns `404 page not found` on `https://auth.nacfson.cloud/realms/platform/...`.
+- Restarting `deployment/keycloak` (or `postgres-0` / `gateway`) on `gke` more than 48 hours after a static `token_reviewer_jwt` was written into OpenBao leaves replacement pods stuck in `Init:Error` with `curl: (22) The requested URL returned error: 403` inside `secret-fetcher`. Because [`deploy/platform/identity/keycloak-deployment.yaml`](deploy/platform/identity/keycloak-deployment.yaml) sets `maxSurge: 0` and `maxUnavailable: 1`, `endpoints/keycloak-service` drops to zero ready pods during that stall and Traefik returns `404 page not found` on `https://auth.nacfson.cloud/realms/platform/...` (and on `https://health.nacfson.cloud` / `https://pn.nacfson.cloud` if `postgres-0` also restarts).
 
 ### Root Cause
 1. **Shared Google Identity Provider funnel**
@@ -411,8 +411,8 @@ To guarantee this issue cannot recur when adding new projects or updating servic
    OpenBao (`kv/identity/google-oauth`) already held the active `nacfson-pipeline` Google OAuth credential (`<active-project-number>-<hash>.apps.googleusercontent.com`), which `secret-fetcher` mounted into `/opt/keycloak/conf/secrets/google_client_*`. Restoring an older `keycloak.dump.gz` backup into `identity/postgres-0` during [`scripts/ops/cutover-bundle.sh`](scripts/ops/cutover-bundle.sh) step `[6/7]` overwrote `identity_provider_config` with a client ID (`<deleted-project-number>-<hash>.apps.googleusercontent.com`) from an older GCP project in `DELETE_REQUESTED` state. Because `kc.sh start --import-realm` hardcodes `Strategy: IGNORE_EXISTING` and skips `platform-realm.json` whenever the `platform` realm already exists, Keycloak ignored `/opt/keycloak/conf/secrets/google_client_*` and continued serving the deleted `clientId` from PostgreSQL and its Infinispan cache.
 3. **Diagnostic gap in existing scripts**
    [`scripts/verify/smoke-auth-chain.sh`](scripts/verify/smoke-auth-chain.sh) and [`scripts/ops/debug-signin.py`](scripts/ops/debug-signin.py) stop after the first `302` redirect from `/oauth/start` to Keycloak and never follow the second hop to `accounts.google.com`. Also, `SECRET_MAP` in [`scripts/ops/debug-signin.py`](scripts/ops/debug-signin.py) hashes only internal `client` secrets and skips `identity_provider_config`.
-4. **GKE 48-hour cap on static `token_reviewer_jwt`**
-   [`scripts/vault/vault-configure-k8s-auth.sh`](scripts/vault/vault-configure-k8s-auth.sh) requests `--duration=87600h` for `openbao-token-reviewer` in `vault`, and GKE caps `kubectl create token` lifetimes at 48 hours. Once 48 hours pass, OpenBao's `TokenReview` call to the GKE API server fails and `/v1/auth/kubernetes/login` returns `403 permission denied` for `openbao-daily-snapshot` and any restarting pod.
+4. **GKE 48-hour cap on static `token_reviewer_jwt` (historically)**
+   Previously, both the retired shell script and initial [`infra/vault/`](infra/vault/) Terraform requested a 10-year `TokenRequest` (`--duration=87600h` / `315360000s`) for `openbao-token-reviewer` and wrote it as a static `token_reviewer_jwt`, which GKE caps at 48 hours. Once 48 hours passed, OpenBao's `TokenReview` call to the GKE API server failed and `/v1/auth/kubernetes/login` returned `403 permission denied` for `openbao-daily-snapshot` and any restarting pod.
 
 ### Diagnostic Commands
 Run these read-only checks to catch both the Google OAuth drift and an expired OpenBao reviewer token:
@@ -469,11 +469,12 @@ SQL
 unset GID GSEC
 ```
 
-2. **Refresh the OpenBao Kubernetes reviewer token if `secret-fetcher` hits `403` on GKE**
+2. **Clear any legacy static `token_reviewer_jwt` and use OpenBao's kubelet-rotated pod JWT (`disable_local_ca_jwt = false`)**
+   [`deploy/platform/governance/openbao-rbac.yaml`](deploy/platform/governance/openbao-rbac.yaml) binds `system:auth-delegator` directly to `vault/openbao`, and [`infra/vault/auth.tf`](infra/vault/auth.tf) omits `token_reviewer_jwt` with `disable_local_ca_jwt = false`. Once applied, OpenBao reads `/var/run/secrets/kubernetes.io/serviceaccount/token` from disk on every `TokenReview` call and never hits the 48-hour GKE cap:
 
 ```bash
 kubectl -n vault port-forward svc/openbao-service 8200:8200
-VAULT_ADDR=http://127.0.0.1:8200 terraform -chdir=infra/vault apply -var="token_reviewer_jwt_version=$(date +%s)"
+VAULT_ADDR=http://127.0.0.1:8200 terraform -chdir=infra/vault apply
 ```
 
 3. **Restart Keycloak under break-glass and verify readiness and public redirects**
@@ -487,5 +488,5 @@ kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=keycloak -n ide
 ```
 
 ### Open Follow-up
-- Bind `openbao-auth-delegator` ([`deploy/platform/governance/openbao-rbac.yaml`](deploy/platform/governance/openbao-rbac.yaml)) to `ServiceAccount/openbao` if switching from [`infra/vault/auth.tf`](infra/vault/auth.tf)'s `openbao-token-reviewer` token (`token_reviewer_jwt_wo`) to Kubelet's auto-rotated pod token when mounted.
+- Resolved: `openbao-auth-delegator` ([`deploy/platform/governance/openbao-rbac.yaml`](deploy/platform/governance/openbao-rbac.yaml)) now binds `system:auth-delegator` to `ServiceAccount/openbao`, and [`infra/vault/auth.tf`](infra/vault/auth.tf) omits static `token_reviewer_jwt` with `disable_local_ca_jwt = false` so OpenBao uses Kubelet's auto-rotated pod token.
 - Extend [`scripts/ops/debug-signin.py`](scripts/ops/debug-signin.py) and [`scripts/verify/smoke-auth-chain.sh`](scripts/verify/smoke-auth-chain.sh) to check `identity_provider_config` parity and follow the Keycloak-to-Google redirect hop.

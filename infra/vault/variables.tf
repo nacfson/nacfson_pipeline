@@ -16,27 +16,9 @@ variable "kubeconfig_context" {
   default     = null
 }
 
-variable "vault_namespace" {
-  type        = string
-  description = "Kubernetes namespace hosting OpenBao and openbao-token-reviewer."
-  default     = "vault"
-}
-
-variable "token_reviewer_service_account" {
-  type        = string
-  description = "ServiceAccount name used by OpenBao for Kubernetes TokenReview calls."
-  default     = "openbao-token-reviewer"
-}
-
-variable "token_reviewer_expiration_seconds" {
-  type        = number
-  description = "Lifetime in seconds for the generated token reviewer JWT."
-  default     = 315360000
-}
-
 variable "token_reviewer_jwt_version" {
   type        = number
-  description = "Monotonic counter incremented to rotate the write-only token reviewer JWT in OpenBao."
+  description = "Deprecated compatibility no-op retained for Windmill callers; OpenBao reads its kubelet-rotated pod JWT via disable_local_ca_jwt = false."
   default     = 1
 }
 

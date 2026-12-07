@@ -1,6 +1,6 @@
 # OpenBao Kubernetes Auth, Policies, and Roles (`infra/vault/`)
 
-Declarative Terraform module managing OpenBao's `kubernetes` auth backend, cluster CA/reviewer binding, ACL policies (`deploy/platform/vault/policies/*.hcl`), and per-workload ServiceAccount roles. Works identically on Linux, macOS, and Windows with Terraform `>= 1.11.0` (required for write-only `*_wo` attributes).
+Declarative Terraform module managing OpenBao's `kubernetes` auth backend, cluster API/CA binding (`disable_local_ca_jwt = false`), ACL policies (`deploy/platform/vault/policies/*.hcl`), and per-workload ServiceAccount roles. Works identically on Linux, macOS, and Windows with Terraform `>= 1.11.0`.
 
 ## Prerequisites
 
@@ -53,13 +53,9 @@ terraform -chdir=infra/vault plan
 terraform -chdir=infra/vault apply
 ```
 
-Why it connects via ClusterIP instead of `kubernetes.default.svc`: OpenBao's `NetworkPolicy` blocks DNS egress, so `auth.tf` reads the `default/kubernetes` Service ClusterIP and `kube-system/kube-root-ca.crt` ConfigMap directly and passes an ephemeral `kubernetes_token_request_v1` JWT through write-only `token_reviewer_jwt_wo` (never persisted in Terraform state).
+Why it connects via ClusterIP and local pod JWT instead of `kubernetes.default.svc` or a static `token_reviewer_jwt`: OpenBao's `NetworkPolicy` blocks DNS egress, so `auth.tf` reads the `default/kubernetes` Service ClusterIP and `kube-system/kube-root-ca.crt` ConfigMap directly and configures `disable_local_ca_jwt = false` with no `token_reviewer_jwt`. OpenBao then reads its own kubelet-rotated `/var/run/secrets/kubernetes.io/serviceaccount/token` (`ServiceAccount/openbao`, bound to `system:auth-delegator` in `deploy/platform/governance/openbao-rbac.yaml`), avoiding GKE's 48-hour static `TokenRequest` expiration cap.
 
-To rotate the reviewer JWT later, increment the version counter:
-
-```bash
-terraform -chdir=infra/vault apply -var="token_reviewer_jwt_version=2"
-```
+`terraform_data.local_sa_jwt_mode` forces a one-time config rewrite on initial import/migration so any legacy static `token_reviewer_jwt` stored in OpenBao is cleared. No periodic `token_reviewer_jwt_version` rotation is needed (`token_reviewer_jwt_version` remains declared in `variables.tf` only as a compatibility no-op for Windmill callers).
 
 ### 5. Revoke the temporary root token
 

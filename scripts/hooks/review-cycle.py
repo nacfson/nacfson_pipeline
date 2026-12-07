@@ -25,6 +25,7 @@ TIER_ORDER = {"Low": 0, "Medium": 1, "High": 2}
 ORDER_TO_TIER = {0: "Low", 1: "Medium", 2: "High"}
 APPROVALS_BY_TIER = {"Low": 0, "Medium": 1, "High": 2}
 DEPTH_BY_TIER = {"Low": "Quick", "Medium": "Standard", "High": "Deep"}
+VALID_REVIEW_LEVELS = {"Quick", "Standard", "Deep"}
 VALID_RESOLUTIONS = {"fixed", "false_positive", "intentional", "wont_fix"}
 SUPPRESSING_RESOLUTIONS = {"false_positive", "intentional", "wont_fix"}
 CODE_REVIEW_PIPELINE = "code-review"
@@ -408,6 +409,16 @@ def validate_and_record_receipt(
         classifier2_override=payload.get("classifier2_override"),
     )
 
+    raw_level = payload.get("review_level")
+    if raw_level is None or raw_level == "":
+        review_level = risk_info["review_depth"]
+    else:
+        if raw_level not in VALID_REVIEW_LEVELS:
+            raise ValueError(
+                f"Invalid review_level '{raw_level}'. Must be one of {sorted(VALID_REVIEW_LEVELS)}."
+            )
+        review_level = raw_level
+
     receipt = {
         "schema_version": "1.0",
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -418,6 +429,7 @@ def validate_and_record_receipt(
         "round": round_num,
         "re_review_mode": re_review_mode,
         "risk": risk_info,
+        "review_level": review_level,
         "verification": {
             "passed": verification_passed,
             "commands_run": commands_run,
@@ -598,13 +610,14 @@ def format_markdown_summary(receipt: dict) -> str:
     nit = int(summary.get("nit_count", 0))
     pre = int(summary.get("pre_existing_count", 0))
     risk = receipt.get("risk", {})
+    level = receipt.get("review_level") or risk.get("review_depth", "Standard")
 
     lines = [
         "## Automated Review Receipt",
         f"{imp} Important, {sec} Security, {nit} Nit, {pre} Pre-existing",
         "",
         f"- **Gate Status**: `{receipt.get('gate_status', 'UNKNOWN')}`",
-        f"- **Risk Tier**: `{risk.get('effective_tier', 'Medium')}` (depth: `{risk.get('review_depth', 'Standard')}`, required approvals: `{risk.get('required_human_approvals', 1)}`)",
+        f"- **Risk Tier**: `{risk.get('effective_tier', 'Medium')}` (level: `{level}`, default depth: `{risk.get('review_depth', 'Standard')}`, required approvals: `{risk.get('required_human_approvals', 1)}`)",
         f"- **Round**: `{receipt.get('round', 1)}` (`{receipt.get('re_review_mode', 'full')}`)",
         f"- **Diff SHA-256**: `{receipt.get('diff_sha256', '')}`",
     ]
