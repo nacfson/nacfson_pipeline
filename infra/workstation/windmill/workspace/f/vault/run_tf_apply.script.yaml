@@ -1,0 +1,31 @@
+summary: Apply an approved infra/vault binary plan
+description: Verifies the saved plan SHA-256 matches the approved digest, fetches VAULT_TOKEN from f/vault/vault_token, applies the saved plan, and removes the single-use plan file.
+lock: []
+kind: script
+language: bash
+schema:
+  $schema: "https://json-schema.org/draft/2020-12/schema"
+  type: object
+  order:
+    - plan_id
+    - expected_plan_sha256
+    - approver_note
+    - kubeconfig_context
+  properties:
+    plan_id:
+      type: string
+      description: Saved plan identifier from run_tf_plan
+    expected_plan_sha256:
+      type: string
+      description: Human-approved 64-character lowercase SHA-256 hex digest
+    approver_note:
+      type: string
+      description: Optional audit note recorded by the approver
+      default: ""
+    kubeconfig_context:
+      type: string
+      description: Optional kubeconfig context recorded alongside the plan
+      default: ""
+  required:
+    - plan_id
+    - expected_plan_sha256

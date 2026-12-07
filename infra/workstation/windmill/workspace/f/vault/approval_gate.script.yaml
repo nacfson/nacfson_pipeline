@@ -1,0 +1,26 @@
+summary: Approval prompt gate for infra/vault apply
+description: Displays the saved plan identifier and SHA-256 digest before suspending the flow for human confirmation.
+lock: []
+kind: approval
+language: bash
+schema:
+  $schema: "https://json-schema.org/draft/2020-12/schema"
+  type: object
+  order:
+    - plan_id
+    - plan_sha256
+    - has_changes
+  properties:
+    plan_id:
+      type: string
+      description: Saved plan identifier from run_tf_plan
+    plan_sha256:
+      type: string
+      description: Expected SHA-256 hex digest of the saved plan file
+    has_changes:
+      type: string
+      description: Whether step 1 detected pending changes
+      default: "true"
+  required:
+    - plan_id
+    - plan_sha256

@@ -1,0 +1,5 @@
+summary: OpenBao Terraform Operations
+display_name: vault
+extra_perms: {}
+owners:
+  - u/admin

@@ -1,0 +1,21 @@
+summary: Run terraform plan on infra/vault
+description: Initializes infra/vault read-only and saves a binary plan file in the ephemeral worker volume using VAULT_TOKEN from f/vault/vault_token.
+lock: []
+kind: script
+language: bash
+schema:
+  $schema: "https://json-schema.org/draft/2020-12/schema"
+  type: object
+  order:
+    - kubeconfig_context
+    - plan_id
+  properties:
+    kubeconfig_context:
+      type: string
+      description: Optional kubeconfig context name passed to infra/vault
+      default: ""
+    plan_id:
+      type: string
+      description: Optional explicit plan identifier (auto-generated when omitted)
+      default: ""
+  required: []
