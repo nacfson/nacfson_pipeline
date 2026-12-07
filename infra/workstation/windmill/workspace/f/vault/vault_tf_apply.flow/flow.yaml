@@ -1,74 +1,22 @@
-summary: OpenBao Vault Terraform Plan -> Approval -> Apply (infra/vault)
-description: Two-step workflow running terraform plan, suspending for human SHA-256 approval, and applying the exact approved plan file.
+summary: OpenBao Vault Terraform Apply (infra/vault)
+description: Directly triggered Community Edition apply flow that verifies an operator-supplied plan_id and plan_sha256 against the saved binary plan before running terraform apply.
 value:
   modules:
-    - id: plan
-      summary: Step 1 - Generate saved terraform plan for infra/vault
-      value:
-        type: script
-        path: f/vault/run_tf_plan
-        input_transforms:
-          kubeconfig_context:
-            type: javascript
-            expr: flow_input.kubeconfig_context ?? ""
-          plan_id:
-            type: javascript
-            expr: flow_input.plan_id ?? ""
-      stop_after_if:
-        expr: "!result.has_changes"
-        skip_if_stopped: false
-    - id: approve
-      summary: Step 2 - Human review and SHA-256 confirmation gate
-      value:
-        type: script
-        path: f/vault/approval_gate
-        input_transforms:
-          plan_id:
-            type: javascript
-            expr: results.plan.plan_id
-          plan_sha256:
-            type: javascript
-            expr: results.plan.plan_sha256
-          has_changes:
-            type: javascript
-            expr: String(results.plan.has_changes)
-      suspend:
-        required_events: 1
-        timeout: 1800
-        user_auth_required: true
-        hide_cancel: false
-        skin: detailed
-        show_on_home: true
-        resume_form:
-          schema:
-            $schema: "https://json-schema.org/draft/2020-12/schema"
-            type: object
-            properties:
-              plan_sha256:
-                type: string
-                title: Approved Plan SHA-256
-                description: Enter the exact 64-character hex plan_sha256 produced by Step 1 to authorize apply
-              approver_note:
-                type: string
-                title: Approver Note
-                default: ""
-            required:
-              - plan_sha256
     - id: apply
-      summary: Step 3 - Apply verified saved terraform plan
+      summary: Apply verified saved terraform plan
       value:
         type: script
         path: f/vault/run_tf_apply
         input_transforms:
           plan_id:
             type: javascript
-            expr: results.plan.plan_id
+            expr: flow_input.plan_id
           expected_plan_sha256:
             type: javascript
-            expr: resume.plan_sha256
+            expr: flow_input.plan_sha256
           approver_note:
             type: javascript
-            expr: resume.approver_note ?? ""
+            expr: flow_input.approver_note ?? ""
           kubeconfig_context:
             type: javascript
             expr: flow_input.kubeconfig_context ?? ""
@@ -76,15 +24,31 @@ schema:
   $schema: "https://json-schema.org/draft/2020-12/schema"
   type: object
   order:
-    - kubeconfig_context
     - plan_id
+    - plan_sha256
+    - approver_note
+    - kubeconfig_context
   properties:
-    kubeconfig_context:
-      type: string
-      description: Optional kubeconfig context passed to infra/vault
-      default: ""
     plan_id:
       type: string
-      description: Optional explicit plan identifier
+      title: Plan ID
+      description: Saved plan identifier printed by f/vault/vault_tf_plan
+      pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+    plan_sha256:
+      type: string
+      title: Approved Plan SHA-256
+      description: Exact 64-character lowercase hex SHA-256 printed by f/vault/vault_tf_plan to authorize apply
+      pattern: "^[0-9a-f]{64}$"
+    approver_note:
+      type: string
+      title: Approver Note
+      description: Optional audit note recorded by the operator triggering apply
       default: ""
-  required: []
+    kubeconfig_context:
+      type: string
+      title: Kubeconfig Context
+      description: Optional kubeconfig context recorded alongside the plan
+      default: ""
+  required:
+    - plan_id
+    - plan_sha256

@@ -15,9 +15,11 @@ schema:
     plan_id:
       type: string
       description: Saved plan identifier from run_tf_plan
+      pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
     expected_plan_sha256:
       type: string
       description: Human-approved 64-character lowercase SHA-256 hex digest
+      pattern: "^[0-9a-f]{64}$"
     approver_note:
       type: string
       description: Optional audit note recorded by the approver
