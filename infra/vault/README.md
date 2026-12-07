@@ -77,3 +77,7 @@ Open `http://127.0.0.1:18082` in any browser to:
 - **Register / Update** a channel's Discord webhook URL
 - **Test Ping** a channel immediately end-to-end
 - **Unregister** a channel's webhook (removes it from OpenBao `kv/notify/discord/<channel>` and wipes it from RAM)
+
+## Ephemeral Local Windmill 2-Step Approval Flow
+
+To run `terraform plan` -> human SHA-256 approval -> `terraform apply` against `infra/vault/` from a throwaway `127.0.0.1` Windmill stack instead of a standing root token, use [`infra/workstation/windmill/README.md`](../workstation/windmill/README.md). That stack syncs the `f/vault/vault_tf_plan` and `f/vault/vault_tf_apply` flows from Git and runs with a short-lived token scoped to [`deploy/platform/vault/policies/vault-terraform.hcl`](../../deploy/platform/vault/policies/vault-terraform.hcl) (`sys/auth/kubernetes*`, `auth/kubernetes/*`, and `sys/policies/acl/*` only, with zero `kv/data/*` access).
