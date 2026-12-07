@@ -65,12 +65,13 @@ services:
       windmill_server:
         condition: service_healthy
     volumes:
-      - ../../..:/workspace:ro
+      - ../../../infra/vault:/workspace/infra/vault:ro
+      - ../../../deploy/platform/vault/policies:/workspace/deploy/platform/vault/policies:ro
       - windmill_plans:/var/lib/windmill-plans
       - windmill_logs:/tmp/windmill/logs
       - windmill_worker_cache:/tmp/windmill/cache
-      - ${KUBECONFIG_MOUNT_SOURCE:-./.state/empty-kubeconfig}:/run/kube/config:ro
-      - ${GCLOUD_CONFIG_MOUNT_SOURCE:-./.state/empty-gcloud}:/run/gcloud:ro
+      - ${KUBECONFIG_MOUNT_SOURCE:-/run/empty/nacfson-windmill/empty-kubeconfig}:/run/kube/config:ro
+      - ${GCLOUD_CONFIG_MOUNT_SOURCE:-/run/empty/nacfson-windmill/empty-gcloud}:/run/gcloud:ro
 
   windmill_sync:
     profiles:

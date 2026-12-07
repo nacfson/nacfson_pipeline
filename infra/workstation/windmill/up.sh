@@ -10,6 +10,7 @@ cli_vault_addr=""
 cli_workspace=""
 cli_token_provider=""
 cli_state_dir=""
+cli_state_dir_set=0
 validate_only=0
 
 usage() {
@@ -25,7 +26,7 @@ Options:
   --vault-addr <url>                OpenBao URL for worker (default: http://host.docker.internal:8200)
   --workspace <name>                Windmill workspace id (default: ops)
   --token-provider <env|prompt|bws> VAULT_TOKEN loader seam (default: env)
-  --state-dir <dir>                 Ephemeral runtime state dir (default: .state)
+  --state-dir <dir>                 Ephemeral runtime state dir (default: ${XDG_RUNTIME_DIR}/nacfson-windmill or /tmp/nacfson-windmill-<uid>)
   --validate-only                   Validate config/TTL and print deadline without starting Docker
   -h, --help                        Show this help message
 EOF
@@ -59,8 +60,9 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --state-dir)
-      [[ $# -ge 2 ]] || { echo "ERROR: --state-dir requires a value" >&2; exit 1; }
+      [[ $# -ge 2 && -n "$2" ]] || { echo "ERROR: --state-dir requires a non-empty value" >&2; exit 1; }
       cli_state_dir="$2"
+      cli_state_dir_set=1
       shift 2
       ;;
     --validate-only)
@@ -79,25 +81,58 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+default_state_dir() {
+  if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+    printf '%s/nacfson-windmill' "${XDG_RUNTIME_DIR%/}"
+  else
+    printf '/tmp/nacfson-windmill-%s' "$(id -u)"
+  fi
+}
+
+normalize_abs_path() {
+  local raw="$1"
+  local IFS='/'
+  local -a parts stack=()
+  local part
+  read -r -a parts <<< "${raw}"
+  for part in "${parts[@]}"; do
+    if [[ -z "${part}" || "${part}" == "." ]]; then
+      continue
+    elif [[ "${part}" == ".." ]]; then
+      if (( ${#stack[@]} > 0 )); then
+        unset "stack[$((${#stack[@]} - 1))]"
+      fi
+    else
+      stack+=("${part}")
+    fi
+  done
+  if (( ${#stack[@]} == 0 )); then
+    printf '/'
+  else
+    printf '/%s' "${stack[*]}"
+  fi
+}
+
 to_abs_path() {
   local p="$1"
   local parent
   local base
-  if [[ "${p}" == /* ]]; then
-    printf '%s' "${p}"
-    return 0
-  fi
+  local resolved
+  [[ -n "${p}" ]] || return 1
   if [[ -d "${p}" ]]; then
-    (cd -- "${p}" && pwd -P)
+    resolved="$(cd -- "${p}" && pwd -P)"
+    normalize_abs_path "${resolved}"
     return 0
   fi
   parent="$(dirname -- "${p}")"
   base="$(basename -- "${p}")"
   if [[ -d "${parent}" ]]; then
     parent="$(cd -- "${parent}" && pwd -P)"
-    printf '%s/%s' "${parent%/}" "${base}"
+    normalize_abs_path "${parent%/}/${base}"
+  elif [[ "${p}" == /* ]]; then
+    normalize_abs_path "${p}"
   else
-    printf '%s/%s' "${PWD%/}" "${p#./}"
+    normalize_abs_path "${PWD%/}/${p}"
   fi
 }
 
@@ -181,7 +216,52 @@ vault_addr="${cli_vault_addr:-${VAULT_ADDR:-${env_vault_addr:-http://host.docker
 token_provider="${cli_token_provider:-${VAULT_TOKEN_PROVIDER:-${env_token_provider:-env}}}"
 kubeconfig_host_path="${KUBECONFIG_HOST_PATH:-${env_kubeconfig_host_path:-}}"
 gcloud_config_host_dir="${GCLOUD_CONFIG_HOST_DIR:-${env_gcloud_config_host_dir:-}}"
-state_dir="$(to_abs_path "${cli_state_dir:-${SCRIPT_DIR}/.state}")"
+if [[ "${cli_state_dir_set}" -eq 1 ]]; then
+  raw_state_dir="${cli_state_dir}"
+else
+  if [[ "${WINDMILL_STATE_DIR+set}" == "set" && -z "${WINDMILL_STATE_DIR}" ]]; then
+    echo "ERROR: WINDMILL_STATE_DIR must not be empty" >&2
+    exit 1
+  fi
+  raw_state_dir="${WINDMILL_STATE_DIR:-$(default_state_dir)}"
+fi
+
+if [[ -z "${raw_state_dir}" ]]; then
+  echo "ERROR: state_dir must not be empty" >&2
+  exit 1
+fi
+if [[ "${raw_state_dir}" == /* ]]; then
+  lexical_state_dir="$(normalize_abs_path "${raw_state_dir}")"
+else
+  lexical_state_dir="$(normalize_abs_path "${PWD%/}/${raw_state_dir}")"
+fi
+if [[ -L "${lexical_state_dir}" ]]; then
+  echo "ERROR: Refusing symlinked state_dir '${raw_state_dir}'" >&2
+  exit 1
+fi
+
+state_dir="$(to_abs_path "${lexical_state_dir}")"
+repo_root="$(to_abs_path "${SCRIPT_DIR}/../../..")"
+script_dir_abs="$(to_abs_path "${SCRIPT_DIR}")"
+tmp_abs="$(to_abs_path "/tmp")"
+var_tmp_abs="$(to_abs_path "/var/tmp")"
+home_abs=""
+if [[ -n "${HOME:-}" ]]; then
+  home_abs="$(to_abs_path "${HOME}")"
+fi
+xdg_abs=""
+if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+  xdg_abs="$(to_abs_path "${XDG_RUNTIME_DIR}")"
+fi
+
+if [[ -z "${state_dir}" || "${state_dir}" == "/" || "${state_dir}" == "/tmp" || "${state_dir}" == "/var/tmp" || "${state_dir}" == "${tmp_abs}" || "${state_dir}" == "${var_tmp_abs}" || "${state_dir}" == "${script_dir_abs}" || "${state_dir}" == "${repo_root}" ]] || [[ -n "${home_abs}" && "${state_dir}" == "${home_abs}" ]] || [[ -n "${xdg_abs}" && "${state_dir}" == "${xdg_abs}" ]]; then
+  echo "ERROR: Invalid state_dir '${state_dir}'" >&2
+  exit 1
+fi
+if [[ -L "${state_dir}" ]]; then
+  echo "ERROR: Refusing symlinked state_dir '${state_dir}'" >&2
+  exit 1
+fi
 
 if [[ ! "${ttl_minutes}" =~ ^[0-9]+$ ]] || (( 10#${ttl_minutes} < 1 || 10#${ttl_minutes} > 240 )); then
   echo "ERROR: --ttl must be an integer between 1 and 240 minutes (got '${ttl_minutes}')" >&2
@@ -271,10 +351,22 @@ read_existing_secret() {
   fi
 }
 
-mkdir -p "${state_dir}"
+if [[ -e "${state_dir}" && ! -d "${state_dir}" ]]; then
+  echo "ERROR: state_dir exists and is not a directory: ${state_dir}" >&2
+  exit 1
+fi
+(umask 077 && mkdir -p "${state_dir}")
+if [[ -L "${state_dir}" || ! -d "${state_dir}" || ! -O "${state_dir}" ]]; then
+  echo "ERROR: state_dir must be a real directory owned by the current user: ${state_dir}" >&2
+  exit 1
+fi
 chmod 700 "${state_dir}"
 
 runtime_env="${state_dir}/runtime.env"
+if [[ -L "${runtime_env}" ]]; then
+  echo "ERROR: Refusing symlinked runtime.env: ${runtime_env}" >&2
+  exit 1
+fi
 db_password=$(read_existing_secret "WINDMILL_DB_PASSWORD" "${runtime_env}")
 if [[ -z "${db_password}" ]]; then
   db_password=$(random_hex_32)
@@ -300,7 +392,11 @@ elif [[ -f "${HOME}/.kube/config" ]]; then
   kubeconfig_mount_source="$(to_abs_path "${HOME}/.kube/config")"
 else
   kubeconfig_mount_source="${state_dir}/empty-kubeconfig"
-  : > "${kubeconfig_mount_source}"
+  if [[ -L "${kubeconfig_mount_source}" ]]; then
+    echo "ERROR: Refusing symlinked kubeconfig placeholder: ${kubeconfig_mount_source}" >&2
+    exit 1
+  fi
+  (umask 077 && : > "${kubeconfig_mount_source}")
   chmod 600 "${kubeconfig_mount_source}"
 fi
 
@@ -312,7 +408,15 @@ elif [[ -d "${CLOUDSDK_CONFIG:-${HOME}/.config/gcloud}" ]]; then
   gcloud_mount_source="$(to_abs_path "${CLOUDSDK_CONFIG:-${HOME}/.config/gcloud}")"
 else
   gcloud_mount_source="${state_dir}/empty-gcloud"
-  mkdir -p "${gcloud_mount_source}"
+  if [[ -L "${gcloud_mount_source}" ]]; then
+    echo "ERROR: Refusing symlinked gcloud placeholder: ${gcloud_mount_source}" >&2
+    exit 1
+  fi
+  (umask 077 && mkdir -p "${gcloud_mount_source}")
+  if [[ -L "${gcloud_mount_source}" || ! -d "${gcloud_mount_source}" || ! -O "${gcloud_mount_source}" ]]; then
+    echo "ERROR: gcloud placeholder must be owned by current user: ${gcloud_mount_source}" >&2
+    exit 1
+  fi
   chmod 700 "${gcloud_mount_source}"
 fi
 
@@ -332,6 +436,7 @@ KUBECONFIG_MOUNT_SOURCE=${kubeconfig_mount_source}
 GCLOUD_CONFIG_MOUNT_SOURCE=${gcloud_mount_source}
 EOF
 )
+chmod 600 "${runtime_env}"
 
 cancel_prior_timers() {
   if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
@@ -397,12 +502,26 @@ fi
 compute_deadlines "${ttl_minutes}"
 
 if command -v systemd-run >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  systemd_env_args=(--setenv="PATH=${PATH}")
+  if [[ -n "${DOCKER_HOST:-}" ]]; then
+    systemd_env_args+=(--setenv="DOCKER_HOST=${DOCKER_HOST}")
+  fi
+  if [[ -n "${DOCKER_CONFIG:-}" ]]; then
+    systemd_env_args+=(--setenv="DOCKER_CONFIG=${DOCKER_CONFIG}")
+  fi
+  if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
+    systemd_env_args+=(--setenv="DOCKER_CONTEXT=${DOCKER_CONTEXT}")
+  fi
+  if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+    systemd_env_args+=(--setenv="XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}")
+  fi
   systemd-run \
     --user \
     --unit=nacfson-windmill-ttl \
     --on-active="${ttl_seconds}s" \
     --timer-property=AccuracySec=1s \
     --description="Ephemeral Windmill ops stack TTL teardown" \
+    "${systemd_env_args[@]}" \
     -- "${SCRIPT_DIR}/down.sh" --reason ttl-expired --state-dir "${state_dir}" >/dev/null
   teardown_mechanism="systemd-user-timer (nacfson-windmill-ttl.timer)"
 else

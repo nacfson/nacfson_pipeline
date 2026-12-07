@@ -4,11 +4,20 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+default_state_dir() {
+  if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+    printf '%s/nacfson-windmill' "${XDG_RUNTIME_DIR%/}"
+  else
+    printf '/tmp/nacfson-windmill-%s' "$(id -u)"
+  fi
+}
+
 provider="${VAULT_TOKEN_PROVIDER:-env}"
 vault_addr=""
 port=""
 workspace=""
-state_dir="${SCRIPT_DIR}/.state"
+cli_state_dir=""
+cli_state_dir_set=0
 
 usage() {
   cat <<'EOF'
@@ -22,7 +31,7 @@ Options:
   --vault-addr <url>           Also update Windmill variable f/vault/vault_addr
   --port <port>                Override Windmill loopback port from runtime.env
   --workspace <name>           Override Windmill workspace from runtime.env
-  --state-dir <dir>            Override stack state directory (default: .state)
+  --state-dir <dir>            Override stack state directory (default: ${XDG_RUNTIME_DIR}/nacfson-windmill or /tmp/nacfson-windmill-<uid>)
   -h, --help                   Show this help message
 EOF
 }
@@ -50,8 +59,9 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --state-dir)
-      [[ $# -ge 2 ]] || { echo "ERROR: --state-dir requires a value" >&2; exit 1; }
-      state_dir="$2"
+      [[ $# -ge 2 && -n "$2" ]] || { echo "ERROR: --state-dir requires a non-empty value" >&2; exit 1; }
+      cli_state_dir="$2"
+      cli_state_dir_set=1
       shift 2
       ;;
     -h|--help)
@@ -155,32 +165,114 @@ upsert_windmill_var() {
 
 resolve_vault_token
 
+normalize_abs_path() {
+  local raw="$1"
+  local IFS='/'
+  local -a parts stack=()
+  local part
+  read -r -a parts <<< "${raw}"
+  for part in "${parts[@]}"; do
+    if [[ -z "${part}" || "${part}" == "." ]]; then
+      continue
+    elif [[ "${part}" == ".." ]]; then
+      if (( ${#stack[@]} > 0 )); then
+        unset "stack[$((${#stack[@]} - 1))]"
+      fi
+    else
+      stack+=("${part}")
+    fi
+  done
+  if (( ${#stack[@]} == 0 )); then
+    printf '/'
+  else
+    printf '/%s' "${stack[*]}"
+  fi
+}
+
 to_abs_path() {
   local p="$1"
   local parent
   local base
-  if [[ "${p}" == /* ]]; then
-    printf '%s' "${p}"
-    return 0
-  fi
+  local resolved
+  [[ -n "${p}" ]] || return 1
   if [[ -d "${p}" ]]; then
-    (cd -- "${p}" && pwd -P)
+    resolved="$(cd -- "${p}" && pwd -P)"
+    normalize_abs_path "${resolved}"
     return 0
   fi
   parent="$(dirname -- "${p}")"
   base="$(basename -- "${p}")"
   if [[ -d "${parent}" ]]; then
     parent="$(cd -- "${parent}" && pwd -P)"
-    printf '%s/%s' "${parent%/}" "${base}"
+    normalize_abs_path "${parent%/}/${base}"
+  elif [[ "${p}" == /* ]]; then
+    normalize_abs_path "${p}"
   else
-    printf '%s/%s' "${PWD%/}" "${p#./}"
+    normalize_abs_path "${PWD%/}/${p}"
   fi
 }
 
-state_dir="$(to_abs_path "${state_dir}")"
+if [[ "${cli_state_dir_set}" -eq 1 ]]; then
+  raw_state_dir="${cli_state_dir}"
+else
+  if [[ "${WINDMILL_STATE_DIR+set}" == "set" && -z "${WINDMILL_STATE_DIR}" ]]; then
+    echo "ERROR: WINDMILL_STATE_DIR must not be empty" >&2
+    exit 1
+  fi
+  raw_state_dir="${WINDMILL_STATE_DIR:-$(default_state_dir)}"
+fi
+
+if [[ -z "${raw_state_dir}" ]]; then
+  echo "ERROR: state_dir must not be empty" >&2
+  exit 1
+fi
+if [[ "${raw_state_dir}" == /* ]]; then
+  lexical_state_dir="$(normalize_abs_path "${raw_state_dir}")"
+else
+  lexical_state_dir="$(normalize_abs_path "${PWD%/}/${raw_state_dir}")"
+fi
+if [[ -L "${lexical_state_dir}" ]]; then
+  echo "ERROR: Refusing symlinked state_dir '${raw_state_dir}'" >&2
+  exit 1
+fi
+
+state_dir="$(to_abs_path "${lexical_state_dir}")"
+repo_root="$(to_abs_path "${SCRIPT_DIR}/../../..")"
+script_dir_abs="$(to_abs_path "${SCRIPT_DIR}")"
+tmp_abs="$(to_abs_path "/tmp")"
+var_tmp_abs="$(to_abs_path "/var/tmp")"
+home_abs=""
+if [[ -n "${HOME:-}" ]]; then
+  home_abs="$(to_abs_path "${HOME}")"
+fi
+xdg_abs=""
+if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+  xdg_abs="$(to_abs_path "${XDG_RUNTIME_DIR}")"
+fi
+
+if [[ -z "${state_dir}" || "${state_dir}" == "/" || "${state_dir}" == "/tmp" || "${state_dir}" == "/var/tmp" || "${state_dir}" == "${tmp_abs}" || "${state_dir}" == "${var_tmp_abs}" || "${state_dir}" == "${script_dir_abs}" || "${state_dir}" == "${repo_root}" ]] || [[ -n "${home_abs}" && "${state_dir}" == "${home_abs}" ]] || [[ -n "${xdg_abs}" && "${state_dir}" == "${xdg_abs}" ]]; then
+  echo "ERROR: Invalid state_dir '${state_dir}'" >&2
+  exit 1
+fi
+if [[ -L "${state_dir}" ]]; then
+  echo "ERROR: Refusing symlinked state_dir '${state_dir}'" >&2
+  exit 1
+fi
 runtime_env="${state_dir}/runtime.env"
-if [[ ! -f "${runtime_env}" ]]; then
+if [[ ! -d "${state_dir}" ]]; then
   echo "ERROR: Stack state not found at ${runtime_env}; run ${SCRIPT_DIR}/up.sh first" >&2
+  exit 1
+fi
+if [[ -L "${state_dir}" || ! -O "${state_dir}" ]]; then
+  echo "ERROR: Refusing untrusted state_dir: ${state_dir}" >&2
+  exit 1
+fi
+if [[ -L "${runtime_env}" ]]; then
+  echo "ERROR: Refusing symlinked runtime.env: ${runtime_env}" >&2
+  exit 1
+fi
+if [[ ! -f "${runtime_env}" || ! -O "${runtime_env}" ]]; then
+  echo "ERROR: Stack state not found or untrusted at ${runtime_env}; run ${SCRIPT_DIR}/up.sh first" >&2
   exit 1
 fi
 
