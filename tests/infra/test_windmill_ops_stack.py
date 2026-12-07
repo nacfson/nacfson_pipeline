@@ -23,9 +23,7 @@ WINDMILL_DIR = REPO_ROOT / "infra" / "workstation" / "windmill"
 COMPOSE_PATH = WINDMILL_DIR / "compose.yaml"
 DOCKERFILE_PATH = WINDMILL_DIR / "worker" / "Dockerfile"
 ENV_EXAMPLE_PATH = WINDMILL_DIR / ".env.example"
-UP_SH = WINDMILL_DIR / "up.sh"
-DOWN_SH = WINDMILL_DIR / "down.sh"
-LOAD_TOKEN_SH = WINDMILL_DIR / "load-vault-token.sh"
+WINDMILL_SH = WINDMILL_DIR / "windmill.sh"
 WORKSPACE_DIR = WINDMILL_DIR / "workspace"
 RUN_TF_PLAN_SH = WORKSPACE_DIR / "f" / "vault" / "run_tf_plan.sh"
 RUN_TF_APPLY_SH = WORKSPACE_DIR / "f" / "vault" / "run_tf_apply.sh"
@@ -149,12 +147,14 @@ def run_script_with_plans_dir(
 class MockWindmillServer:
     def __init__(
         self,
-        expected_token: str,
+        expected_token: str = "",
         workspace: str = "ops",
         variables: dict[str, dict] | None = None,
         fail_status: int | None = None,
+        expected_token_file: Path | None = None,
     ):
         self.expected_token = expected_token
+        self.expected_token_file = expected_token_file
         self.workspace = workspace
         self.variables: dict[str, dict] = copy.deepcopy(variables) if variables else {}
         self.fail_status = fail_status
@@ -163,6 +163,13 @@ class MockWindmillServer:
         self._httpd: http.server.ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port = 0
+
+    def _current_expected_token(self) -> str:
+        if self.expected_token_file is not None and self.expected_token_file.is_file():
+            for line in self.expected_token_file.read_text(encoding="utf-8").splitlines():
+                if line.startswith("WINDMILL_SUPERADMIN_SECRET="):
+                    return line.split("=", 1)[1]
+        return self.expected_token
 
     @property
     def base_url(self) -> str:
@@ -196,11 +203,24 @@ class MockWindmillServer:
                             "body": raw_body,
                         }
                     )
-                    if auth != f"Bearer {parent.expected_token}":
+                    if method == "GET" and self.path == "/api/version":
+                        self._send(200, "CE")
+                        return
+                    if auth != f"Bearer {parent._current_expected_token()}":
                         self._send(401, '{"error":"unauthorized"}')
                         return
                     if parent.fail_status is not None:
                         self._send(parent.fail_status, '{"error":"injected failure"}')
+                        return
+
+                    if method == "POST" and self.path == "/api/workspaces/create":
+                        self._send(200, "{}")
+                        return
+                    if method == "POST" and self.path == f"/api/w/{parent.workspace}/workspaces/add_user":
+                        self._send(201, "{}")
+                        return
+                    if method == "POST" and self.path == "/api/users/set_password_of/admin%40windmill.dev":
+                        self._send(200, "{}")
                         return
 
                     prefix = f"/api/w/{parent.workspace}/variables/"
@@ -548,18 +568,32 @@ class WindmillOpsStackTests(unittest.TestCase):
         self.assertIn("GOOGLE_APPLICATION_CREDENTIALS", plan_sh)
         self.assertIn("GOOGLE_APPLICATION_CREDENTIALS", apply_sh)
 
-        sync_sh = (WORKSPACE_DIR / "bootstrap-sync.sh").read_text(encoding="utf-8")
-        self.assertNotIn("--token", sync_sh)
-        self.assertIn("set_password_of/admin%40windmill.dev", sync_sh)
-        self.assertIn("remotes.ndjson", sync_sh)
+        self.assertFalse((WINDMILL_DIR / "up.sh").exists())
+        self.assertFalse((WINDMILL_DIR / "down.sh").exists())
+        self.assertFalse((WINDMILL_DIR / "load-vault-token.sh").exists())
+        self.assertFalse((WORKSPACE_DIR / "bootstrap-sync.sh").exists())
 
-        up_text = UP_SH.read_text(encoding="utf-8")
-        self.assertNotIn("changeme", up_text)
-        self.assertIn("WINDMILL_ADMIN_PASSWORD", up_text)
+        compose_data = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))
+        sync_svc = compose_data["services"]["windmill_sync"]
+        sync_cmd = " ".join(str(c) for c in sync_svc.get("command") or [])
+        self.assertIn("wmill", sync_cmd)
+        self.assertIn("sync push", sync_cmd)
+        self.assertNotIn("--token", sync_cmd)
+        self.assertIn("remotes.ndjson", sync_cmd)
+        self.assertNotIn("bootstrap-sync.sh", COMPOSE_PATH.read_text(encoding="utf-8"))
+
+        wm_text = WINDMILL_SH.read_text(encoding="utf-8")
+        self.assertNotIn("changeme", wm_text)
+        self.assertNotIn("podman", wm_text.lower())
+        self.assertNotIn("WINDMILL_ENGINE", wm_text)
+        self.assertNotIn("--engine", wm_text)
+        self.assertNotIn('"username"', wm_text)
+        self.assertIn("WINDMILL_ADMIN_PASSWORD", wm_text)
+        self.assertIn("set_password_of/admin%40windmill.dev", wm_text)
 
     def test_zero_comments_in_shell_and_python_files(self):
         sh_files = sorted(WINDMILL_DIR.rglob("*.sh"))
-        self.assertEqual(len(sh_files), 6)
+        self.assertEqual(len(sh_files), 3)
         for path in sh_files:
             text = path.read_text(encoding="utf-8")
             self.assertEqual(find_hash_comments(text, allow_shebang=True), [], f"comment in {path}")
@@ -574,337 +608,373 @@ class WindmillOpsStackTests(unittest.TestCase):
             self.assertEqual(find_hash_comments(text), [], f"comment in {path}")
             self.assertEqual(find_python_docstrings(path), [], f"docstring in {path}")
 
-    def test_up_sh_validate_only_ttl_port_bws_and_secret_env_guard(self):
-        with tempfile.TemporaryDirectory() as xdg_tmp:
-            xdg_dir = Path(xdg_tmp) / "xdg-runtime"
-            base_env = {
-                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                "HOME": "/tmp",
-                "XDG_RUNTIME_DIR": str(xdg_dir),
-            }
+    def test_windmill_sh_line_budget_docker_only_and_missing_docker_guard(self):
+        lines = WINDMILL_SH.read_text(encoding="utf-8").splitlines()
+        self.assertLessEqual(len(lines), 70, f"windmill.sh has {len(lines)} lines (max 70)")
+        compose_defs = [l for l in lines if l.startswith("compose()")]
+        self.assertEqual(len(compose_defs), 1, "windmill.sh must define exactly one compose() helper")
 
-            ok_default = subprocess.run(
-                [str(UP_SH), "--validate-only"],
-                env={**base_env, "WINDMILL_ENV_FILE": "/nonexistent/.env"},
-                text=True,
-                capture_output=True,
-            )
-            self.assertEqual(ok_default.returncode, 0, ok_default.stderr)
-            self.assertIn("TTL_MINUTES=60\n", ok_default.stdout)
-            self.assertRegex(
-                ok_default.stdout, r"DEADLINE_UTC=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"
-            )
-            expected_default_state = xdg_dir / "nacfson-windmill"
-            self.assertIn(f"STATE_DIR={expected_default_state}\n", ok_default.stdout)
-            self.assertFalse(
-                expected_default_state.resolve().is_relative_to(REPO_ROOT.resolve()),
-                "default state_dir must live outside repository root",
-            )
-
-            no_xdg_env = {
-                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                "HOME": "/tmp",
-                "WINDMILL_ENV_FILE": "/nonexistent/.env",
-            }
-            ok_no_xdg = subprocess.run(
-                [str(UP_SH), "--validate-only"],
-                env=no_xdg_env,
-                text=True,
-                capture_output=True,
-            )
-            self.assertEqual(ok_no_xdg.returncode, 0, ok_no_xdg.stderr)
-            no_xdg_match = re.search(r"^STATE_DIR=(.+)$", ok_no_xdg.stdout, re.M)
-            self.assertIsNotNone(no_xdg_match, ok_no_xdg.stdout)
-            assert no_xdg_match is not None
-            no_xdg_state = Path(no_xdg_match.group(1)).resolve()
-            self.assertFalse(
-                no_xdg_state.is_relative_to(REPO_ROOT.resolve()),
-                "fallback state_dir without XDG_RUNTIME_DIR must live outside repository root",
-            )
-
-            load_default = subprocess.run(
-                [str(LOAD_TOKEN_SH), "--provider", "env"],
-                env={**base_env, "VAULT_TOKEN": "hvs.check-default-dir"},
-                text=True,
-                capture_output=True,
-            )
-            self.assertNotEqual(load_default.returncode, 0)
-            self.assertIn(
-                str(expected_default_state / "runtime.env"),
-                load_default.stderr,
-            )
-
-        base_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/tmp"}
-
-        ok_custom = subprocess.run(
-            [str(UP_SH), "--validate-only", "--ttl", "30", "--port", "18080", "--state-dir", "./rel-state"],
-            env={**base_env, "WINDMILL_ENV_FILE": "/nonexistent/.env"},
-            cwd=str(REPO_ROOT),
-            text=True,
-            capture_output=True,
-        )
-        self.assertEqual(ok_custom.returncode, 0, ok_custom.stderr)
-        self.assertIn("TTL_MINUTES=30\n", ok_custom.stdout)
-        self.assertIn("WINDMILL_URL=http://127.0.0.1:18080\n", ok_custom.stdout)
-        self.assertIn(f"STATE_DIR={REPO_ROOT / 'rel-state'}\n", ok_custom.stdout)
-
-        for bad_ttl in ("0", "-5", "abc", "241"):
-            res = subprocess.run(
-                [str(UP_SH), "--validate-only", "--ttl", bad_ttl],
-                env={**base_env, "WINDMILL_ENV_FILE": "/nonexistent/.env"},
-                text=True,
-                capture_output=True,
-            )
-            self.assertNotEqual(res.returncode, 0, f"expected failure for --ttl {bad_ttl}")
-
-        for bad_port in ("80", "70000", "abc"):
-            res = subprocess.run(
-                [str(UP_SH), "--validate-only", "--port", bad_port],
-                env={**base_env, "WINDMILL_ENV_FILE": "/nonexistent/.env"},
-                text=True,
-                capture_output=True,
-            )
-            self.assertNotEqual(res.returncode, 0, f"expected failure for --port {bad_port}")
-
-        bws_res = subprocess.run(
-            [str(UP_SH), "--validate-only", "--token-provider", "bws"],
-            env={**base_env, "WINDMILL_ENV_FILE": "/nonexistent/.env"},
-            text=True,
-            capture_output=True,
-        )
-        self.assertEqual(bws_res.returncode, 2)
-        self.assertIn("bws", bws_res.stderr)
-        self.assertIn("#215", bws_res.stderr)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            bad_env_file = Path(tmp) / ".env"
-            bad_env_file.write_text("VAULT_TOKEN=secret\n", encoding="utf-8")
-            env_res = subprocess.run(
-                [str(UP_SH), "--validate-only"],
-                env={**base_env, "WINDMILL_ENV_FILE": str(bad_env_file)},
-                text=True,
-                capture_output=True,
-            )
-            self.assertNotEqual(env_res.returncode, 0)
-            self.assertIn("VAULT_TOKEN", env_res.stderr)
-
-    def test_load_vault_token_seam_and_down_sh_idempotency(self):
-        bws_res = subprocess.run(
-            [str(LOAD_TOKEN_SH), "--provider", "bws"],
-            text=True,
-            capture_output=True,
-        )
-        self.assertEqual(bws_res.returncode, 2)
-        self.assertIn("bws", bws_res.stderr)
-        self.assertIn("#215", bws_res.stderr)
-
-        missing_env = subprocess.run(
-            [str(LOAD_TOKEN_SH), "--provider", "env"],
-            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
-            text=True,
-            capture_output=True,
-        )
-        self.assertNotEqual(missing_env.returncode, 0)
-
-        no_newline_prompt = subprocess.run(
-            [str(LOAD_TOKEN_SH), "--provider", "prompt", "--state-dir", "/nonexistent/state"],
-            input="hvs.no-newline-token",
-            text=True,
-            capture_output=True,
-        )
-        self.assertNotEqual(no_newline_prompt.returncode, 0)
-        self.assertIn("Stack state not found", no_newline_prompt.stderr)
-
-        empty_prompt = subprocess.run(
-            [str(LOAD_TOKEN_SH), "--provider", "prompt", "--state-dir", "/nonexistent/state"],
-            input="",
-            text=True,
-            capture_output=True,
-        )
-        self.assertNotEqual(empty_prompt.returncode, 0)
-        self.assertIn("Empty VAULT_TOKEN", empty_prompt.stderr)
+        other_lines = []
+        for line in lines:
+            if line.startswith("compose()"):
+                continue
+            cleaned = re.sub(r'"ERROR:[^"]*"|docker compose version|docker compose down', "", line)
+            self.assertNotIn("docker compose", cleaned, f"stray docker compose outside compose(): {line}")
+            other_lines.append(line)
+        outside = "\n".join(other_lines)
+        self.assertRegex(outside, r"\bcompose\s+(?:up|down|--profile)\b")
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            mock_bin = tmp_path / "bin"
-            mock_bin.mkdir()
-            docker_log = tmp_path / "docker.log"
-            mock_docker = mock_bin / "docker"
-            mock_docker.write_text(
-                "#!/usr/bin/env bash\n"
-                f'echo "$*" >> "{docker_log}"\n'
-                "exit 0\n",
-                encoding="utf-8",
-            )
-            mock_docker.chmod(stat.S_IRWXU)
-
             state_dir = tmp_path / "state"
             state_dir.mkdir()
-            (state_dir / "runtime.env").write_text(
-                "WINDMILL_DB_PASSWORD=ephemeral\nWINDMILL_SUPERADMIN_SECRET=\n",
-                encoding="utf-8",
-            )
+            runtime_env = state_dir / "runtime.env"
+            runtime_env.write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
 
-            env = {
-                "PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-                "HOME": str(tmp_path),
-            }
-            res1 = subprocess.run(
-                [str(DOWN_SH), "--state-dir", "state"],
-                env=env,
-                cwd=str(tmp_path),
+            no_docker_bin = tmp_path / "no_docker"
+            no_docker_bin.mkdir()
+            for tool in ("bash", "dirname", "realpath", "cat", "rm", "rmdir", "mkdir", "id", "printf", "pwd"):
+                resolved = shutil.which(tool)
+                if resolved:
+                    os.symlink(resolved, no_docker_bin / tool)
+
+            for subcmd in ("up", "down"):
+                res = subprocess.run(
+                    [str(WINDMILL_SH), subcmd, "--state-dir", str(state_dir)],
+                    env={"PATH": str(no_docker_bin), "HOME": str(tmp_path)},
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("docker compose plugin is required; see README", res.stderr)
+                self.assertTrue(runtime_env.is_file())
+
+            no_plugin_bin = tmp_path / "no_plugin"
+            no_plugin_bin.mkdir()
+            write_executable(
+                no_plugin_bin / "docker",
+                "#!/usr/bin/env bash\n"
+                'if [[ "${1:-}" == "compose" && "${2:-}" == "version" ]]; then exit 1; fi\n'
+                "exit 0\n",
+            )
+            res_no_plugin = subprocess.run(
+                [str(WINDMILL_SH), "up", "--state-dir", str(state_dir)],
+                env={"PATH": f"{no_plugin_bin}:{no_docker_bin}", "HOME": str(tmp_path)},
                 text=True,
                 capture_output=True,
             )
-            self.assertEqual(res1.returncode, 0, res1.stderr)
-            self.assertFalse(state_dir.exists())
+            self.assertNotEqual(res_no_plugin.returncode, 0)
+            self.assertIn("docker compose plugin is required; see README", res_no_plugin.stderr)
 
-            res2 = subprocess.run(
-                [str(DOWN_SH), "--state-dir", str(state_dir)],
-                env=env,
-                text=True,
-                capture_output=True,
-            )
-            self.assertEqual(res2.returncode, 0, res2.stderr)
-            logged = docker_log.read_text(encoding="utf-8")
-            self.assertIn("down -v --remove-orphans", logged)
+            for bad_sub in ([], ["bogus"]):
+                res_sub = subprocess.run(
+                    [str(WINDMILL_SH), *bad_sub],
+                    env={"PATH": f"{no_plugin_bin}:{no_docker_bin}", "HOME": str(tmp_path)},
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertNotEqual(res_sub.returncode, 0)
 
-    def test_up_sh_schedules_systemd_user_ttl_timer(self):
+    def test_windmill_sh_up_fresh_secrets_api_calls_clean_start_and_trap(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            mock_bin = tmp_path / "bin"
-            mock_bin.mkdir()
-            docker_log = tmp_path / "docker.log"
-            systemctl_log = tmp_path / "systemctl.log"
-            systemd_argv = tmp_path / "systemd_run.argv"
-            write_executable(
-                mock_bin / "docker",
-                "#!/usr/bin/env bash\n"
-                f'echo "$*" >> "{docker_log}"\n'
-                "exit 0\n",
-            )
-            write_executable(
-                mock_bin / "systemctl",
-                "#!/usr/bin/env bash\n"
-                f'echo "$*" >> "{systemctl_log}"\n'
-                "exit 0\n",
-            )
-            write_executable(
-                mock_bin / "systemd-run",
-                "#!/usr/bin/env bash\n"
-                f'printf "%s\\n" "$@" > "{systemd_argv}"\n'
-                "exit 0\n",
-            )
-            state_dir = tmp_path / "state"
             xdg_dir = tmp_path / "xdg"
-            docker_cfg = tmp_path / "docker-cfg"
-            env = {
-                "PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-                "HOME": str(tmp_path),
-                "DOCKER_HOST": f"unix://{xdg_dir}/podman/podman.sock",
-                "DOCKER_CONFIG": str(docker_cfg),
-                "DOCKER_CONTEXT": "rootless-podman",
-                "XDG_RUNTIME_DIR": str(xdg_dir),
-                "WINDMILL_ENV_FILE": str(tmp_path / "nonexistent.env"),
-            }
-            res = subprocess.run(
-                [str(UP_SH), "--ttl", "15", "--port", "18088", "--state-dir", str(state_dir)],
-                env=env,
-                text=True,
-                capture_output=True,
-            )
-            self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertIn("TEARDOWN_TIMER=systemd-user-timer (nacfson-windmill-ttl.timer)\n", res.stdout)
-            self.assertTrue(systemd_argv.is_file(), "systemd-run was not invoked")
-            argv = systemd_argv.read_text(encoding="utf-8").splitlines()
-            self.assertIn("--user", argv)
-            self.assertIn("--unit=nacfson-windmill-ttl", argv)
-            self.assertIn("--on-active=900s", argv)
-            self.assertIn(f"--setenv=PATH={env['PATH']}", argv)
-            self.assertIn(f"--setenv=DOCKER_HOST={env['DOCKER_HOST']}", argv)
-            self.assertIn(f"--setenv=DOCKER_CONFIG={docker_cfg}", argv)
-            self.assertIn("--setenv=DOCKER_CONTEXT=rootless-podman", argv)
-            self.assertIn(f"--setenv=XDG_RUNTIME_DIR={xdg_dir}", argv)
-            self.assertIn("--", argv)
-            cmd_after = argv[argv.index("--") + 1 :]
-            self.assertEqual(
-                cmd_after,
-                [str(DOWN_SH), "--reason", "ttl-expired", "--state-dir", str(state_dir.resolve())],
-            )
-            self.assertIn(
-                "--user stop nacfson-windmill-ttl.timer nacfson-windmill-ttl.service",
-                systemctl_log.read_text(encoding="utf-8"),
-            )
+            expected_default_state = xdg_dir / f"nacfson-windmill-{os.getuid()}"
+            runtime_file = expected_default_state / "runtime.env"
 
-    def test_up_sh_schedules_watchdog_fallback_when_systemd_unavailable(self):
+            with MockWindmillServer(expected_token_file=runtime_file) as server:
+                mock_bin = tmp_path / "bin"
+                mock_bin.mkdir()
+                docker_log = tmp_path / "docker.log"
+                env_dump = tmp_path / "compose_env.log"
+                write_executable(
+                    mock_bin / "docker",
+                    "#!/usr/bin/env bash\n"
+                    f'if [[ " $* " == *" up "* ]]; then env > "{env_dump}"; fi\n'
+                    f'echo "$*" >> "{docker_log}"\n'
+                    'if [[ "${MOCK_FAIL_UP:-0}" == "1" && " $* " == *" up "* ]]; then exit 33; fi\n'
+                    'if [[ "${MOCK_SLEEP_UP:-0}" == "1" && " $* " == *" up "* ]]; then\n'
+                    f'  touch "{tmp_path / "in_up"}"\n'
+                    "  exec sleep 0.5\n"
+                    "fi\n"
+                    "exit 0\n",
+                )
+                write_executable(mock_bin / "systemctl", "#!/usr/bin/env bash\nexit 0\n")
+                write_executable(mock_bin / "systemd-run", "#!/usr/bin/env bash\nexit 0\n")
+
+                base_env = {
+                    "PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": str(tmp_path),
+                    "XDG_RUNTIME_DIR": str(xdg_dir),
+                }
+
+                help_res = subprocess.run([str(WINDMILL_SH), "--help"], env=base_env, text=True, capture_output=True)
+                self.assertEqual(help_res.returncode, 0, help_res.stderr)
+                for flag in ("--ttl", "--port", "--vault-addr", "--state-dir", "--reason"):
+                    self.assertIn(flag, help_res.stdout)
+
+                run1 = subprocess.run(
+                    [str(WINDMILL_SH), "up", "--port", str(server.port)],
+                    env={
+                        **base_env,
+                        "VAULT_TOKEN": "hvs.run1-secret-tok",
+                        "VAULT_ADDR": "http://127.0.0.1:9999",
+                        "WINDMILL_PORT": "19999",
+                        "WINDMILL_DB_PASSWORD": "stale-caller-secret",
+                    },
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(run1.returncode, 0, run1.stderr)
+                self.assertFalse(expected_default_state.resolve().is_relative_to(REPO_ROOT.resolve()))
+                self.assertEqual(stat.S_IMODE(expected_default_state.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(runtime_file.stat().st_mode), 0o600)
+                self.assertIn(f"WINDMILL_URL=http://127.0.0.1:{server.port}\n", run1.stdout)
+                self.assertIn("WINDMILL_LOGIN_EMAIL=admin@windmill.dev\n", run1.stdout)
+                self.assertIn(f"WINDMILL_ADMIN_PASSWORD_FILE={runtime_file}\n", run1.stdout)
+
+                dumped_env = env_dump.read_text(encoding="utf-8")
+                for scrubbed in ("VAULT_TOKEN=", "VAULT_ADDR=", "WINDMILL_PORT=", "WINDMILL_DB_PASSWORD="):
+                    self.assertNotIn(scrubbed, dumped_env)
+
+                secrets1 = dict(l.split("=", 1) for l in runtime_file.read_text(encoding="utf-8").splitlines() if "=" in l)
+                for key in ("WINDMILL_DB_PASSWORD", "WINDMILL_SUPERADMIN_SECRET", "WINDMILL_ADMIN_PASSWORD"):
+                    self.assertRegex(secrets1[key], r"^[0-9a-f]{64}$")
+                    self.assertNotIn(secrets1[key], run1.stdout)
+                    self.assertNotIn(secrets1[key], run1.stderr)
+                self.assertNotIn("hvs.run1-secret-tok", run1.stdout)
+                self.assertNotIn("hvs.run1-secret-tok", run1.stderr)
+
+                self.assertEqual(
+                    [(r["method"], r["path"]) for r in server.requests],
+                    [
+                        ("GET", "/api/version"),
+                        ("POST", "/api/workspaces/create"),
+                        ("POST", "/api/w/ops/workspaces/add_user"),
+                        ("POST", "/api/users/set_password_of/admin%40windmill.dev"),
+                        ("POST", "/api/w/ops/variables/create"),
+                        ("POST", "/api/w/ops/variables/create"),
+                    ],
+                )
+                self.assertEqual(server.variables["f/vault/vault_addr"]["value"], "http://127.0.0.1:9999")
+                self.assertIs(server.variables["f/vault/vault_addr"]["is_secret"], False)
+                self.assertEqual(server.variables["f/vault/vault_token"]["value"], "hvs.run1-secret-tok")
+                self.assertIs(server.variables["f/vault/vault_token"]["is_secret"], True)
+
+                docker_log.unlink()
+                server.requests.clear()
+                server.variables.clear()
+                run2 = subprocess.run(
+                    [str(WINDMILL_SH), "up", "--port", str(server.port), "--vault-addr", "http://host.docker.internal:8200"],
+                    env=base_env,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(run2.returncode, 0, run2.stderr)
+                docker_calls2 = docker_log.read_text(encoding="utf-8")
+                self.assertIn("down -v --remove-orphans", docker_calls2)
+                self.assertIn("up -d --build --wait", docker_calls2)
+                self.assertIn("--profile sync run --rm --no-deps -T windmill_sync", docker_calls2)
+                self.assertLess(docker_calls2.index("down -v --remove-orphans"), docker_calls2.index("up -d --build --wait"))
+                secrets2 = dict(l.split("=", 1) for l in runtime_file.read_text(encoding="utf-8").splitlines() if "=" in l)
+                for key in ("WINDMILL_DB_PASSWORD", "WINDMILL_SUPERADMIN_SECRET", "WINDMILL_ADMIN_PASSWORD"):
+                    self.assertRegex(secrets2[key], r"^[0-9a-f]{64}$")
+                    self.assertNotEqual(secrets1[key], secrets2[key])
+                self.assertEqual(set(server.variables.keys()), {"f/vault/vault_addr"})
+
+                subprocess.run([str(WINDMILL_SH), "down"], env=base_env, check=True, text=True, capture_output=True)
+                self.assertFalse(expected_default_state.exists())
+
+                fail_state = tmp_path / "fail_state"
+                fail_res = subprocess.run(
+                    [str(WINDMILL_SH), "up", "--state-dir", str(fail_state)],
+                    env={**base_env, "MOCK_FAIL_UP": "1"},
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertNotEqual(fail_res.returncode, 0)
+                self.assertIn("startup failed", fail_res.stderr)
+                self.assertFalse(fail_state.exists())
+
+                sig_state = tmp_path / "state_sig"
+                proc = subprocess.Popen(
+                    [str(WINDMILL_SH), "up", "--state-dir", str(sig_state)],
+                    env={**base_env, "MOCK_SLEEP_UP": "1"},
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                try:
+                    deadline = time.monotonic() + 5.0
+                    while time.monotonic() < deadline and not (tmp_path / "in_up").exists():
+                        time.sleep(0.05)
+                    self.assertTrue((tmp_path / "in_up").exists())
+                    proc.send_signal(signal.SIGTERM)
+                    sig_out, sig_err = proc.communicate(timeout=10)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=3)
+                self.assertNotEqual(proc.returncode, 0, f"SIGTERM must exit non-zero (stdout={sig_out}, stderr={sig_err})")
+                self.assertIn("startup failed", sig_err)
+                self.assertFalse(sig_state.exists())
+
+                for bad_ttl in ("0", "-5", "abc", "241"):
+                    res = subprocess.run([str(WINDMILL_SH), "up", "--ttl", bad_ttl], env=base_env, text=True, capture_output=True)
+                    self.assertNotEqual(res.returncode, 0, f"expected failure for --ttl {bad_ttl}")
+                for bad_port in ("80", "70000", "abc"):
+                    res = subprocess.run([str(WINDMILL_SH), "up", "--port", bad_port], env=base_env, text=True, capture_output=True)
+                    self.assertNotEqual(res.returncode, 0, f"expected failure for --port {bad_port}")
+                bad_opt = subprocess.run([str(WINDMILL_SH), "up", "--bogus"], env=base_env, text=True, capture_output=True)
+                self.assertNotEqual(bad_opt.returncode, 0)
+
+    def test_windmill_sh_ttl_timer_and_watchdog_lifecycle(self):
         real_sleep = shutil.which("sleep")
         self.assertIsNotNone(real_sleep)
+        assert real_sleep is not None
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            mock_bin = tmp_path / "bin"
-            mock_bin.mkdir()
-            docker_log = tmp_path / "docker.log"
-            sleep_log = tmp_path / "sleep.log"
             state_dir = tmp_path / "state"
-            write_executable(
-                mock_bin / "docker",
-                "#!/usr/bin/env bash\n"
-                f'echo "$*" >> "{docker_log}"\n'
-                "exit 0\n",
-            )
-            write_executable(
-                mock_bin / "systemctl",
-                "#!/usr/bin/env bash\n"
-                "exit 1\n",
-            )
-            write_executable(
-                mock_bin / "sleep",
-                "#!/usr/bin/env bash\n"
-                f'echo "$1" >> "{sleep_log}"\n'
-                f'for _ in $(seq 1 100); do [ -f "{state_dir}/watchdog.pid" ] && break; "{real_sleep}" 0.02; done\n'
-                "exit 0\n",
-            )
-            env = {
-                "PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-                "HOME": str(tmp_path),
-                "WINDMILL_ENV_FILE": str(tmp_path / "nonexistent.env"),
-            }
-            watchdog_pid = None
-            try:
+            runtime_file = state_dir / "runtime.env"
+            with MockWindmillServer(expected_token_file=runtime_file) as server:
+                mock_bin = tmp_path / "bin"
+                mock_bin.mkdir()
+                docker_log = tmp_path / "docker.log"
+                systemctl_log = tmp_path / "systemctl.log"
+                systemd_argv = tmp_path / "systemd_run.argv"
+                write_executable(
+                    mock_bin / "docker",
+                    "#!/usr/bin/env bash\n"
+                    f'echo "$*" >> "{docker_log}"\n'
+                    "exit 0\n",
+                )
+                write_executable(
+                    mock_bin / "systemctl",
+                    "#!/usr/bin/env bash\n"
+                    f'echo "$*" >> "{systemctl_log}"\n'
+                    "exit 0\n",
+                )
+                write_executable(
+                    mock_bin / "systemd-run",
+                    "#!/usr/bin/env bash\n"
+                    f'printf "%s\\n" "$@" > "{systemd_argv}"\n'
+                    "exit 0\n",
+                )
+                xdg_dir = tmp_path / "xdg"
+                docker_cfg = tmp_path / "docker-cfg"
+                env = {
+                    "PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": str(tmp_path),
+                    "DOCKER_HOST": f"unix://{xdg_dir}/docker.sock",
+                    "DOCKER_CONFIG": str(docker_cfg),
+                    "DOCKER_CONTEXT": "default",
+                    "XDG_RUNTIME_DIR": str(xdg_dir),
+                }
                 res = subprocess.run(
-                    [str(UP_SH), "--ttl", "15", "--port", "18089", "--state-dir", str(state_dir)],
+                    [str(WINDMILL_SH), "up", "--ttl", "15", "--port", str(server.port), "--state-dir", str(state_dir)],
                     env=env,
                     text=True,
                     capture_output=True,
                 )
                 self.assertEqual(res.returncode, 0, res.stderr)
-                match = re.search(r"TEARDOWN_TIMER=detached-watchdog \(pid=(\d+)\)", res.stdout)
-                self.assertIsNotNone(match, res.stdout)
-                assert match is not None
-                watchdog_pid = int(match.group(1))
-                self.assertGreater(watchdog_pid, 1, "watchdog pid must be a real process")
+                self.assertIn("TEARDOWN_TIMER=systemd-user-timer (nacfson-windmill-ttl.timer)\n", res.stdout)
+                argv = systemd_argv.read_text(encoding="utf-8").splitlines()
+                self.assertIn("--user", argv)
+                self.assertIn("--unit=nacfson-windmill-ttl", argv)
+                self.assertIn("--on-active=15m", argv)
+                self.assertIn(f"--setenv=PATH={env['PATH']}", argv)
+                self.assertIn(f"--setenv=DOCKER_HOST={env['DOCKER_HOST']}", argv)
+                self.assertIn(f"--setenv=DOCKER_CONFIG={docker_cfg}", argv)
+                self.assertIn("--setenv=DOCKER_CONTEXT=default", argv)
+                self.assertIn(f"--setenv=XDG_RUNTIME_DIR={xdg_dir}", argv)
+                cmd_after = argv[argv.index("--") + 1 :]
+                self.assertEqual(
+                    cmd_after,
+                    [str(WINDMILL_SH), "down", "--reason", "ttl-expired", "--state-dir", str(state_dir.resolve())],
+                )
 
-                deadline = time.monotonic() + 5.0
-                while time.monotonic() < deadline:
-                    if (
-                        sleep_log.is_file()
-                        and docker_log.is_file()
-                        and "down -v --remove-orphans" in docker_log.read_text(encoding="utf-8")
-                        and not state_dir.exists()
-                    ):
-                        break
-                    time.sleep(0.05)
+                systemctl_log.unlink()
+                res_manual = subprocess.run([str(WINDMILL_SH), "down", "--state-dir", str(state_dir)], env=env, text=True, capture_output=True)
+                self.assertEqual(res_manual.returncode, 0, res_manual.stderr)
+                manual_calls = systemctl_log.read_text(encoding="utf-8").splitlines()
+                self.assertIn("--user stop nacfson-windmill-ttl.timer", manual_calls)
+                self.assertIn("--user stop nacfson-windmill-ttl.service", manual_calls)
+                self.assertIn("--user reset-failed nacfson-windmill-ttl.timer nacfson-windmill-ttl.service", manual_calls)
 
-                self.assertTrue(sleep_log.is_file(), "watchdog sleep did not execute")
-                self.assertEqual(sleep_log.read_text(encoding="utf-8").splitlines()[-1], "900")
-                self.assertIn("down -v --remove-orphans", docker_log.read_text(encoding="utf-8"))
-                self.assertFalse(state_dir.exists(), "watchdog did not clean up state_dir via down.sh")
-            finally:
-                if watchdog_pid is not None and watchdog_pid > 1:
+                systemctl_log.unlink()
+                state_ttl = tmp_path / "state_ttl"
+                state_ttl.mkdir()
+                (state_ttl / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
+                res_ttl = subprocess.run(
+                    [str(WINDMILL_SH), "down", "--reason", "ttl-expired", "--state-dir", str(state_ttl)],
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(res_ttl.returncode, 0, res_ttl.stderr)
+                ttl_calls = systemctl_log.read_text(encoding="utf-8").splitlines()
+                self.assertIn("--user stop nacfson-windmill-ttl.timer", ttl_calls)
+                self.assertNotIn("--user stop nacfson-windmill-ttl.service", ttl_calls)
+
+                sleep_log = tmp_path / "sleep.log"
+                watchdog_env_dump = tmp_path / "watchdog_env.log"
+                state_wd = tmp_path / "state_wd"
+                runtime_wd = state_wd / "runtime.env"
+                with MockWindmillServer(expected_token_file=runtime_wd) as wd_server:
+                    write_executable(mock_bin / "systemctl", "#!/usr/bin/env bash\nexit 1\n")
+                    write_executable(
+                        mock_bin / "sleep",
+                        "#!/usr/bin/env bash\n"
+                        f'echo "$1" >> "{sleep_log}"\n'
+                        f'env > "{watchdog_env_dump}"\n'
+                        f'for _ in $(seq 1 100); do [ -f "{state_wd}/watchdog.pid" ] && break; "{real_sleep}" 0.02; done\n'
+                        "exit 0\n",
+                    )
+                    watchdog_pid = None
                     try:
-                        os.kill(watchdog_pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
+                        res_wd = subprocess.run(
+                            [str(WINDMILL_SH), "up", "--ttl", "15", "--port", str(wd_server.port), "--state-dir", str(state_wd)],
+                            env={"PATH": env["PATH"], "HOME": str(tmp_path), "VAULT_TOKEN": "hvs.wd-secret"},
+                            text=True,
+                            capture_output=True,
+                        )
+                        self.assertEqual(res_wd.returncode, 0, res_wd.stderr)
+                        match = re.search(r"TEARDOWN_TIMER=detached-watchdog \(pid=(\d+)\)", res_wd.stdout)
+                        self.assertIsNotNone(match, res_wd.stdout)
+                        assert match is not None
+                        watchdog_pid = int(match.group(1))
+                        deadline = time.monotonic() + 5.0
+                        while time.monotonic() < deadline and (not watchdog_env_dump.is_file() or state_wd.exists()):
+                            time.sleep(0.05)
+                        self.assertEqual(sleep_log.read_text(encoding="utf-8").splitlines()[-1], "900")
+                        self.assertNotIn("VAULT_TOKEN=", watchdog_env_dump.read_text(encoding="utf-8"))
+                        self.assertFalse(state_wd.exists())
+                    finally:
+                        if watchdog_pid is not None and watchdog_pid > 1:
+                            try:
+                                os.kill(watchdog_pid, signal.SIGTERM)
+                            except ProcessLookupError:
+                                pass
+
+                state_live_wd = tmp_path / "state_live_wd"
+                state_live_wd.mkdir()
+                (state_live_wd / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
+                watchdog = subprocess.Popen([real_sleep, "60"])
+                try:
+                    (state_live_wd / "watchdog.pid").write_text(f"{watchdog.pid}\n", encoding="utf-8")
+                    res_kill = subprocess.run(
+                        [str(WINDMILL_SH), "down", "--state-dir", str(state_live_wd)],
+                        env={"PATH": env["PATH"], "HOME": str(tmp_path)},
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(res_kill.returncode, 0, res_kill.stderr)
+                    self.assertFalse(state_live_wd.exists())
+                    watchdog.wait(timeout=1.5)
+                finally:
+                    if watchdog.poll() is None:
+                        watchdog.kill()
+                        watchdog.wait(timeout=3)
 
     def test_run_tf_apply_rejects_plan_sha256_mismatch_without_applying(self):
         plan_bytes = b"terraform-plan-bytes-v1\n"
@@ -1128,10 +1198,23 @@ class WindmillOpsStackTests(unittest.TestCase):
         for line in arch_doc.splitlines():
             if "vault-terraform" in line:
                 self.assertIsNone(re.search(r"least[- ]privilege", line, re.I), line)
-        for ee_ref in ("resume_form", "user_auth_required", "approval_gate"):
-            self.assertNotIn(ee_ref, windmill_readme)
+        for obsolete in (
+            "resume_form",
+            "user_auth_required",
+            "approval_gate",
+            "up.sh",
+            "down.sh",
+            "load-vault-token.sh",
+            "bootstrap-sync.sh",
+            "podman",
+            "WINDMILL_ENGINE",
+            "--engine",
+        ):
+            self.assertNotIn(obsolete, windmill_readme)
+        self.assertIn("windmill.sh up", windmill_readme)
+        self.assertIn("windmill.sh down", windmill_readme)
 
-    def test_down_sh_refuses_to_delete_state_when_compose_teardown_fails(self):
+    def test_windmill_sh_down_strict_teardown_and_state_dir_guards(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             mock_bin = tmp_path / "bin"
@@ -1139,6 +1222,7 @@ class WindmillOpsStackTests(unittest.TestCase):
             write_executable(
                 mock_bin / "docker",
                 "#!/usr/bin/env bash\n"
+                'if [[ "${1:-}" == "compose" && "${2:-}" == "version" ]]; then exit 0; fi\n'
                 'echo "simulated compose failure" >&2\n'
                 "exit 42\n",
             )
@@ -1148,7 +1232,7 @@ class WindmillOpsStackTests(unittest.TestCase):
             runtime_env.write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
 
             res_fail = subprocess.run(
-                [str(DOWN_SH), "--state-dir", str(state_dir)],
+                [str(WINDMILL_SH), "down", "--state-dir", str(state_dir)],
                 env={"PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
                 text=True,
                 capture_output=True,
@@ -1156,104 +1240,43 @@ class WindmillOpsStackTests(unittest.TestCase):
             self.assertNotEqual(res_fail.returncode, 0)
             self.assertNotIn("torn down", res_fail.stdout)
             self.assertIn("preserving", res_fail.stderr)
-            self.assertTrue(state_dir.is_dir(), "state_dir must be preserved when compose down fails")
-            self.assertTrue(runtime_env.is_file(), "runtime.env must be preserved when compose down fails")
-
-            no_docker_bin = tmp_path / "no_docker_bin"
-            no_docker_bin.mkdir()
-            for tool in ("bash", "dirname", "basename", "cat", "rm", "mkdir", "id", "env", "printf", "pwd", "kill"):
-                resolved = shutil.which(tool)
-                if resolved:
-                    os.symlink(resolved, no_docker_bin / tool)
-
-            res_missing = subprocess.run(
-                [str(DOWN_SH), "--state-dir", str(state_dir)],
-                env={"PATH": str(no_docker_bin), "HOME": str(tmp_path)},
-                text=True,
-                capture_output=True,
-            )
-            self.assertNotEqual(res_missing.returncode, 0)
-            self.assertNotIn("torn down", res_missing.stdout)
-            self.assertIn("docker", res_missing.stderr)
-            self.assertTrue(state_dir.is_dir(), "state_dir must be preserved when docker is missing from PATH")
-            self.assertTrue(runtime_env.is_file(), "runtime.env must be preserved when docker is missing from PATH")
+            self.assertTrue(state_dir.is_dir())
+            self.assertTrue(runtime_env.is_file())
 
             ok_bin = tmp_path / "ok_bin"
             ok_bin.mkdir()
+            docker_log = tmp_path / "ok_docker.log"
             write_executable(
                 ok_bin / "docker",
-                "#!/usr/bin/env bash\nexit 0\n",
+                "#!/usr/bin/env bash\n"
+                f'echo "$*" >> "{docker_log}"\n'
+                "exit 0\n",
             )
             for bad_state in ("", "/", "//", "//.", "//..", "///", "/.", "/..", "/tmp", "/tmp/..", "/nonexistent/.."):
-                bad_res = subprocess.run(
-                    [str(DOWN_SH), "--state-dir", bad_state],
-                    env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
-                    cwd=str(state_dir),
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertNotEqual(bad_res.returncode, 0, f"expected failure for down.sh --state-dir {bad_state!r}")
-                self.assertTrue(runtime_env.is_file(), f"--state-dir {bad_state!r} must not delete cwd")
+                for subcmd in ("down", "up"):
+                    bad_res = subprocess.run(
+                        [str(WINDMILL_SH), subcmd, "--state-dir", bad_state],
+                        env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
+                        cwd=str(state_dir),
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertNotEqual(bad_res.returncode, 0, f"expected failure for {subcmd} --state-dir {bad_state!r}")
+                    self.assertTrue(runtime_env.is_file())
 
-                env_bad = subprocess.run(
-                    [str(DOWN_SH)],
-                    env={
-                        "PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-                        "HOME": str(tmp_path),
-                        "WINDMILL_STATE_DIR": bad_state,
-                    },
-                    cwd=str(state_dir),
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertNotEqual(env_bad.returncode, 0, f"expected failure for down.sh WINDMILL_STATE_DIR={bad_state!r}")
-                self.assertTrue(runtime_env.is_file(), f"WINDMILL_STATE_DIR={bad_state!r} must not delete cwd")
-
-                up_bad = subprocess.run(
-                    [str(UP_SH), "--validate-only", "--state-dir", bad_state],
-                    env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path), "WINDMILL_ENV_FILE": "/nonexistent/.env"},
-                    cwd=str(state_dir),
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertNotEqual(up_bad.returncode, 0, f"expected failure for up.sh --state-dir {bad_state!r}")
-
-                up_env_bad = subprocess.run(
-                    [str(UP_SH), "--validate-only"],
-                    env={
-                        "PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-                        "HOME": str(tmp_path),
-                        "WINDMILL_ENV_FILE": "/nonexistent/.env",
-                        "WINDMILL_STATE_DIR": bad_state,
-                    },
-                    cwd=str(state_dir),
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertNotEqual(up_env_bad.returncode, 0, f"expected failure for up.sh WINDMILL_STATE_DIR={bad_state!r}")
-
-                load_bad = subprocess.run(
-                    [str(LOAD_TOKEN_SH), "--provider", "env", "--state-dir", bad_state],
-                    env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path), "VAULT_TOKEN": "hvs.test"},
-                    cwd=str(state_dir),
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertNotEqual(load_bad.returncode, 0, f"expected failure for load-vault-token.sh --state-dir {bad_state!r}")
-
-                load_env_bad = subprocess.run(
-                    [str(LOAD_TOKEN_SH), "--provider", "env"],
-                    env={
-                        "PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-                        "HOME": str(tmp_path),
-                        "VAULT_TOKEN": "hvs.test",
-                        "WINDMILL_STATE_DIR": bad_state,
-                    },
-                    cwd=str(state_dir),
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertNotEqual(load_env_bad.returncode, 0, f"expected failure for load-vault-token.sh WINDMILL_STATE_DIR={bad_state!r}")
+                    env_bad = subprocess.run(
+                        [str(WINDMILL_SH), subcmd],
+                        env={
+                            "PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                            "HOME": str(tmp_path),
+                            "WINDMILL_STATE_DIR": bad_state,
+                        },
+                        cwd=str(state_dir),
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertNotEqual(env_bad.returncode, 0, f"expected failure for {subcmd} WINDMILL_STATE_DIR={bad_state!r}")
+                    self.assertTrue(runtime_env.is_file())
 
             symlink_target = tmp_path / "victim_dir"
             symlink_target.mkdir()
@@ -1262,38 +1285,34 @@ class WindmillOpsStackTests(unittest.TestCase):
             (symlink_target / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
             symlink_state = tmp_path / "symlink_state"
             os.symlink(symlink_target, symlink_state)
-            for sym_arg in (
-                str(symlink_state),
-                f"{symlink_state}//",
-                f"{symlink_state}/.",
-                f"{symlink_state}/sub/..",
-            ):
-                for script in (DOWN_SH, UP_SH, LOAD_TOKEN_SH):
-                    args = ["--validate-only", "--state-dir", sym_arg] if script == UP_SH else ["--state-dir", sym_arg]
-                    if script == LOAD_TOKEN_SH:
-                        args = ["--provider", "env", "--state-dir", sym_arg]
+            for sym_arg in (str(symlink_state), f"{symlink_state}//", f"{symlink_state}/.", f"{symlink_state}/sub/.."):
+                for subcmd in ("down", "up"):
                     sym_res = subprocess.run(
-                        [str(script), *args],
-                        env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path), "VAULT_TOKEN": "hvs.test", "WINDMILL_ENV_FILE": "/nonexistent/.env"},
+                        [str(WINDMILL_SH), subcmd, "--state-dir", sym_arg],
+                        env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
                         text=True,
                         capture_output=True,
                     )
-                    self.assertNotEqual(sym_res.returncode, 0, f"symlink state_dir {sym_arg!r} must fail in {script.name}")
+                    self.assertNotEqual(sym_res.returncode, 0, f"symlink state_dir {sym_arg!r} must fail in {subcmd}")
             self.assertTrue((symlink_target / "keep.txt").is_file())
             self.assertTrue((symlink_target / "runtime.env").is_file())
+
+            sym_parent = tmp_path / "sym_windmill_dir"
+            os.symlink(WINDMILL_DIR, sym_parent)
+            res_sym_script_dir = subprocess.run(
+                [str(sym_parent / "windmill.sh"), "down", "--state-dir", str(WINDMILL_DIR)],
+                env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(res_sym_script_dir.returncode, 0)
+            self.assertIn("Invalid state_dir", res_sym_script_dir.stderr)
 
             sym_env_state = tmp_path / "sym_env_state"
             sym_env_state.mkdir()
             os.symlink(symlink_target / "runtime.env", sym_env_state / "runtime.env")
-            load_sym_env = subprocess.run(
-                [str(LOAD_TOKEN_SH), "--provider", "env", "--state-dir", str(sym_env_state)],
-                env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path), "VAULT_TOKEN": "hvs.test"},
-                text=True,
-                capture_output=True,
-            )
-            self.assertNotEqual(load_sym_env.returncode, 0)
             down_sym_env = subprocess.run(
-                [str(DOWN_SH), "--state-dir", str(sym_env_state)],
+                [str(WINDMILL_SH), "down", "--state-dir", str(sym_env_state)],
                 env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
                 text=True,
                 capture_output=True,
@@ -1306,7 +1325,7 @@ class WindmillOpsStackTests(unittest.TestCase):
             (extra_dir / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
             (extra_dir / "unrelated-user-file.txt").write_text("keep\n", encoding="utf-8")
             partial_down = subprocess.run(
-                [str(DOWN_SH), "--state-dir", str(extra_dir)],
+                [str(WINDMILL_SH), "down", "--state-dir", str(extra_dir)],
                 env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
                 text=True,
                 capture_output=True,
@@ -1315,236 +1334,14 @@ class WindmillOpsStackTests(unittest.TestCase):
             self.assertFalse((extra_dir / "runtime.env").exists())
             self.assertTrue((extra_dir / "unrelated-user-file.txt").is_file())
 
-    def test_down_sh_cancels_systemd_user_ttl_timer_and_service(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            mock_bin = tmp_path / "bin"
-            mock_bin.mkdir()
-            docker_log = tmp_path / "docker.log"
-            systemctl_log = tmp_path / "systemctl.log"
-            write_executable(
-                mock_bin / "docker",
-                "#!/usr/bin/env bash\n"
-                f'echo "$*" >> "{docker_log}"\n'
-                "exit 0\n",
-            )
-            write_executable(
-                mock_bin / "systemctl",
-                "#!/usr/bin/env bash\n"
-                f'echo "$*" >> "{systemctl_log}"\n'
-                "exit 0\n",
-            )
-            env = {
-                "PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-                "HOME": str(tmp_path),
-            }
-
-            state_manual = tmp_path / "state_manual"
-            state_manual.mkdir()
-            (state_manual / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
-            res_manual = subprocess.run(
-                [str(DOWN_SH), "--state-dir", str(state_manual)],
-                env=env,
+            idem_down = subprocess.run(
+                [str(WINDMILL_SH), "down", "--state-dir", str(tmp_path / "nonexistent_state")],
+                env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
                 text=True,
                 capture_output=True,
             )
-            self.assertEqual(res_manual.returncode, 0, res_manual.stderr)
-            self.assertFalse(state_manual.exists())
-            self.assertTrue(systemctl_log.is_file(), "systemctl was not called to cancel TTL timer")
-            manual_calls = systemctl_log.read_text(encoding="utf-8").splitlines()
-            self.assertIn("--user stop nacfson-windmill-ttl.timer", manual_calls)
-            self.assertIn("--user stop nacfson-windmill-ttl.service", manual_calls)
-            self.assertIn(
-                "--user reset-failed nacfson-windmill-ttl.timer nacfson-windmill-ttl.service",
-                manual_calls,
-            )
-
-            systemctl_log.unlink()
-            state_ttl = tmp_path / "state_ttl"
-            state_ttl.mkdir()
-            (state_ttl / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
-            res_ttl = subprocess.run(
-                [str(DOWN_SH), "--reason", "ttl-expired", "--state-dir", str(state_ttl)],
-                env=env,
-                text=True,
-                capture_output=True,
-            )
-            self.assertEqual(res_ttl.returncode, 0, res_ttl.stderr)
-            self.assertFalse(state_ttl.exists())
-            self.assertTrue(systemctl_log.is_file(), "systemctl was not called to cancel TTL timer")
-            ttl_calls = systemctl_log.read_text(encoding="utf-8").splitlines()
-            self.assertIn("--user stop nacfson-windmill-ttl.timer", ttl_calls)
-            self.assertNotIn("--user stop nacfson-windmill-ttl.service", ttl_calls)
-            self.assertIn(
-                "--user reset-failed nacfson-windmill-ttl.timer nacfson-windmill-ttl.service",
-                ttl_calls,
-            )
-
-    def test_down_sh_terminates_live_watchdog_pid(self):
-        real_sleep = shutil.which("sleep")
-        self.assertIsNotNone(real_sleep)
-        assert real_sleep is not None
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            mock_bin = tmp_path / "bin"
-            mock_bin.mkdir()
-            write_executable(
-                mock_bin / "docker",
-                "#!/usr/bin/env bash\n"
-                "exit 0\n",
-            )
-            write_executable(
-                mock_bin / "systemctl",
-                "#!/usr/bin/env bash\n"
-                "exit 1\n",
-            )
-            state_dir = tmp_path / "state"
-            state_dir.mkdir()
-            (state_dir / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
-
-            watchdog = subprocess.Popen([real_sleep, "60"])
-            try:
-                (state_dir / "watchdog.pid").write_text(f"{watchdog.pid}\n", encoding="utf-8")
-                res = subprocess.run(
-                    [str(DOWN_SH), "--state-dir", str(state_dir)],
-                    env={
-                        "PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-                        "HOME": str(tmp_path),
-                    },
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertEqual(res.returncode, 0, res.stderr)
-                self.assertFalse(state_dir.exists())
-                try:
-                    watchdog.wait(timeout=1.5)
-                except subprocess.TimeoutExpired:
-                    self.fail("down.sh did not terminate live watchdog process")
-            finally:
-                if watchdog.poll() is None:
-                    watchdog.kill()
-                    watchdog.wait(timeout=3)
-
-    def test_load_vault_token_upserts_only_single_secret_variable(self):
-        with MockWindmillServer(expected_token="superadmin-secret-xyz") as server:
-            with tempfile.TemporaryDirectory() as tmp:
-                tmp_path = Path(tmp)
-                state_dir = tmp_path / "state"
-                state_dir.mkdir()
-                runtime_env = state_dir / "runtime.env"
-                runtime_env.write_text(
-                    f"WINDMILL_PORT={server.port}\n"
-                    "WINDMILL_WORKSPACE=ops\n"
-                    "WINDMILL_SUPERADMIN_SECRET=superadmin-secret-xyz\n",
-                    encoding="utf-8",
-                )
-                base_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path)}
-
-                res_create = subprocess.run(
-                    [str(LOAD_TOKEN_SH), "--provider", "env", "--state-dir", str(state_dir)],
-                    env={**base_env, "VAULT_TOKEN": "hvs.first-secret-111"},
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertEqual(res_create.returncode, 0, res_create.stderr)
-                self.assertNotIn("hvs.first-secret-111", res_create.stdout)
-                self.assertNotIn("hvs.first-secret-111", res_create.stderr)
-                self.assertNotIn("hvs.first-secret-111", runtime_env.read_text(encoding="utf-8"))
-                self.assertEqual(set(server.variables.keys()), {"f/vault/vault_token"})
-                self.assertEqual(
-                    server.variables["f/vault/vault_token"]["value"],
-                    "hvs.first-secret-111",
-                )
-                self.assertIs(server.variables["f/vault/vault_token"]["is_secret"], True)
-                self.assertEqual(
-                    [(r["method"], r["path"]) for r in server.requests],
-                    [
-                        ("GET", "/api/w/ops/variables/exists/f/vault/vault_token"),
-                        ("POST", "/api/w/ops/variables/create"),
-                    ],
-                )
-
-                server.requests.clear()
-                res_update = subprocess.run(
-                    [str(LOAD_TOKEN_SH), "--provider", "prompt", "--state-dir", str(state_dir)],
-                    input="hvs.second-secret-222\n",
-                    env=base_env,
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertEqual(res_update.returncode, 0, res_update.stderr)
-                self.assertNotIn("hvs.second-secret-222", res_update.stdout)
-                self.assertNotIn("hvs.second-secret-222", res_update.stderr)
-                self.assertEqual(set(server.variables.keys()), {"f/vault/vault_token"})
-                self.assertEqual(
-                    server.variables["f/vault/vault_token"]["value"],
-                    "hvs.second-secret-222",
-                )
-                self.assertIs(server.variables["f/vault/vault_token"]["is_secret"], True)
-                self.assertEqual(
-                    [(r["method"], r["path"]) for r in server.requests],
-                    [
-                        ("GET", "/api/w/ops/variables/exists/f/vault/vault_token"),
-                        ("POST", "/api/w/ops/variables/update/f/vault/vault_token"),
-                    ],
-                )
-
-                server.requests.clear()
-                res_addr = subprocess.run(
-                    [
-                        str(LOAD_TOKEN_SH),
-                        "--provider",
-                        "env",
-                        "--vault-addr",
-                        "http://host.docker.internal:8200",
-                        "--state-dir",
-                        str(state_dir),
-                    ],
-                    env={**base_env, "VAULT_TOKEN": "hvs.third-secret-333"},
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertEqual(res_addr.returncode, 0, res_addr.stderr)
-                self.assertEqual(
-                    set(server.variables.keys()),
-                    {"f/vault/vault_token", "f/vault/vault_addr"},
-                )
-                self.assertEqual(
-                    server.variables["f/vault/vault_token"]["value"],
-                    "hvs.third-secret-333",
-                )
-                self.assertIs(server.variables["f/vault/vault_token"]["is_secret"], True)
-                self.assertEqual(
-                    server.variables["f/vault/vault_addr"]["value"],
-                    "http://host.docker.internal:8200",
-                )
-                self.assertIs(server.variables["f/vault/vault_addr"]["is_secret"], False)
-
-                server.fail_status = 500
-                res_err = subprocess.run(
-                    [str(LOAD_TOKEN_SH), "--provider", "env", "--state-dir", str(state_dir)],
-                    env={**base_env, "VAULT_TOKEN": "hvs.fail-secret"},
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertNotEqual(res_err.returncode, 0)
-
-                server.fail_status = None
-                server.requests.clear()
-                runtime_env.write_text(
-                    f"WINDMILL_PORT={server.port}\n"
-                    "WINDMILL_WORKSPACE=ops\n"
-                    'WINDMILL_SUPERADMIN_SECRET=bad"quote\n',
-                    encoding="utf-8",
-                )
-                res_bad_secret = subprocess.run(
-                    [str(LOAD_TOKEN_SH), "--provider", "env", "--state-dir", str(state_dir)],
-                    env={**base_env, "VAULT_TOKEN": "hvs.never-sent"},
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertNotEqual(res_bad_secret.returncode, 0)
-                self.assertEqual(server.requests, [])
+            self.assertEqual(idem_down.returncode, 0, idem_down.stderr)
+            self.assertIn("down -v --remove-orphans", docker_log.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

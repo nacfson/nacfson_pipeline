@@ -69,7 +69,7 @@ fi
 vault_token=$(printf 'header = "Authorization: Bearer %s"\n' "${WM_TOKEN}" | \
   curl -fsS -K - "${BASE_INTERNAL_URL}/api/w/${WM_WORKSPACE}/variables/get_value/f/vault/vault_token" | \
   jq -er 'if type == "string" and length > 0 then . else empty end') || {
-  echo "ERROR: Windmill secret variable f/vault/vault_token is missing or empty; run load-vault-token.sh first" >&2
+  echo "ERROR: Windmill secret variable f/vault/vault_token is missing or empty; export VAULT_TOKEN and run windmill.sh up (or set f/vault/vault_token in Windmill)" >&2
   exit 1
 }
 export VAULT_TOKEN="${vault_token}"
