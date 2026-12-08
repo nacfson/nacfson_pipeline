@@ -803,8 +803,8 @@ class WindmillOpsStackTests(unittest.TestCase):
 
             for subcmd in ("up", "down"):
                 res = subprocess.run(
-                    [str(WINDMILL_SH), subcmd, "--state-dir", str(state_dir)],
-                    env={"PATH": str(no_docker_bin), "HOME": str(tmp_path)},
+                    [str(WINDMILL_SH), subcmd],
+                    env={"PATH": str(no_docker_bin), "HOME": str(tmp_path), "WINDMILL_STATE_DIR": str(state_dir)},
                     text=True,
                     capture_output=True,
                 )
@@ -821,22 +821,90 @@ class WindmillOpsStackTests(unittest.TestCase):
                 "exit 0\n",
             )
             res_no_plugin = subprocess.run(
-                [str(WINDMILL_SH), "up", "--state-dir", str(state_dir)],
-                env={"PATH": f"{no_plugin_bin}:{no_docker_bin}", "HOME": str(tmp_path)},
+                [str(WINDMILL_SH), "up"],
+                env={"PATH": f"{no_plugin_bin}:{no_docker_bin}", "HOME": str(tmp_path), "WINDMILL_STATE_DIR": str(state_dir)},
                 text=True,
                 capture_output=True,
             )
             self.assertNotEqual(res_no_plugin.returncode, 0)
             self.assertIn("docker compose plugin is required; see README", res_no_plugin.stderr)
 
-            for bad_sub in ([], ["bogus"]):
+            for bad_sub in (["bogus"], ["up", "extra"]):
                 res_sub = subprocess.run(
                     [str(WINDMILL_SH), *bad_sub],
-                    env={"PATH": f"{no_plugin_bin}:{no_docker_bin}", "HOME": str(tmp_path)},
+                    env={"PATH": f"{no_plugin_bin}:{no_docker_bin}", "HOME": str(tmp_path), "WINDMILL_STATE_DIR": str(state_dir)},
                     text=True,
                     capture_output=True,
                 )
-                self.assertNotEqual(res_sub.returncode, 0)
+                self.assertEqual(res_sub.returncode, 1)
+                self.assertIn("Usage:", res_sub.stderr)
+
+    def _sandbox_env_without_docker(self, tmp_path: Path) -> dict[str, str]:
+        no_docker_bin = tmp_path / "no_docker"
+        no_docker_bin.mkdir()
+        for tool in ("bash", "dirname", "readlink", "realpath", "cat", "rm", "rmdir", "mkdir", "id", "printf", "pwd"):
+            resolved = shutil.which(tool)
+            if resolved:
+                os.symlink(resolved, no_docker_bin / tool)
+        return {
+            "PATH": str(no_docker_bin),
+            "HOME": str(tmp_path),
+            "XDG_RUNTIME_DIR": str(tmp_path / "xdg"),
+            "WINDMILL_STATE_DIR": str(tmp_path / "state"),
+        }
+
+    def test_windmill_sh_no_arguments_takes_up_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            env = self._sandbox_env_without_docker(tmp_path)
+            res = subprocess.run([str(WINDMILL_SH)], env=env, text=True, capture_output=True)
+            self.assertEqual(res.returncode, 1, res.stderr)
+            self.assertIn("ERROR: docker compose plugin is required; see README", res.stderr)
+            self.assertNotIn("Usage:", res.stdout + res.stderr)
+            self.assertFalse((tmp_path / "state").exists())
+
+            docker_bin = tmp_path / "docker_only"
+            docker_bin.mkdir()
+            docker_log = tmp_path / "docker.log"
+            write_executable(
+                docker_bin / "docker",
+                "#!/usr/bin/env bash\n"
+                f'echo "$*" >> "{docker_log}"\n'
+                "exit 0\n",
+            )
+            res_up = subprocess.run(
+                [str(WINDMILL_SH)],
+                env={**env, "PATH": f"{docker_bin}:{env['PATH']}"},
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res_up.returncode, 1, res_up.stderr)
+            self.assertIn("ERROR: jq is required; see README", res_up.stderr)
+            self.assertNotIn("Usage:", res_up.stdout + res_up.stderr)
+            self.assertEqual(docker_log.read_text(encoding="utf-8").splitlines(), ["compose version"])
+            self.assertFalse((tmp_path / "state").exists())
+
+    def test_windmill_sh_rejects_removed_flags_and_extra_arguments_with_usage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            env = self._sandbox_env_without_docker(tmp_path)
+            for argv in (
+                ["--ttl", "30"],
+                ["up", "--ttl", "30"],
+                ["up", "--port", "18080"],
+                ["up", "--vault-addr", "http://127.0.0.1:8200"],
+                ["down", "--state-dir", str(tmp_path / "flag_state")],
+                ["down", "--reason", "ttl-expired"],
+                ["up", "extra"],
+                ["down", "extra"],
+                ["bogus"],
+            ):
+                res = subprocess.run([str(WINDMILL_SH), *argv], env=env, text=True, capture_output=True)
+                self.assertEqual(res.returncode, 1, f"{argv}: {res.stderr}")
+                self.assertIn("Usage:", res.stderr, f"{argv} must print usage")
+                self.assertNotIn("docker compose plugin is required", res.stderr, f"{argv} must be rejected before preflight")
+                self.assertFalse((tmp_path / "flag_state").exists())
+                self.assertFalse((tmp_path / "state").exists())
 
     def test_windmill_sh_up_fresh_secrets_api_calls_clean_start_and_trap(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -873,16 +941,19 @@ class WindmillOpsStackTests(unittest.TestCase):
 
                 help_res = subprocess.run([str(WINDMILL_SH), "--help"], env=base_env, text=True, capture_output=True)
                 self.assertEqual(help_res.returncode, 0, help_res.stderr)
+                self.assertIn("Usage:", help_res.stdout)
                 for flag in ("--ttl", "--port", "--vault-addr", "--state-dir", "--reason"):
-                    self.assertIn(flag, help_res.stdout)
+                    self.assertNotIn(flag, help_res.stdout)
+                for env_name in ("WINDMILL_TTL_MINUTES", "WINDMILL_PORT", "VAULT_ADDR", "WINDMILL_STATE_DIR", "WINDMILL_TEARDOWN_REASON"):
+                    self.assertIn(env_name, help_res.stdout)
 
                 run1 = subprocess.run(
-                    [str(WINDMILL_SH), "up", "--port", str(server.port)],
+                    [str(WINDMILL_SH), "up"],
                     env={
                         **base_env,
                         "VAULT_TOKEN": "test-token-1",
                         "VAULT_ADDR": "http://127.0.0.1:9999",
-                        "WINDMILL_PORT": "19999",
+                        "WINDMILL_PORT": str(server.port),
                         "WINDMILL_DB_PASSWORD": "stale-caller-secret",
                     },
                     text=True,
@@ -1084,8 +1155,8 @@ class WindmillOpsStackTests(unittest.TestCase):
                 server.requests.clear()
                 server.variables.clear()
                 run2 = subprocess.run(
-                    [str(WINDMILL_SH), "up", "--port", str(server.port), "--vault-addr", "http://host.docker.internal:8200"],
-                    env=base_env,
+                    [str(WINDMILL_SH)],
+                    env={**base_env, "WINDMILL_PORT": str(server.port), "VAULT_ADDR": "http://host.docker.internal:8200"},
                     text=True,
                     capture_output=True,
                 )
@@ -1111,15 +1182,8 @@ class WindmillOpsStackTests(unittest.TestCase):
                     expected_token_file=err_runtime, add_user_status=400
                 ) as err_server:
                     res_nonfatal = subprocess.run(
-                        [
-                            str(WINDMILL_SH),
-                            "up",
-                            "--port",
-                            str(err_server.port),
-                            "--state-dir",
-                            str(err_state),
-                        ],
-                        env=base_env,
+                        [str(WINDMILL_SH), "up"],
+                        env={**base_env, "WINDMILL_PORT": str(err_server.port), "WINDMILL_STATE_DIR": str(err_state)},
                         text=True,
                         capture_output=True,
                     )
@@ -1142,8 +1206,8 @@ class WindmillOpsStackTests(unittest.TestCase):
                         "http://host.docker.internal:8200",
                     )
                 subprocess.run(
-                    [str(WINDMILL_SH), "down", "--state-dir", str(err_state)],
-                    env=base_env,
+                    [str(WINDMILL_SH), "down"],
+                    env={**base_env, "WINDMILL_STATE_DIR": str(err_state)},
                     check=True,
                     text=True,
                     capture_output=True,
@@ -1152,8 +1216,8 @@ class WindmillOpsStackTests(unittest.TestCase):
 
                 fail_state = tmp_path / "fail_state"
                 fail_res = subprocess.run(
-                    [str(WINDMILL_SH), "up", "--state-dir", str(fail_state)],
-                    env={**base_env, "MOCK_FAIL_UP": "1"},
+                    [str(WINDMILL_SH), "up"],
+                    env={**base_env, "MOCK_FAIL_UP": "1", "WINDMILL_STATE_DIR": str(fail_state)},
                     text=True,
                     capture_output=True,
                 )
@@ -1163,8 +1227,8 @@ class WindmillOpsStackTests(unittest.TestCase):
 
                 sig_state = tmp_path / "state_sig"
                 proc = subprocess.Popen(
-                    [str(WINDMILL_SH), "up", "--state-dir", str(sig_state)],
-                    env={**base_env, "MOCK_SLEEP_UP": "1"},
+                    [str(WINDMILL_SH), "up"],
+                    env={**base_env, "MOCK_SLEEP_UP": "1", "WINDMILL_STATE_DIR": str(sig_state)},
                     text=True,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -1185,13 +1249,16 @@ class WindmillOpsStackTests(unittest.TestCase):
                 self.assertFalse(sig_state.exists())
 
                 for bad_ttl in ("0", "-5", "abc", "241"):
-                    res = subprocess.run([str(WINDMILL_SH), "up", "--ttl", bad_ttl], env=base_env, text=True, capture_output=True)
-                    self.assertNotEqual(res.returncode, 0, f"expected failure for --ttl {bad_ttl}")
+                    res = subprocess.run([str(WINDMILL_SH), "up"], env={**base_env, "WINDMILL_TTL_MINUTES": bad_ttl}, text=True, capture_output=True)
+                    self.assertNotEqual(res.returncode, 0, f"expected failure for WINDMILL_TTL_MINUTES={bad_ttl}")
+                    self.assertIn("WINDMILL_TTL_MINUTES must be 1..240", res.stderr)
                 for bad_port in ("80", "70000", "abc"):
-                    res = subprocess.run([str(WINDMILL_SH), "up", "--port", bad_port], env=base_env, text=True, capture_output=True)
-                    self.assertNotEqual(res.returncode, 0, f"expected failure for --port {bad_port}")
+                    res = subprocess.run([str(WINDMILL_SH), "up"], env={**base_env, "WINDMILL_PORT": bad_port}, text=True, capture_output=True)
+                    self.assertNotEqual(res.returncode, 0, f"expected failure for WINDMILL_PORT={bad_port}")
+                    self.assertIn("WINDMILL_PORT must be 1024..65535", res.stderr)
                 bad_opt = subprocess.run([str(WINDMILL_SH), "up", "--bogus"], env=base_env, text=True, capture_output=True)
-                self.assertNotEqual(bad_opt.returncode, 0)
+                self.assertEqual(bad_opt.returncode, 1)
+                self.assertIn("Usage:", bad_opt.stderr)
 
     def test_windmill_sh_up_surfaces_api_error_body_and_tears_down_on_bootstrap_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1223,15 +1290,13 @@ class WindmillOpsStackTests(unittest.TestCase):
                 fail_body=err_msg,
             ) as server:
                 res = subprocess.run(
-                    [
-                        str(WINDMILL_SH),
-                        "up",
-                        "--port",
-                        str(server.port),
-                        "--state-dir",
-                        str(state_dir),
-                    ],
-                    env={**base_env, "VAULT_TOKEN": "secret-do-not-leak"},
+                    [str(WINDMILL_SH), "up"],
+                    env={
+                        **base_env,
+                        "VAULT_TOKEN": "secret-do-not-leak",
+                        "WINDMILL_PORT": str(server.port),
+                        "WINDMILL_STATE_DIR": str(state_dir),
+                    },
                     text=True,
                     capture_output=True,
                 )
@@ -1260,15 +1325,8 @@ class WindmillOpsStackTests(unittest.TestCase):
                 fail_body=ws_err,
             ) as server2:
                 res2 = subprocess.run(
-                    [
-                        str(WINDMILL_SH),
-                        "up",
-                        "--port",
-                        str(server2.port),
-                        "--state-dir",
-                        str(state_dir2),
-                    ],
-                    env=base_env,
+                    [str(WINDMILL_SH), "up"],
+                    env={**base_env, "WINDMILL_PORT": str(server2.port), "WINDMILL_STATE_DIR": str(state_dir2)},
                     text=True,
                     capture_output=True,
                 )
@@ -1321,8 +1379,13 @@ class WindmillOpsStackTests(unittest.TestCase):
                     "XDG_RUNTIME_DIR": str(xdg_dir),
                 }
                 res = subprocess.run(
-                    [str(WINDMILL_SH), "up", "--ttl", "15", "--port", str(server.port), "--state-dir", str(state_dir)],
-                    env=env,
+                    [str(WINDMILL_SH), "up"],
+                    env={
+                        **env,
+                        "WINDMILL_TTL_MINUTES": "15",
+                        "WINDMILL_PORT": str(server.port),
+                        "WINDMILL_STATE_DIR": str(state_dir),
+                    },
                     text=True,
                     capture_output=True,
                 )
@@ -1337,14 +1400,17 @@ class WindmillOpsStackTests(unittest.TestCase):
                 self.assertIn(f"--setenv=DOCKER_CONFIG={docker_cfg}", argv)
                 self.assertIn("--setenv=DOCKER_CONTEXT=default", argv)
                 self.assertIn(f"--setenv=XDG_RUNTIME_DIR={xdg_dir}", argv)
+                self.assertIn(f"--setenv=WINDMILL_STATE_DIR={state_dir.resolve()}", argv)
+                self.assertIn("--setenv=WINDMILL_TEARDOWN_REASON=ttl-expired", argv)
+                self.assertLess(argv.index(f"--setenv=WINDMILL_STATE_DIR={state_dir.resolve()}"), argv.index("--"))
                 cmd_after = argv[argv.index("--") + 1 :]
-                self.assertEqual(
-                    cmd_after,
-                    [str(WINDMILL_SH), "down", "--reason", "ttl-expired", "--state-dir", str(state_dir.resolve())],
-                )
+                self.assertEqual(cmd_after, [str(WINDMILL_SH), "down"])
 
                 systemctl_log.unlink()
-                res_manual = subprocess.run([str(WINDMILL_SH), "down", "--state-dir", str(state_dir)], env=env, text=True, capture_output=True)
+                res_manual = subprocess.run(
+                    [str(WINDMILL_SH), "down"], env={**env, "WINDMILL_STATE_DIR": str(state_dir)}, text=True, capture_output=True
+                )
+                self.assertIn("reason=manual", res_manual.stdout)
                 self.assertEqual(res_manual.returncode, 0, res_manual.stderr)
                 manual_calls = systemctl_log.read_text(encoding="utf-8").splitlines()
                 self.assertIn("--user stop nacfson-windmill-ttl.timer", manual_calls)
@@ -1356,12 +1422,14 @@ class WindmillOpsStackTests(unittest.TestCase):
                 state_ttl.mkdir()
                 (state_ttl / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
                 res_ttl = subprocess.run(
-                    [str(WINDMILL_SH), "down", "--reason", "ttl-expired", "--state-dir", str(state_ttl)],
-                    env=env,
+                    [str(WINDMILL_SH), "down"],
+                    env={**env, "WINDMILL_TEARDOWN_REASON": "ttl-expired", "WINDMILL_STATE_DIR": str(state_ttl)},
                     text=True,
                     capture_output=True,
                 )
                 self.assertEqual(res_ttl.returncode, 0, res_ttl.stderr)
+                self.assertIn("reason=ttl-expired", res_ttl.stdout)
+                self.assertFalse(state_ttl.exists())
                 ttl_calls = systemctl_log.read_text(encoding="utf-8").splitlines()
                 self.assertIn("--user stop nacfson-windmill-ttl.timer", ttl_calls)
                 self.assertNotIn("--user stop nacfson-windmill-ttl.service", ttl_calls)
@@ -1383,8 +1451,15 @@ class WindmillOpsStackTests(unittest.TestCase):
                     watchdog_pid = None
                     try:
                         res_wd = subprocess.run(
-                            [str(WINDMILL_SH), "up", "--ttl", "15", "--port", str(wd_server.port), "--state-dir", str(state_wd)],
-                            env={"PATH": env["PATH"], "HOME": str(tmp_path), "VAULT_TOKEN": "test-token-2"},
+                            [str(WINDMILL_SH), "up"],
+                            env={
+                                "PATH": env["PATH"],
+                                "HOME": str(tmp_path),
+                                "VAULT_TOKEN": "test-token-2",
+                                "WINDMILL_TTL_MINUTES": "15",
+                                "WINDMILL_PORT": str(wd_server.port),
+                                "WINDMILL_STATE_DIR": str(state_wd),
+                            },
                             text=True,
                             capture_output=True,
                         )
@@ -1397,7 +1472,10 @@ class WindmillOpsStackTests(unittest.TestCase):
                         while time.monotonic() < deadline and (not watchdog_env_dump.is_file() or state_wd.exists()):
                             time.sleep(0.05)
                         self.assertEqual(sleep_log.read_text(encoding="utf-8").splitlines()[-1], "900")
-                        self.assertNotIn("VAULT_TOKEN=", watchdog_env_dump.read_text(encoding="utf-8"))
+                        watchdog_env = watchdog_env_dump.read_text(encoding="utf-8").splitlines()
+                        self.assertNotIn("VAULT_TOKEN=", "\n".join(watchdog_env))
+                        self.assertIn(f"WINDMILL_STATE_DIR={state_wd.resolve()}", watchdog_env)
+                        self.assertIn("WINDMILL_TEARDOWN_REASON=ttl-expired", watchdog_env)
                         self.assertFalse(state_wd.exists())
                     finally:
                         if watchdog_pid is not None and watchdog_pid > 1:
@@ -1416,8 +1494,14 @@ class WindmillOpsStackTests(unittest.TestCase):
                     live_wd_pid = None
                     try:
                         res_live_up = subprocess.run(
-                            [str(WINDMILL_SH), "up", "--ttl", "15", "--port", str(live_server.port), "--state-dir", str(state_live_wd)],
-                            env={"PATH": env["PATH"], "HOME": str(tmp_path)},
+                            [str(WINDMILL_SH), "up"],
+                            env={
+                                "PATH": env["PATH"],
+                                "HOME": str(tmp_path),
+                                "WINDMILL_TTL_MINUTES": "15",
+                                "WINDMILL_PORT": str(live_server.port),
+                                "WINDMILL_STATE_DIR": str(state_live_wd),
+                            },
                             text=True,
                             capture_output=True,
                         )
@@ -1429,8 +1513,8 @@ class WindmillOpsStackTests(unittest.TestCase):
                         self.assertTrue(is_pid_running(live_wd_pid))
 
                         res_kill = subprocess.run(
-                            [str(WINDMILL_SH), "down", "--state-dir", str(state_live_wd)],
-                            env={"PATH": env["PATH"], "HOME": str(tmp_path)},
+                            [str(WINDMILL_SH), "down"],
+                            env={"PATH": env["PATH"], "HOME": str(tmp_path), "WINDMILL_STATE_DIR": str(state_live_wd)},
                             text=True,
                             capture_output=True,
                         )
@@ -1481,8 +1565,8 @@ class WindmillOpsStackTests(unittest.TestCase):
                     (stale_down_state / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
                     (stale_down_state / "watchdog.pid").write_text(f"{unrelated.pid}\n", encoding="utf-8")
                     res_stale_down = subprocess.run(
-                        [str(WINDMILL_SH), "down", "--state-dir", str(stale_down_state)],
-                        env={"PATH": env["PATH"], "HOME": str(tmp_path)},
+                        [str(WINDMILL_SH), "down"],
+                        env={"PATH": env["PATH"], "HOME": str(tmp_path), "WINDMILL_STATE_DIR": str(stale_down_state)},
                         text=True,
                         capture_output=True,
                     )
@@ -1499,8 +1583,13 @@ class WindmillOpsStackTests(unittest.TestCase):
                     write_executable(mock_bin / "systemctl", "#!/usr/bin/env bash\nexit 0\n")
                     with MockWindmillServer(expected_token_file=stale_up_state / "runtime.env") as stale_up_server:
                         res_stale_up = subprocess.run(
-                            [str(WINDMILL_SH), "up", "--port", str(stale_up_server.port), "--state-dir", str(stale_up_state)],
-                            env={"PATH": env["PATH"], "HOME": str(tmp_path)},
+                            [str(WINDMILL_SH), "up"],
+                            env={
+                                "PATH": env["PATH"],
+                                "HOME": str(tmp_path),
+                                "WINDMILL_PORT": str(stale_up_server.port),
+                                "WINDMILL_STATE_DIR": str(stale_up_state),
+                            },
                             text=True,
                             capture_output=True,
                         )
@@ -1509,8 +1598,8 @@ class WindmillOpsStackTests(unittest.TestCase):
                         self.assertIsNone(unrelated.poll(), "up clean-start must never signal an unrelated live process")
                         self.assertFalse(sig_marker.exists())
                     subprocess.run(
-                        [str(WINDMILL_SH), "down", "--state-dir", str(stale_up_state)],
-                        env={"PATH": env["PATH"], "HOME": str(tmp_path)},
+                        [str(WINDMILL_SH), "down"],
+                        env={"PATH": env["PATH"], "HOME": str(tmp_path), "WINDMILL_STATE_DIR": str(stale_up_state)},
                         check=True,
                         text=True,
                         capture_output=True,
@@ -1527,8 +1616,8 @@ class WindmillOpsStackTests(unittest.TestCase):
                 (dead_state / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
                 (dead_state / "watchdog.pid").write_text(f"{dead_proc.pid}\n", encoding="utf-8")
                 res_dead = subprocess.run(
-                    [str(WINDMILL_SH), "down", "--state-dir", str(dead_state)],
-                    env={"PATH": env["PATH"], "HOME": str(tmp_path)},
+                    [str(WINDMILL_SH), "down"],
+                    env={"PATH": env["PATH"], "HOME": str(tmp_path), "WINDMILL_STATE_DIR": str(dead_state)},
                     text=True,
                     capture_output=True,
                 )
@@ -1587,8 +1676,8 @@ class WindmillOpsStackTests(unittest.TestCase):
             os.symlink(curl_bin, no_jq_bin / "curl")
 
             res_no_jq = subprocess.run(
-                [str(WINDMILL_SH), "up", "--state-dir", str(prior_state)],
-                env={"PATH": f"{no_jq_bin}:{base_tools_bin}", "HOME": str(tmp_path)},
+                [str(WINDMILL_SH), "up"],
+                env={"PATH": f"{no_jq_bin}:{base_tools_bin}", "HOME": str(tmp_path), "WINDMILL_STATE_DIR": str(prior_state)},
                 text=True,
                 capture_output=True,
             )
@@ -1607,8 +1696,8 @@ class WindmillOpsStackTests(unittest.TestCase):
             os.symlink(jq_bin, no_curl_bin / "jq")
 
             res_no_curl = subprocess.run(
-                [str(WINDMILL_SH), "up", "--state-dir", str(prior_state)],
-                env={"PATH": f"{no_curl_bin}:{base_tools_bin}", "HOME": str(tmp_path)},
+                [str(WINDMILL_SH), "up"],
+                env={"PATH": f"{no_curl_bin}:{base_tools_bin}", "HOME": str(tmp_path), "WINDMILL_STATE_DIR": str(prior_state)},
                 text=True,
                 capture_output=True,
             )
@@ -1620,10 +1709,11 @@ class WindmillOpsStackTests(unittest.TestCase):
 
             docker_log.unlink()
             res_bad_kube = subprocess.run(
-                [str(WINDMILL_SH), "up", "--state-dir", str(prior_state)],
+                [str(WINDMILL_SH), "up"],
                 env={
                     "PATH": f"{no_jq_bin}:{no_curl_bin}:{base_tools_bin}",
                     "HOME": str(tmp_path),
+                    "WINDMILL_STATE_DIR": str(prior_state),
                     "KUBECONFIG_HOST_PATH": str(tmp_path / "missing-kubeconfig"),
                 },
                 text=True,
@@ -1663,18 +1753,6 @@ class WindmillOpsStackTests(unittest.TestCase):
                 self.assertFalse(abs_target.exists(), f"preexisting test artifact {abs_target}")
                 try:
                     for subcmd in ("up", "down"):
-                        res = subprocess.run(
-                            [str(WINDMILL_SH), subcmd, "--state-dir", arg_value],
-                            env=env,
-                            cwd=str(cwd),
-                            text=True,
-                            capture_output=True,
-                        )
-                        self.assertNotEqual(res.returncode, 0, f"{subcmd} must reject {arg_value!r}")
-                        self.assertIn("Invalid state_dir", res.stderr)
-                        self.assertIn("outside the repository", res.stderr)
-                        self.assertFalse(abs_target.exists(), f"{subcmd} created {abs_target}")
-
                         res_env = subprocess.run(
                             [str(WINDMILL_SH), subcmd],
                             env={**env, "WINDMILL_STATE_DIR": arg_value},
@@ -1927,6 +2005,10 @@ class WindmillOpsStackTests(unittest.TestCase):
             self.assertNotIn(obsolete, windmill_readme)
         self.assertIn("windmill.sh up", windmill_readme)
         self.assertIn("windmill.sh down", windmill_readme)
+        for removed_flag in ("--ttl", "--port", "--vault-addr", "--state-dir", "--reason"):
+            self.assertNotIn(removed_flag, windmill_readme)
+        for env_name in ("WINDMILL_TTL_MINUTES", "WINDMILL_PORT", "VAULT_ADDR", "WINDMILL_STATE_DIR", "WINDMILL_TEARDOWN_REASON"):
+            self.assertIn(env_name, windmill_readme)
         self.assertIn("jq", windmill_readme)
         self.assertIn("curl", windmill_readme)
         self.assertIn("Non-goals", windmill_readme)
@@ -1950,8 +2032,12 @@ class WindmillOpsStackTests(unittest.TestCase):
             runtime_env.write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
 
             res_fail = subprocess.run(
-                [str(WINDMILL_SH), "down", "--state-dir", str(state_dir)],
-                env={"PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
+                [str(WINDMILL_SH), "down"],
+                env={
+                    "PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": str(tmp_path),
+                    "WINDMILL_STATE_DIR": str(state_dir),
+                },
                 text=True,
                 capture_output=True,
             )
@@ -1972,16 +2058,6 @@ class WindmillOpsStackTests(unittest.TestCase):
             )
             for bad_state in ("", "/", "//", "//.", "//..", "///", "/.", "/..", "/tmp", "/tmp/..", "/nonexistent/.."):
                 for subcmd in ("down", "up"):
-                    bad_res = subprocess.run(
-                        [str(WINDMILL_SH), subcmd, "--state-dir", bad_state],
-                        env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
-                        cwd=str(state_dir),
-                        text=True,
-                        capture_output=True,
-                    )
-                    self.assertNotEqual(bad_res.returncode, 0, f"expected failure for {subcmd} --state-dir {bad_state!r}")
-                    self.assertTrue(runtime_env.is_file())
-
                     env_bad = subprocess.run(
                         [str(WINDMILL_SH), subcmd],
                         env={
@@ -2006,8 +2082,12 @@ class WindmillOpsStackTests(unittest.TestCase):
             for sym_arg in (str(symlink_state), f"{symlink_state}//", f"{symlink_state}/.", f"{symlink_state}/sub/.."):
                 for subcmd in ("down", "up"):
                     sym_res = subprocess.run(
-                        [str(WINDMILL_SH), subcmd, "--state-dir", sym_arg],
-                        env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
+                        [str(WINDMILL_SH), subcmd],
+                        env={
+                            "PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                            "HOME": str(tmp_path),
+                            "WINDMILL_STATE_DIR": sym_arg,
+                        },
                         text=True,
                         capture_output=True,
                     )
@@ -2018,8 +2098,12 @@ class WindmillOpsStackTests(unittest.TestCase):
             sym_parent = tmp_path / "sym_windmill_dir"
             os.symlink(WINDMILL_DIR, sym_parent)
             res_sym_script_dir = subprocess.run(
-                [str(sym_parent / "windmill.sh"), "down", "--state-dir", str(WINDMILL_DIR)],
-                env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
+                [str(sym_parent / "windmill.sh"), "down"],
+                env={
+                    "PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": str(tmp_path),
+                    "WINDMILL_STATE_DIR": str(WINDMILL_DIR),
+                },
                 text=True,
                 capture_output=True,
             )
@@ -2030,8 +2114,12 @@ class WindmillOpsStackTests(unittest.TestCase):
             sym_env_state.mkdir()
             os.symlink(symlink_target / "runtime.env", sym_env_state / "runtime.env")
             down_sym_env = subprocess.run(
-                [str(WINDMILL_SH), "down", "--state-dir", str(sym_env_state)],
-                env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
+                [str(WINDMILL_SH), "down"],
+                env={
+                    "PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": str(tmp_path),
+                    "WINDMILL_STATE_DIR": str(sym_env_state),
+                },
                 text=True,
                 capture_output=True,
             )
@@ -2043,8 +2131,12 @@ class WindmillOpsStackTests(unittest.TestCase):
             (extra_dir / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
             (extra_dir / "unrelated-user-file.txt").write_text("keep\n", encoding="utf-8")
             partial_down = subprocess.run(
-                [str(WINDMILL_SH), "down", "--state-dir", str(extra_dir)],
-                env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
+                [str(WINDMILL_SH), "down"],
+                env={
+                    "PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": str(tmp_path),
+                    "WINDMILL_STATE_DIR": str(extra_dir),
+                },
                 text=True,
                 capture_output=True,
             )
@@ -2053,8 +2145,12 @@ class WindmillOpsStackTests(unittest.TestCase):
             self.assertTrue((extra_dir / "unrelated-user-file.txt").is_file())
 
             idem_down = subprocess.run(
-                [str(WINDMILL_SH), "down", "--state-dir", str(tmp_path / "nonexistent_state")],
-                env={"PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
+                [str(WINDMILL_SH), "down"],
+                env={
+                    "PATH": f"{ok_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": str(tmp_path),
+                    "WINDMILL_STATE_DIR": str(tmp_path / "nonexistent_state"),
+                },
                 text=True,
                 capture_output=True,
             )
@@ -2081,8 +2177,12 @@ class WindmillOpsStackTests(unittest.TestCase):
             os.symlink(WINDMILL_SH, link)
             state_dir = tmp_path / "state"
             res = subprocess.run(
-                [str(link), "down", "--state-dir", str(state_dir)],
-                env={"PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
+                [str(link), "down"],
+                env={
+                    "PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": str(tmp_path),
+                    "WINDMILL_STATE_DIR": str(state_dir),
+                },
                 text=True,
                 capture_output=True,
             )

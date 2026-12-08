@@ -5,16 +5,16 @@ Throwaway loopback-only (`127.0.0.1`) Windmill Community Edition stack for runni
 ## 1. Security & Ephemeral Guarantees
 
 - **Loopback only**: `compose.yaml` binds the Windmill web UI strictly to `127.0.0.1:${WINDMILL_PORT:-8000}:8000`. PostgreSQL (`db`), `windmill_worker`, and `windmill_sync` publish zero host ports.
-- **Out-of-repo runtime state & strict teardown**: All services declare `restart: "no"`. Every `windmill.sh up` invocation tears down any prior stack (`docker compose down -v --remove-orphans`), generates fresh per-session `WINDMILL_DB_PASSWORD`, `WINDMILL_SUPERADMIN_SECRET`, and `WINDMILL_ADMIN_PASSWORD` under `umask 077` into mode-`0600` `runtime.env` inside `$state_dir` outside the repository (`${XDG_RUNTIME_DIR:-/tmp}/nacfson-windmill-<uid>`, mode `0700`), and rotates `admin@windmill.dev`'s password away from Windmill's default during startup. `windmill.sh down` runs `docker compose down -v --remove-orphans`, fails loudly preserving `$state_dir` if teardown errors, and deletes `$state_dir` only after teardown succeeds.
-- **Enforced TTL teardown**: `windmill.sh up` defaults to `--ttl 60` minutes (range `1..240`), tears down partial containers on startup error or `SIGINT`/`SIGTERM`, and schedules teardown via `systemd-run --user --on-active=<ttl>m` (unit `nacfson-windmill-ttl.timer`, forwarding `PATH`, `DOCKER_HOST`, `DOCKER_CONFIG`, `DOCKER_CONTEXT`, and `XDG_RUNTIME_DIR` when set) when a user systemd manager is running, or via a detached `nohup` watchdog process (`watchdog.pid`) as a fallback.
+- **Out-of-repo runtime state & strict teardown**: All services declare `restart: "no"`. Every `windmill.sh up` invocation (plain `windmill.sh` with no arguments runs `up`) tears down any prior stack (`docker compose down -v --remove-orphans`), generates fresh per-session `WINDMILL_DB_PASSWORD`, `WINDMILL_SUPERADMIN_SECRET`, and `WINDMILL_ADMIN_PASSWORD` under `umask 077` into mode-`0600` `runtime.env` inside `$state_dir` outside the repository (`WINDMILL_STATE_DIR`, default `${XDG_RUNTIME_DIR:-/tmp}/nacfson-windmill-<uid>`, mode `0700`), and rotates `admin@windmill.dev`'s password away from Windmill's default during startup. `windmill.sh down` runs `docker compose down -v --remove-orphans`, fails loudly preserving `$state_dir` if teardown errors, and deletes `$state_dir` only after teardown succeeds.
+- **Enforced TTL teardown**: `windmill.sh up` defaults to `WINDMILL_TTL_MINUTES=60` (range `1..240`), tears down partial containers on startup error or `SIGINT`/`SIGTERM`, and schedules teardown via `systemd-run --user --on-active=<ttl>m` (unit `nacfson-windmill-ttl.timer`, setting `WINDMILL_STATE_DIR=<state_dir>` and `WINDMILL_TEARDOWN_REASON=ttl-expired`, and forwarding `PATH`, `DOCKER_HOST`, `DOCKER_CONFIG`, `DOCKER_CONTEXT`, and `XDG_RUNTIME_DIR` when set) when a user systemd manager is running, or via a detached `nohup` watchdog process (`watchdog.pid`, same `WINDMILL_STATE_DIR` and `WINDMILL_TEARDOWN_REASON` environment) as a fallback.
 - **Minimal read-only worker mounts**: `windmill_worker` bind-mounts **only** `infra/vault` (`/workspace/infra/vault:ro`) and `deploy/platform/vault/policies` (`/workspace/deploy/platform/vault/policies:ro`), never the repository root or `$state_dir`, so Windmill jobs cannot read `runtime.env`. Terraform writes `.terraform` provider cache (`TF_DATA_DIR`) and `.tfplan` binaries exclusively inside the ephemeral `windmill_plans` volume (`/var/lib/windmill-plans`). `windmill_worker` sets `DISABLE_NSJAIL=true` and `WHITELIST_ENVS` for non-secret runtime paths, and `run_tf_plan.sh` / `run_tf_apply.sh` set `GOOGLE_APPLICATION_CREDENTIALS=/run/gcloud/application_default_credentials.json` when host ADC exists so Terraform `backend "gcs"` reads `/run/gcloud:ro`.
 - **Scoped OpenBao policy & trust boundary**: [`deploy/platform/vault/policies/vault-terraform.hcl`](../../../deploy/platform/vault/policies/vault-terraform.hcl) is excluded from `infra/vault/policies.tf` and installed once with the bootstrap/root token so a normal Terraform run never modifies its own ACL. It grants `sys/mounts/auth/kubernetes` (`read`), `sys/mounts/auth/kubernetes/tune` (`read`, `update`), `auth/kubernetes/config` (`create`, `read`, `update`), `auth/kubernetes/role/*` (`create`, `read`, `update`, `delete`), and `sys/policies/acl/*` (`create`, `read`, `update`, `delete`), while explicitly denying `sys/policies/acl/vault-terraform` and granting zero `kv/*`, `transit/*`, `sys/storage/*`, `auth/kubernetes/login`, or mount create/delete access. **Trust boundary**: this token can still manage OpenBao ACL policies and Kubernetes auth roles, so treat both the token and the Windmill session as privileged control-plane credentials.
-- **No secrets in Git**: Configuration overrides (`WINDMILL_PORT`, `WINDMILL_TTL_MINUTES`, `VAULT_ADDR`, `WINDMILL_STATE_DIR`) come from environment variables or CLI flags; secrets exist only inside ephemeral `$state_dir/runtime.env`.
+- **No secrets in Git**: Configuration overrides (`WINDMILL_PORT`, `WINDMILL_TTL_MINUTES`, `VAULT_ADDR`, `WINDMILL_WORKSPACE`, `WINDMILL_STATE_DIR`, `WINDMILL_TEARDOWN_REASON`) come only from environment variables, whose defaults are declared in one block at the top of `windmill.sh`; `windmill.sh` accepts no flags. Secrets exist only inside ephemeral `$state_dir/runtime.env`.
 
 ## 2. Prerequisites
 
 1. **Docker Engine & Docker Compose v2 plugin (`docker compose`)**, with the operator user in the `docker` group (or an active `DOCKER_HOST` context). `windmill.sh` fails immediately if `docker` or `docker compose` is unavailable.
-2. **Host CLI utilities (`jq`, `curl`)** on `PATH` (`windmill.sh up` preflights `docker`, `docker compose`, `jq`, and `curl` before tearing down any prior stack or writing state).
+2. **Host CLI utilities (`jq`, `curl`)** on `PATH` (`windmill.sh` / `windmill.sh up` preflights `docker`, `docker compose`, `jq`, and `curl` before tearing down any prior stack or writing state).
 3. **Cluster & GCS State Access**:
    - Port-forward OpenBao to localhost in a separate terminal:
      ```bash
@@ -42,16 +42,30 @@ Pinned container images:
 
 ## 4. Starting & Stopping (`windmill.sh`)
 
+`windmill.sh` takes one optional verb and no flags: no arguments (or `up`) starts the stack, `down` stops it, and `-h`/`--help` prints usage. Any other verb or any extra argument prints usage and exits `1`.
+
 Start a clean stack (default 60-minute TTL):
 
 ```bash
-./infra/workstation/windmill/windmill.sh up
+./infra/workstation/windmill/windmill.sh
 ```
 
-Override TTL, port, OpenBao URL, or state directory:
+All configuration comes from environment variables; unset variables fall back to the defaults declared at the top of `windmill.sh`:
+
+| Variable | Default | Notes |
+| :--- | :--- | :--- |
+| `WINDMILL_TTL_MINUTES` | `60` | Must be `1..240`. |
+| `WINDMILL_PORT` | `8000` | Must be `1024..65535`; bound to `127.0.0.1` only. |
+| `VAULT_ADDR` | `http://host.docker.internal:8200` | OpenBao URL as seen from `windmill_worker`. |
+| `WINDMILL_WORKSPACE` | `ops` | Windmill workspace id. |
+| `WINDMILL_STATE_DIR` | `${XDG_RUNTIME_DIR:-/tmp}/nacfson-windmill-<uid>` | Must be outside the repository and not a symlink. |
+| `WINDMILL_TEARDOWN_REASON` | `manual` | Label printed by `down`; internal callers set `clean-start`, `startup-failed`, or `ttl-expired`. |
+| `WINDMILL_IMAGE`, `POSTGRES_IMAGE` | pinned tags (see §3) | Container image pins. |
+
+Override TTL, port, or OpenBao URL:
 
 ```bash
-./infra/workstation/windmill/windmill.sh up --ttl 30 --port 18080 --vault-addr http://host.docker.internal:8200
+WINDMILL_TTL_MINUTES=30 WINDMILL_PORT=18080 VAULT_ADDR=http://host.docker.internal:8200 ./infra/workstation/windmill/windmill.sh
 ```
 
 `windmill.sh up` prints:
@@ -61,7 +75,7 @@ Override TTL, port, OpenBao URL, or state directory:
 - `WINDMILL_ADMIN_PASSWORD_FILE=<state_dir>/runtime.env` (read the fresh per-session `WINDMILL_ADMIN_PASSWORD` from that `0600` file)
 - `TTL_MINUTES=<ttl>`, `TEARDOWN_TIMER=<systemd-user-timer or detached-watchdog>`
 
-Stop early (fails non-zero preserving `<state_dir>` if compose teardown fails):
+Stop early (fails non-zero preserving `<state_dir>` if compose teardown fails; export the same `WINDMILL_STATE_DIR` used at startup if you overrode it):
 
 ```bash
 ./infra/workstation/windmill/windmill.sh down
@@ -76,10 +90,10 @@ Stop early (fails non-zero preserving `<state_dir>` if compose teardown fails):
    ```
 2. **Set `VAULT_ADDR`** so the Linux container `windmill_worker` can reach the host's `kubectl port-forward` on `127.0.0.1:8200`:
    - `compose.yaml` configures `extra_hosts: ["host.docker.internal:host-gateway"]` and defaults `VAULT_ADDR=http://host.docker.internal:8200`.
-   - If the container cannot reach `host.docker.internal`, bind `kubectl -n vault port-forward --address <docker0-ip> svc/openbao-service 8200:8200` strictly to the `docker0` bridge IP and pass `--vault-addr http://<docker0-ip>:8200` (keep `kubectl` unexposed to external interfaces).
+   - If the container cannot reach `host.docker.internal`, bind `kubectl -n vault port-forward --address <docker0-ip> svc/openbao-service 8200:8200` strictly to the `docker0` bridge IP and start with `VAULT_ADDR=http://<docker0-ip>:8200 ./infra/workstation/windmill/windmill.sh` (keep `kubectl` unexposed to external interfaces).
 3. **Pass `VAULT_TOKEN` at startup** so `windmill.sh up` stores it in encrypted workspace variable `f/vault/vault_token` (and unsets it from shell env before containers or TTL timers spawn):
    ```bash
-   VAULT_TOKEN="$(...)" ./infra/workstation/windmill/windmill.sh up
+   VAULT_TOKEN="$(...)" ./infra/workstation/windmill/windmill.sh
    ```
 
 **Single injection point**: Both `run_tf_plan.sh` and `run_tf_apply.sh` read `VAULT_TOKEN` solely from Windmill's encrypted workspace variable `f/vault/vault_token` via internal API (`BASE_INTERNAL_URL`). Flow inputs never accept `VAULT_TOKEN`.
@@ -102,5 +116,5 @@ Other deliberate omissions:
 - **Alternative container engines**: Docker Engine plus the Compose v2 plugin (`docker compose`) only; there is no container-engine abstraction or fallback runtime.
 - **Bash-side self-verification**: `windmill.sh up` spawns the stack, waits for `/api/version`, creates the workspace, syncs flows once, seeds variables, schedules TTL teardown, and exits; runtime and workflow checks belong in Windmill, not bash.
 - **Persistent state or secret reuse**: Every `windmill.sh up` tears down any prior instance and generates fresh ephemeral credentials and an empty database.
-- **`.env` file configuration or standing secrets**: `windmill.sh` never reads `.env` (`--env-file` points strictly to ephemeral `$state_dir/runtime.env`), and no secret-provider plugin or standing token file is maintained; configuration comes solely from CLI flags and shell environment variables.
+- **`.env` file configuration or standing secrets**: `windmill.sh` never reads `.env` (`--env-file` points strictly to ephemeral `$state_dir/runtime.env`), and no secret-provider plugin or standing token file is maintained; configuration comes solely from shell environment variables.
 - **Windmill Enterprise Edition features**: Approval gates and workspace flows rely exclusively on Community Edition primitives (the two-flow plan -> SHA-256 -> apply pattern).
