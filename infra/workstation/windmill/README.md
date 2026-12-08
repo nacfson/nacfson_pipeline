@@ -95,6 +95,10 @@ Stop early (fails non-zero preserving `<state_dir>` if compose teardown fails):
 
 ## 7. Non-goals
 
+The stack is started and driven manually, so failures are read directly from the run output in the UI by the operator who started the run. There is deliberately no notification or webhook integration: failure notifications only earn their keep once runs become scheduled or unattended. If notifications are ever needed, the estate's path is `vault-notify-proxy`, which cannot be used from a local workstation because it authorizes callers by pod identity and its `NetworkPolicy` admits only observability pods in the cluster.
+
+Other deliberate omissions:
+
 - **Alternative container engines**: Docker Engine plus the Compose v2 plugin (`docker compose`) only; there is no container-engine abstraction or fallback runtime.
 - **Bash-side self-verification**: `windmill.sh up` spawns the stack, waits for `/api/version`, creates the workspace, syncs flows once, seeds variables, schedules TTL teardown, and exits; runtime and workflow checks belong in Windmill, not bash.
 - **Persistent state or secret reuse**: Every `windmill.sh up` tears down any prior instance and generates fresh ephemeral credentials and an empty database.
