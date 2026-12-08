@@ -2061,6 +2061,37 @@ class WindmillOpsStackTests(unittest.TestCase):
             self.assertEqual(idem_down.returncode, 0, idem_down.stderr)
             self.assertIn("down -v --remove-orphans", docker_log.read_text(encoding="utf-8"))
 
+    def test_windmill_sh_invoked_through_file_symlink_uses_real_compose_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mock_bin = tmp_path / "bin"
+            mock_bin.mkdir()
+            argv_log = tmp_path / "docker_argv.log"
+            write_executable(
+                mock_bin / "docker",
+                "#!/usr/bin/env bash\n"
+                'if [[ "${1:-}" == "compose" && "${2:-}" == "version" ]]; then exit 0; fi\n'
+                f'printf \'%s\\n\' "$@" > "{argv_log}"\n'
+                "exit 0\n",
+            )
+            write_executable(mock_bin / "systemctl", "#!/usr/bin/env bash\nexit 1\n")
+            link_dir = tmp_path / "Automate"
+            link_dir.mkdir()
+            link = link_dir / "windmill.sh"
+            os.symlink(WINDMILL_SH, link)
+            state_dir = tmp_path / "state"
+            res = subprocess.run(
+                [str(link), "down", "--state-dir", str(state_dir)],
+                env={"PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)},
+                text=True,
+                capture_output=True,
+            )
+            self.assertTrue(argv_log.is_file(), res.stderr)
+            argv = argv_log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("-f", argv)
+            self.assertEqual(argv[argv.index("-f") + 1], str(COMPOSE_PATH.resolve()))
+            self.assertEqual(res.returncode, 0, res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

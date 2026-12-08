@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+SCRIPT_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 usage="Usage: windmill.sh <up|down> [--ttl 1-240] [--port 1024-65535] [--vault-addr url] [--state-dir dir] [--reason text]"
 cmd="${1:-}"; shift || true
 case "${cmd}" in up|down) ;; -h|--help) echo "${usage}"; exit 0 ;; *) echo "${usage}" >&2; exit 1 ;; esac
