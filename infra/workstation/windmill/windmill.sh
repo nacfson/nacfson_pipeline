@@ -15,28 +15,39 @@ esac; done
 if ! { [[ -n "${state_dir}" ]] && state_lex="$(realpath -s -m "${state_dir}")" && [[ ! -L "${state_lex}" ]]; }; then echo "ERROR: Invalid or symlinked state_dir '${state_dir}'" >&2; exit 1; fi
 state_dir="$(realpath -m "${state_lex}")"
 for bad in / /tmp /var/tmp "$(realpath -m /tmp)" "$(realpath -m /var/tmp)" "${SCRIPT_DIR}" "$(realpath -m "${SCRIPT_DIR}/../../..")" "${HOME:+$(realpath -m "${HOME}")}" "${XDG_RUNTIME_DIR:+$(realpath -m "${XDG_RUNTIME_DIR}")}"; do [[ -n "${bad}" && "${state_dir}" == "${bad}" ]] && { echo "ERROR: Invalid state_dir '${state_dir}'" >&2; exit 1; }; done
+repo_root="$(realpath -m "${SCRIPT_DIR}/../../..")"; git_root="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel 2>/dev/null || true)"; if [[ -n "${git_root}" ]]; then git_root="$(realpath -m "${git_root}")"; fi
+for root in "${repo_root}" "${git_root}"; do [[ -n "${root}" && "${root}" != "/" && "${state_dir}/" == "${root}/"* ]] && { echo "ERROR: Invalid state_dir '${state_dir}' (must be outside the repository)" >&2; exit 1; }; done
 if [[ -e "${state_dir}" && ( ! -d "${state_dir}" || -L "${state_dir}" || ! -O "${state_dir}" ) ]]; then echo "ERROR: Refusing untrusted state_dir: ${state_dir}" >&2; exit 1; fi
 runtime_env="${state_dir}/runtime.env"
 if [[ -L "${runtime_env}" || ( -e "${runtime_env}" && ( ! -f "${runtime_env}" || ! -O "${runtime_env}" ) ) ]]; then echo "ERROR: Refusing untrusted runtime.env: ${runtime_env}" >&2; exit 1; fi
 if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then echo "ERROR: docker compose plugin is required; see README" >&2; exit 1; fi
+if [[ "${cmd}" == "up" ]]; then for t in jq curl; do command -v "${t}" >/dev/null 2>&1 || { echo "ERROR: ${t} is required; see README" >&2; exit 1; }; done; fi
 compose() { local -a e=(); if [[ -f "${runtime_env}" ]]; then e=(--env-file "${runtime_env}"); fi; docker compose --project-name nacfson-windmill -f "${SCRIPT_DIR}/compose.yaml" "${e[@]}" "$@"; }
 if [[ "${cmd}" == "down" ]]; then
   rc=0; WINDMILL_DB_PASSWORD="${WINDMILL_DB_PASSWORD:-ephemeral}" WINDMILL_SUPERADMIN_SECRET="" WINDMILL_ADMIN_PASSWORD="" compose down -v --remove-orphans || rc=$?; if [[ "${rc}" -ne 0 ]]; then echo "ERROR: docker compose down failed (exit ${rc}); preserving ${state_dir}" >&2; exit "${rc}"; fi
   if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then systemctl --user stop nacfson-windmill-ttl.timer >/dev/null 2>&1 || true; if [[ "${reason}" != "ttl-expired" ]]; then systemctl --user stop nacfson-windmill-ttl.service >/dev/null 2>&1 || true; fi; systemctl --user reset-failed nacfson-windmill-ttl.timer nacfson-windmill-ttl.service >/dev/null 2>&1 || true; fi
-  if [[ -f "${state_dir}/watchdog.pid" && ! -L "${state_dir}/watchdog.pid" && -O "${state_dir}/watchdog.pid" ]]; then old_pid=$(cat "${state_dir}/watchdog.pid" 2>/dev/null || true); if [[ "${old_pid}" =~ ^[0-9]+$ && "${old_pid}" != "$$" ]]; then kill "${old_pid}" 2>/dev/null || true; fi; fi
+  if [[ -f "${state_dir}/watchdog.pid" && ! -L "${state_dir}/watchdog.pid" && -O "${state_dir}/watchdog.pid" ]]; then
+    old_pid=$(cat "${state_dir}/watchdog.pid" 2>/dev/null || true)
+    if [[ "${old_pid}" =~ ^[0-9]+$ && "${old_pid}" != "$$" ]] && (( 10#${old_pid} > 1 )) && kill -0 "${old_pid}" 2>/dev/null; then
+      wd_cmd="$(if [[ -r "/proc/${old_pid}/cmdline" ]]; then tr '\0' ' ' < "/proc/${old_pid}/cmdline" 2>/dev/null; else ps -ww -o args= -p "${old_pid}" 2>/dev/null; fi || true)"
+      if [[ "${wd_cmd% }" == *" nacfson-windmill-watchdog "* && "${wd_cmd% }" == *" ${SCRIPT_DIR}/windmill.sh ${state_dir}" ]]; then kill "${old_pid}" 2>/dev/null || true; fi
+    fi
+  fi
   if [[ -d "${state_dir}" && ! -L "${state_dir}" ]]; then rm -f "${state_dir}/runtime.env" "${state_dir}/watchdog.pid" "${state_dir}/empty-kubeconfig"; if [[ -L "${state_dir}/empty-gcloud" ]]; then rm -f "${state_dir}/empty-gcloud"; else rm -rf "${state_dir}/empty-gcloud"; fi; rmdir "${state_dir}" 2>/dev/null || true; fi
   echo "Windmill ephemeral ops stack torn down (reason=${reason})."; exit 0
 fi
 if [[ ! "${ttl}" =~ ^[0-9]+$ ]] || (( 10#${ttl} < 1 || 10#${ttl} > 240 )); then echo "ERROR: --ttl must be 1..240" >&2; exit 1; fi; ttl=$((10#${ttl}))
 if [[ ! "${port}" =~ ^[0-9]+$ ]] || (( 10#${port} < 1024 || 10#${port} > 65535 )); then echo "ERROR: --port must be 1024..65535" >&2; exit 1; fi; port=$((10#${port}))
 [[ "${workspace}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ && -n "${vault_addr}" ]] || { echo "ERROR: Invalid workspace or VAULT_ADDR" >&2; exit 1; }
+[[ -z "${KUBECONFIG_HOST_PATH:-}" || -f "${KUBECONFIG_HOST_PATH}" ]] || { echo "ERROR: KUBECONFIG_HOST_PATH not found" >&2; exit 1; }
+[[ -z "${GCLOUD_CONFIG_HOST_DIR:-}" || -d "${GCLOUD_CONFIG_HOST_DIR}" ]] || { echo "ERROR: GCLOUD_CONFIG_HOST_DIR not found" >&2; exit 1; }
 vault_token="${VAULT_TOKEN:-}"; unset VAULT_TOKEN WINDMILL_IMAGE POSTGRES_IMAGE WINDMILL_PORT WINDMILL_WORKSPACE WINDMILL_TTL_MINUTES VAULT_ADDR WINDMILL_DB_PASSWORD WINDMILL_SUPERADMIN_SECRET WINDMILL_ADMIN_PASSWORD KUBECONFIG_MOUNT_SOURCE GCLOUD_CONFIG_MOUNT_SOURCE
 "${SCRIPT_DIR}/windmill.sh" down --reason clean-start --state-dir "${state_dir}" >/dev/null; (umask 077 && mkdir -p "${state_dir}"); chmod 700 "${state_dir}"
-if [[ -n "${KUBECONFIG_HOST_PATH:-}" ]]; then [[ -f "${KUBECONFIG_HOST_PATH}" ]] || { echo "ERROR: KUBECONFIG_HOST_PATH not found" >&2; exit 1; }; kube_src="$(realpath "${KUBECONFIG_HOST_PATH}")"
+if [[ -n "${KUBECONFIG_HOST_PATH:-}" ]]; then kube_src="$(realpath "${KUBECONFIG_HOST_PATH}")"
 elif [[ -n "${KUBECONFIG:-}" && "${KUBECONFIG}" != *:* && -f "${KUBECONFIG}" ]]; then kube_src="$(realpath "${KUBECONFIG}")"
 elif [[ -n "${HOME:-}" && -f "${HOME}/.kube/config" ]]; then kube_src="$(realpath "${HOME}/.kube/config")"
 else kube_src="${state_dir}/empty-kubeconfig"; [[ ! -L "${kube_src}" ]] || exit 1; (umask 077 && : > "${kube_src}"); chmod 600 "${kube_src}"; fi
-if [[ -n "${GCLOUD_CONFIG_HOST_DIR:-}" ]]; then [[ -d "${GCLOUD_CONFIG_HOST_DIR}" ]] || { echo "ERROR: GCLOUD_CONFIG_HOST_DIR not found" >&2; exit 1; }; gcloud_src="$(realpath "${GCLOUD_CONFIG_HOST_DIR}")"
+if [[ -n "${GCLOUD_CONFIG_HOST_DIR:-}" ]]; then gcloud_src="$(realpath "${GCLOUD_CONFIG_HOST_DIR}")"
 elif [[ -n "${CLOUDSDK_CONFIG:-}${HOME:-}" && -d "${CLOUDSDK_CONFIG:-${HOME:-}/.config/gcloud}" ]]; then gcloud_src="$(realpath "${CLOUDSDK_CONFIG:-${HOME:-}/.config/gcloud}")"
 else gcloud_src="${state_dir}/empty-gcloud"; [[ ! -L "${gcloud_src}" ]] || exit 1; (umask 077 && mkdir -p "${gcloud_src}"); [[ -d "${gcloud_src}" && ! -L "${gcloud_src}" && -O "${gcloud_src}" ]] || exit 1; chmod 700 "${gcloud_src}"; fi
 rand_hex() { openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n'; }
@@ -60,7 +71,7 @@ if command -v systemd-run >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&
   systemd-run --user --unit=nacfson-windmill-ttl --on-active="${ttl}m" --timer-property=AccuracySec=1s "${sd_env[@]}" -- "${SCRIPT_DIR}/windmill.sh" down --reason ttl-expired --state-dir "${state_dir}" >/dev/null; teardown_timer="systemd-user-timer (nacfson-windmill-ttl.timer)"
 else
   # shellcheck disable=SC2016
-  nohup bash -c 'sleep "$1" && exec "$2" down --reason ttl-expired --state-dir "$3"' _ "$((ttl * 60))" "${SCRIPT_DIR}/windmill.sh" "${state_dir}" >/dev/null 2>&1 </dev/null &
+  nohup bash -c 'trap "kill \"\${sp:-}\" 2>/dev/null || true; exit 0" TERM INT; sleep "$1" & sp=$!; wait "${sp}" && exec "$2" down --reason ttl-expired --state-dir "$3"' nacfson-windmill-watchdog "$((ttl * 60))" "${SCRIPT_DIR}/windmill.sh" "${state_dir}" >/dev/null 2>&1 </dev/null &
   watchdog_pid=$!; printf '%s\n' "${watchdog_pid}" > "${state_dir}/watchdog.pid"; teardown_timer="detached-watchdog (pid=${watchdog_pid})"
 fi
 trap - ERR INT TERM

@@ -14,14 +14,15 @@ Throwaway loopback-only (`127.0.0.1`) Windmill Community Edition stack for runni
 ## 2. Prerequisites
 
 1. **Docker Engine & Docker Compose v2 plugin (`docker compose`)**, with the operator user in the `docker` group (or an active `DOCKER_HOST` context). `windmill.sh` fails immediately if `docker` or `docker compose` is unavailable.
-2. **Cluster & GCS State Access**:
+2. **Host CLI utilities (`jq`, `curl`)** on `PATH` (`windmill.sh up` preflights `docker`, `docker compose`, `jq`, and `curl` before tearing down any prior stack or writing state).
+3. **Cluster & GCS State Access**:
    - Port-forward OpenBao to localhost in a separate terminal:
      ```bash
      kubectl -n vault port-forward svc/openbao-service 8200:8200
      ```
    - Valid `kubeconfig` (defaults to `${KUBECONFIG}` or `~/.kube/config`, mounted `:ro` into `windmill_worker` at `/run/kube/config`) and GCP Application Default Credentials for `gs://nacfson-pipeline-tfstate` (defaults to `~/.config/gcloud`, mounted `:ro` at `/run/gcloud`).
    - Note on GKE exec plugins: `windmill_worker` is built on `ghcr.io/windmill-labs/windmill:1.901.0` + `hashicorp/terraform:1.17.2` and does not install `gke-gcloud-auth-plugin` inside the container; supply a bearer-token kubeconfig via `KUBECONFIG_HOST_PATH` if your default `~/.kube/config` invokes a host-only exec binary.
-3. **Optional `systemd --user` session** (recommended on Linux workstations for kernel-managed TTL timers; `windmill.sh` falls back to a detached watchdog process when unavailable).
+4. **Optional `systemd --user` session** (recommended on Linux workstations for kernel-managed TTL timers; `windmill.sh` falls back to a detached watchdog process when unavailable).
 
 ## 3. Git-Reproducible Workspace Sync (Zero GUI Clicks)
 

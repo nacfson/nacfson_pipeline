@@ -10,6 +10,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -84,6 +85,24 @@ def write_executable(path: Path, content: str) -> Path:
     path.write_text(content, encoding="utf-8")
     path.chmod(stat.S_IRWXU)
     return path
+
+
+def is_pid_running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    status_path = Path(f"/proc/{pid}/status")
+    if status_path.exists():
+        try:
+            for line in status_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("State:"):
+                    return not line.split(":", 1)[1].lstrip().startswith(("Z", "X"))
+        except OSError:
+            return False
+    return True
 
 
 def bwrap_supports_windmill_plans(plans_dir: Path) -> bool:
@@ -632,7 +651,7 @@ class WindmillOpsStackTests(unittest.TestCase):
 
     def test_windmill_sh_line_budget_docker_only_and_missing_docker_guard(self):
         lines = WINDMILL_SH.read_text(encoding="utf-8").splitlines()
-        self.assertLessEqual(len(lines), 70, f"windmill.sh has {len(lines)} lines (max 70)")
+        self.assertLessEqual(len(lines), 80, f"windmill.sh has {len(lines)} lines (max 80)")
         compose_defs = [l for l in lines if l.startswith("compose()")]
         self.assertEqual(len(compose_defs), 1, "windmill.sh must define exactly one compose() helper")
 
@@ -1065,24 +1084,288 @@ class WindmillOpsStackTests(unittest.TestCase):
                                 pass
 
                 state_live_wd = tmp_path / "state_live_wd"
-                state_live_wd.mkdir()
-                (state_live_wd / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
-                watchdog = subprocess.Popen([real_sleep, "60"])
+                with MockWindmillServer(expected_token_file=state_live_wd / "runtime.env") as live_server:
+                    write_executable(
+                        mock_bin / "sleep",
+                        "#!/usr/bin/env bash\n"
+                        f'exec "{real_sleep}" "$1"\n',
+                    )
+                    live_wd_pid = None
+                    try:
+                        res_live_up = subprocess.run(
+                            [str(WINDMILL_SH), "up", "--ttl", "15", "--port", str(live_server.port), "--state-dir", str(state_live_wd)],
+                            env={"PATH": env["PATH"], "HOME": str(tmp_path)},
+                            text=True,
+                            capture_output=True,
+                        )
+                        self.assertEqual(res_live_up.returncode, 0, res_live_up.stderr)
+                        live_match = re.search(r"TEARDOWN_TIMER=detached-watchdog \(pid=(\d+)\)", res_live_up.stdout)
+                        self.assertIsNotNone(live_match, res_live_up.stdout)
+                        assert live_match is not None
+                        live_wd_pid = int(live_match.group(1))
+                        self.assertTrue(is_pid_running(live_wd_pid))
+
+                        res_kill = subprocess.run(
+                            [str(WINDMILL_SH), "down", "--state-dir", str(state_live_wd)],
+                            env={"PATH": env["PATH"], "HOME": str(tmp_path)},
+                            text=True,
+                            capture_output=True,
+                        )
+                        self.assertEqual(res_kill.returncode, 0, res_kill.stderr)
+                        self.assertFalse(state_live_wd.exists())
+                        deadline = time.monotonic() + 2.0
+                        still_alive = True
+                        while time.monotonic() < deadline:
+                            if not is_pid_running(live_wd_pid):
+                                still_alive = False
+                                break
+                            time.sleep(0.05)
+                        self.assertFalse(still_alive, f"real watchdog pid {live_wd_pid} was not terminated on down")
+                    finally:
+                        if live_wd_pid is not None and live_wd_pid > 1:
+                            try:
+                                os.kill(live_wd_pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+
+                sig_marker = tmp_path / "unrelated_signaled.txt"
+                ready_marker = tmp_path / "unrelated_ready.txt"
+                unrelated = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-c",
+                        (
+                            "import pathlib, signal, sys, time\n"
+                            "def _on_term(signum, frame):\n"
+                            "    pathlib.Path(sys.argv[1]).write_text('SIGNALED\\n', encoding='utf-8')\n"
+                            "    sys.exit(0)\n"
+                            "signal.signal(signal.SIGTERM, _on_term)\n"
+                            "pathlib.Path(sys.argv[2]).write_text('READY\\n', encoding='utf-8')\n"
+                            "time.sleep(60)\n"
+                        ),
+                        str(sig_marker),
+                        str(ready_marker),
+                    ]
+                )
                 try:
-                    (state_live_wd / "watchdog.pid").write_text(f"{watchdog.pid}\n", encoding="utf-8")
-                    res_kill = subprocess.run(
-                        [str(WINDMILL_SH), "down", "--state-dir", str(state_live_wd)],
+                    deadline = time.monotonic() + 5.0
+                    while time.monotonic() < deadline and not ready_marker.is_file():
+                        time.sleep(0.02)
+                    self.assertTrue(ready_marker.is_file())
+
+                    stale_down_state = tmp_path / "state_stale_down"
+                    stale_down_state.mkdir()
+                    (stale_down_state / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
+                    (stale_down_state / "watchdog.pid").write_text(f"{unrelated.pid}\n", encoding="utf-8")
+                    res_stale_down = subprocess.run(
+                        [str(WINDMILL_SH), "down", "--state-dir", str(stale_down_state)],
                         env={"PATH": env["PATH"], "HOME": str(tmp_path)},
                         text=True,
                         capture_output=True,
                     )
-                    self.assertEqual(res_kill.returncode, 0, res_kill.stderr)
-                    self.assertFalse(state_live_wd.exists())
-                    watchdog.wait(timeout=1.5)
+                    self.assertEqual(res_stale_down.returncode, 0, res_stale_down.stderr)
+                    self.assertFalse(stale_down_state.exists())
+                    time.sleep(0.1)
+                    self.assertIsNone(unrelated.poll(), "stale watchdog.pid must never signal an unrelated live process")
+                    self.assertFalse(sig_marker.exists())
+
+                    stale_up_state = tmp_path / "state_stale_up"
+                    stale_up_state.mkdir()
+                    (stale_up_state / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
+                    (stale_up_state / "watchdog.pid").write_text(f"{unrelated.pid}\n", encoding="utf-8")
+                    write_executable(mock_bin / "systemctl", "#!/usr/bin/env bash\nexit 0\n")
+                    with MockWindmillServer(expected_token_file=stale_up_state / "runtime.env") as stale_up_server:
+                        res_stale_up = subprocess.run(
+                            [str(WINDMILL_SH), "up", "--port", str(stale_up_server.port), "--state-dir", str(stale_up_state)],
+                            env={"PATH": env["PATH"], "HOME": str(tmp_path)},
+                            text=True,
+                            capture_output=True,
+                        )
+                        self.assertEqual(res_stale_up.returncode, 0, res_stale_up.stderr)
+                        time.sleep(0.1)
+                        self.assertIsNone(unrelated.poll(), "up clean-start must never signal an unrelated live process")
+                        self.assertFalse(sig_marker.exists())
+                    subprocess.run(
+                        [str(WINDMILL_SH), "down", "--state-dir", str(stale_up_state)],
+                        env={"PATH": env["PATH"], "HOME": str(tmp_path)},
+                        check=True,
+                        text=True,
+                        capture_output=True,
+                    )
                 finally:
-                    if watchdog.poll() is None:
-                        watchdog.kill()
-                        watchdog.wait(timeout=3)
+                    if unrelated.poll() is None:
+                        unrelated.kill()
+                        unrelated.wait(timeout=3)
+
+                dead_proc = subprocess.Popen([sys.executable, "-c", "pass"])
+                dead_proc.wait(timeout=5)
+                dead_state = tmp_path / "state_dead_pid"
+                dead_state.mkdir()
+                (dead_state / "runtime.env").write_text("WINDMILL_DB_PASSWORD=ephemeral\n", encoding="utf-8")
+                (dead_state / "watchdog.pid").write_text(f"{dead_proc.pid}\n", encoding="utf-8")
+                res_dead = subprocess.run(
+                    [str(WINDMILL_SH), "down", "--state-dir", str(dead_state)],
+                    env={"PATH": env["PATH"], "HOME": str(tmp_path)},
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(res_dead.returncode, 0, res_dead.stderr)
+                self.assertFalse(dead_state.exists())
+
+    def test_windmill_sh_preflight_blocks_before_teardown_on_missing_jq_or_curl(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            prior_state = tmp_path / "prior_state"
+            prior_state.mkdir()
+            sentinel = "WINDMILL_DB_PASSWORD=ephemeral\nWINDMILL_PORT=18111\n"
+            runtime_env = prior_state / "runtime.env"
+            runtime_env.write_text(sentinel, encoding="utf-8")
+            docker_log = tmp_path / "docker.log"
+
+            base_tools_bin = tmp_path / "base_tools"
+            base_tools_bin.mkdir()
+            for tool in (
+                "bash",
+                "dirname",
+                "realpath",
+                "cat",
+                "rm",
+                "rmdir",
+                "mkdir",
+                "id",
+                "printf",
+                "pwd",
+                "git",
+                "tr",
+                "chmod",
+                "seq",
+                "sleep",
+                "od",
+                "ps",
+                "touch",
+                "mv",
+            ):
+                resolved = shutil.which(tool)
+                if resolved:
+                    os.symlink(resolved, base_tools_bin / tool)
+            write_executable(
+                base_tools_bin / "docker",
+                "#!/usr/bin/env bash\n"
+                f'echo "$*" >> "{docker_log}"\n'
+                'if [[ "${1:-}" == "compose" && "${2:-}" == "version" ]]; then exit 0; fi\n'
+                "exit 0\n",
+            )
+
+            no_jq_bin = tmp_path / "no_jq_bin"
+            no_jq_bin.mkdir()
+            curl_bin = shutil.which("curl")
+            self.assertIsNotNone(curl_bin)
+            assert curl_bin is not None
+            os.symlink(curl_bin, no_jq_bin / "curl")
+
+            res_no_jq = subprocess.run(
+                [str(WINDMILL_SH), "up", "--state-dir", str(prior_state)],
+                env={"PATH": f"{no_jq_bin}:{base_tools_bin}", "HOME": str(tmp_path)},
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(res_no_jq.returncode, 0)
+            self.assertIn("jq is required", res_no_jq.stderr)
+            self.assertEqual(runtime_env.read_text(encoding="utf-8"), sentinel)
+            no_jq_calls = docker_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(no_jq_calls, ["compose version"])
+
+            docker_log.unlink()
+            no_curl_bin = tmp_path / "no_curl_bin"
+            no_curl_bin.mkdir()
+            jq_bin = shutil.which("jq")
+            self.assertIsNotNone(jq_bin)
+            assert jq_bin is not None
+            os.symlink(jq_bin, no_curl_bin / "jq")
+
+            res_no_curl = subprocess.run(
+                [str(WINDMILL_SH), "up", "--state-dir", str(prior_state)],
+                env={"PATH": f"{no_curl_bin}:{base_tools_bin}", "HOME": str(tmp_path)},
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(res_no_curl.returncode, 0)
+            self.assertIn("curl is required", res_no_curl.stderr)
+            self.assertEqual(runtime_env.read_text(encoding="utf-8"), sentinel)
+            no_curl_calls = docker_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(no_curl_calls, ["compose version"])
+
+            docker_log.unlink()
+            res_bad_kube = subprocess.run(
+                [str(WINDMILL_SH), "up", "--state-dir", str(prior_state)],
+                env={
+                    "PATH": f"{no_jq_bin}:{no_curl_bin}:{base_tools_bin}",
+                    "HOME": str(tmp_path),
+                    "KUBECONFIG_HOST_PATH": str(tmp_path / "missing-kubeconfig"),
+                },
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(res_bad_kube.returncode, 0)
+            self.assertIn("KUBECONFIG_HOST_PATH not found", res_bad_kube.stderr)
+            self.assertEqual(runtime_env.read_text(encoding="utf-8"), sentinel)
+            self.assertEqual(docker_log.read_text(encoding="utf-8").splitlines(), ["compose version"])
+
+    def test_windmill_sh_rejects_state_dir_inside_repository_before_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mock_bin = tmp_path / "bin"
+            mock_bin.mkdir()
+            docker_log = tmp_path / "docker.log"
+            write_executable(
+                mock_bin / "docker",
+                "#!/usr/bin/env bash\n"
+                f'echo "$*" >> "{docker_log}"\n'
+                "exit 0\n",
+            )
+            write_executable(mock_bin / "systemctl", "#!/usr/bin/env bash\nexit 1\n")
+            repo_symlink = tmp_path / "repo_link"
+            os.symlink(WINDMILL_DIR, repo_symlink)
+            env = {
+                "PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "HOME": str(tmp_path),
+            }
+            candidates = [
+                (WINDMILL_DIR / "tmp_test_state_rel", "infra/workstation/windmill/tmp_test_state_rel", REPO_ROOT),
+                (WINDMILL_DIR / "tmp_test_state_abs", str(WINDMILL_DIR / "tmp_test_state_abs"), tmp_path),
+                (REPO_ROOT / ".tmp_test_windmill_state", str(REPO_ROOT / ".tmp_test_windmill_state"), tmp_path),
+                (WINDMILL_DIR / "tmp_test_sym_nested", str(repo_symlink / "tmp_test_sym_nested"), tmp_path),
+            ]
+            for abs_target, arg_value, cwd in candidates:
+                self.assertFalse(abs_target.exists(), f"preexisting test artifact {abs_target}")
+                try:
+                    for subcmd in ("up", "down"):
+                        res = subprocess.run(
+                            [str(WINDMILL_SH), subcmd, "--state-dir", arg_value],
+                            env=env,
+                            cwd=str(cwd),
+                            text=True,
+                            capture_output=True,
+                        )
+                        self.assertNotEqual(res.returncode, 0, f"{subcmd} must reject {arg_value!r}")
+                        self.assertIn("Invalid state_dir", res.stderr)
+                        self.assertIn("outside the repository", res.stderr)
+                        self.assertFalse(abs_target.exists(), f"{subcmd} created {abs_target}")
+
+                        res_env = subprocess.run(
+                            [str(WINDMILL_SH), subcmd],
+                            env={**env, "WINDMILL_STATE_DIR": arg_value},
+                            cwd=str(cwd),
+                            text=True,
+                            capture_output=True,
+                        )
+                        self.assertNotEqual(res_env.returncode, 0, f"{subcmd} WINDMILL_STATE_DIR={arg_value!r} must fail")
+                        self.assertIn("Invalid state_dir", res_env.stderr)
+                        self.assertIn("outside the repository", res_env.stderr)
+                        self.assertFalse(abs_target.exists(), f"{subcmd} env created {abs_target}")
+                finally:
+                    shutil.rmtree(abs_target, ignore_errors=True)
+            self.assertFalse(docker_log.exists(), "docker must not be called for invalid in-repo state_dir")
 
     def test_run_tf_apply_rejects_plan_sha256_mismatch_without_applying(self):
         plan_bytes = b"terraform-plan-bytes-v1\n"
@@ -1321,6 +1604,8 @@ class WindmillOpsStackTests(unittest.TestCase):
             self.assertNotIn(obsolete, windmill_readme)
         self.assertIn("windmill.sh up", windmill_readme)
         self.assertIn("windmill.sh down", windmill_readme)
+        self.assertIn("jq", windmill_readme)
+        self.assertIn("curl", windmill_readme)
         self.assertIn("Non-goals", windmill_readme)
         self.assertNotIn(".env.example", windmill_readme)
 
