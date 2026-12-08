@@ -14,6 +14,31 @@ value:
           plan_id:
             type: javascript
             expr: flow_input.plan_id ?? ""
+  failure_module:
+    id: failure
+    summary: Notify Discord on vault_tf_plan failure
+    value:
+      type: script
+      path: f/vault/tf_notify
+      input_transforms:
+        flow_name:
+          type: static
+          value: f/vault/vault_tf_plan
+        run_id:
+          type: javascript
+          expr: flow_job_id ?? ""
+        step_id:
+          type: javascript
+          expr: error.step_id ?? "plan"
+        error_message:
+          type: javascript
+          expr: error.message ?? ""
+        plan_id:
+          type: javascript
+          expr: flow_input.plan_id ?? ""
+        error_name:
+          type: javascript
+          expr: error.name ?? ""
 schema:
   $schema: "https://json-schema.org/draft/2020-12/schema"
   type: object

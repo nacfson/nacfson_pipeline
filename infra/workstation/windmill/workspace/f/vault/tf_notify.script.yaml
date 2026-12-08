@@ -1,0 +1,41 @@
+summary: Notify Discord on infra/vault flow failure
+description: Reads the Discord webhook URL from OpenBao kv/data/notify/discord/windmill using f/vault/vault_notify_token and posts a compact failure notification without leaking secrets.
+lock: []
+kind: script
+language: bash
+schema:
+  $schema: "https://json-schema.org/draft/2020-12/schema"
+  type: object
+  order:
+    - flow_name
+    - run_id
+    - step_id
+    - error_message
+    - plan_id
+    - error_name
+  properties:
+    flow_name:
+      type: string
+      description: Windmill flow path that failed
+      default: ""
+    run_id:
+      type: string
+      description: Windmill flow job ID
+      default: ""
+    step_id:
+      type: string
+      description: Failing flow step identifier
+      default: ""
+    error_message:
+      type: string
+      description: Error message emitted by the failed step
+      default: ""
+    plan_id:
+      type: string
+      description: Saved Terraform plan identifier when present
+      default: ""
+    error_name:
+      type: string
+      description: Error type or name emitted by Windmill
+      default: ""
+  required: []

@@ -12,6 +12,7 @@ default_state_dir() {
   fi
 }
 
+target="terraform"
 provider="${VAULT_TOKEN_PROVIDER:-env}"
 vault_addr=""
 port=""
@@ -23,10 +24,12 @@ usage() {
   cat <<'EOF'
 Usage: load-vault-token.sh [OPTIONS]
 
-Loads VAULT_TOKEN into the running ephemeral Windmill stack's single secret
-variable (f/vault/vault_token) and optionally updates f/vault/vault_addr.
+Loads an ephemeral OpenBao token into the running ephemeral Windmill stack
+(f/vault/vault_token or f/vault/vault_notify_token) and optionally updates
+f/vault/vault_addr.
 
 Options:
+  --target <terraform|notify>  Target OpenBao token slot (default: terraform)
   --provider <env|prompt|bws>  Token source (default: env or VAULT_TOKEN_PROVIDER)
   --vault-addr <url>           Also update Windmill variable f/vault/vault_addr
   --port <port>                Override Windmill loopback port from runtime.env
@@ -38,6 +41,11 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --target)
+      [[ $# -ge 2 ]] || { echo "ERROR: --target requires a value" >&2; exit 1; }
+      target="$2"
+      shift 2
+      ;;
     --provider)
       [[ $# -ge 2 ]] || { echo "ERROR: --provider requires a value" >&2; exit 1; }
       provider="$2"
@@ -76,32 +84,53 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+case "${target}" in
+  terraform)
+    token_env_name="VAULT_TOKEN"
+    var_path="f/vault/vault_token"
+    var_desc="Ephemeral OpenBao vault-terraform token"
+    prompt_label="Enter OpenBao VAULT_TOKEN (input hidden): "
+    ;;
+  notify)
+    token_env_name="VAULT_NOTIFY_TOKEN"
+    var_path="f/vault/vault_notify_token"
+    var_desc="Ephemeral OpenBao windmill-notify token"
+    prompt_label="Enter OpenBao VAULT_NOTIFY_TOKEN (input hidden): "
+    ;;
+  *)
+    echo "ERROR: Unsupported target '${target}' (expected terraform or notify)" >&2
+    exit 1
+    ;;
+esac
+
 token=""
 
 cleanup() {
-  unset token VAULT_TOKEN
+  unset token VAULT_TOKEN VAULT_NOTIFY_TOKEN
 }
 trap cleanup EXIT
 
 resolve_vault_token() {
+  local env_val
   case "${provider}" in
     env)
-      if [[ -z "${VAULT_TOKEN:-}" ]]; then
-        echo "ERROR: VAULT_TOKEN is unset or empty; export VAULT_TOKEN or pass --provider prompt" >&2
+      env_val="${!token_env_name:-}"
+      if [[ -z "${env_val}" ]]; then
+        echo "ERROR: ${token_env_name} is unset or empty; export ${token_env_name} or pass --provider prompt" >&2
         return 1
       fi
-      token="${VAULT_TOKEN}"
+      token="${env_val}"
       ;;
     prompt)
       if [[ -t 0 ]]; then
-        printf 'Enter OpenBao VAULT_TOKEN (input hidden): ' >&2
+        printf '%s' "${prompt_label}" >&2
         IFS= read -r -s token || true
         printf '\n' >&2
       else
         IFS= read -r token || true
       fi
       if [[ -z "${token}" ]]; then
-        echo "ERROR: Empty VAULT_TOKEN received from prompt" >&2
+        echo "ERROR: Empty ${token_env_name} received from prompt" >&2
         return 1
       fi
       ;;
@@ -303,10 +332,10 @@ upsert_windmill_var \
   "${base_url}" \
   "${workspace}" \
   "${superadmin_secret}" \
-  "f/vault/vault_token" \
+  "${var_path}" \
   "${token}" \
   "true" \
-  "Ephemeral OpenBao vault-terraform token"
+  "${var_desc}"
 
 if [[ -n "${vault_addr}" ]]; then
   upsert_windmill_var \
@@ -319,4 +348,4 @@ if [[ -n "${vault_addr}" ]]; then
     "OpenBao VAULT_ADDR reachable from Windmill worker"
 fi
 
-echo "Loaded f/vault/vault_token into workspace '${workspace}' via provider '${provider}'."
+echo "Loaded ${var_path} into workspace '${workspace}' via provider '${provider}'."

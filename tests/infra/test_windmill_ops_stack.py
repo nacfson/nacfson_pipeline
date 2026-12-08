@@ -30,6 +30,8 @@ WORKSPACE_DIR = WINDMILL_DIR / "workspace"
 RUN_TF_PLAN_SH = WORKSPACE_DIR / "f" / "vault" / "run_tf_plan.sh"
 RUN_TF_APPLY_SH = WORKSPACE_DIR / "f" / "vault" / "run_tf_apply.sh"
 RUN_TF_APPLY_YAML = WORKSPACE_DIR / "f" / "vault" / "run_tf_apply.script.yaml"
+TF_NOTIFY_SH = WORKSPACE_DIR / "f" / "vault" / "tf_notify.sh"
+TF_NOTIFY_YAML = WORKSPACE_DIR / "f" / "vault" / "tf_notify.script.yaml"
 PLAN_FLOW_YAML = WORKSPACE_DIR / "f" / "vault" / "vault_tf_plan.flow" / "flow.yaml"
 APPLY_FLOW_YAML = WORKSPACE_DIR / "f" / "vault" / "vault_tf_apply.flow" / "flow.yaml"
 README_PATH = WINDMILL_DIR / "README.md"
@@ -241,6 +243,146 @@ class MockWindmillServer:
 
             def do_POST(self):
                 self._handle("POST")
+
+        class ReusableHTTPServer(http.server.ThreadingHTTPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self._httpd = ReusableHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self._httpd.server_address[1]
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self._httpd is not None:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+
+
+class MockOpenBaoServer:
+    def __init__(
+        self,
+        expected_token: str,
+        kv_secrets: dict[str, dict] | None = None,
+        fail_status: int | None = None,
+    ):
+        self.expected_token = expected_token
+        self.kv_secrets: dict[str, dict] = copy.deepcopy(kv_secrets) if kv_secrets else {}
+        self.fail_status = fail_status
+        self.requests: list[dict] = []
+        self._lock = threading.Lock()
+        self._httpd: http.server.ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self.port = 0
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def __enter__(self):
+        parent = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def _send(self, code: int, payload: str) -> None:
+                data = payload.encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                token = self.headers.get("X-Vault-Token", "")
+                with parent._lock:
+                    parent.requests.append(
+                        {
+                            "method": "GET",
+                            "path": self.path,
+                            "vault_token": token,
+                        }
+                    )
+                    if token != parent.expected_token:
+                        self._send(403, '{"errors":["permission denied"]}')
+                        return
+                    if parent.fail_status is not None:
+                        self._send(parent.fail_status, '{"errors":["injected failure"]}')
+                        return
+                    prefix = "/v1/kv/data/"
+                    if not self.path.startswith(prefix):
+                        self._send(404, '{"errors":[]}')
+                        return
+                    subpath = self.path[len(prefix) :]
+                    if subpath not in parent.kv_secrets:
+                        self._send(404, '{"errors":[]}')
+                        return
+                    self._send(200, json.dumps({"data": {"data": parent.kv_secrets[subpath]}}))
+
+        class ReusableHTTPServer(http.server.ThreadingHTTPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self._httpd = ReusableHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self._httpd.server_address[1]
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self._httpd is not None:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+
+
+class MockWebhookCaptureServer:
+    def __init__(self, response_status: int = 204):
+        self.response_status = response_status
+        self.requests: list[dict] = []
+        self._lock = threading.Lock()
+        self._httpd: http.server.ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self.port = 0
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def __enter__(self):
+        parent = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else ""
+                parsed_json = None
+                try:
+                    parsed_json = json.loads(raw_body)
+                except Exception:
+                    parsed_json = None
+                with parent._lock:
+                    parent.requests.append(
+                        {
+                            "method": "POST",
+                            "path": self.path,
+                            "content_type": self.headers.get("Content-Type", ""),
+                            "body": raw_body,
+                            "json": parsed_json,
+                        }
+                    )
+                    code = parent.response_status
+                self.send_response(code)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
         class ReusableHTTPServer(http.server.ThreadingHTTPServer):
             allow_reuse_address = True
@@ -514,6 +656,10 @@ class WindmillOpsStackTests(unittest.TestCase):
             props = (parsed.get("schema") or {}).get("properties") or {}
             self.assertNotIn("vault_token", props)
             self.assertNotIn("VAULT_TOKEN", props)
+            self.assertNotIn("vault_notify_token", props)
+            self.assertNotIn("VAULT_NOTIFY_TOKEN", props)
+            self.assertNotIn("webhook_url", props)
+            self.assertNotIn("WEBHOOK_URL", props)
 
         self.assertFalse((WORKSPACE_DIR / "f" / "vault" / "approval_gate.sh").exists())
         self.assertFalse((WORKSPACE_DIR / "f" / "vault" / "approval_gate.script.yaml").exists())
@@ -559,7 +705,7 @@ class WindmillOpsStackTests(unittest.TestCase):
 
     def test_zero_comments_in_shell_and_python_files(self):
         sh_files = sorted(WINDMILL_DIR.rglob("*.sh"))
-        self.assertEqual(len(sh_files), 6)
+        self.assertEqual(len(sh_files), 7)
         for path in sh_files:
             text = path.read_text(encoding="utf-8")
             self.assertEqual(find_hash_comments(text, allow_shebang=True), [], f"comment in {path}")
@@ -1057,21 +1203,25 @@ class WindmillOpsStackTests(unittest.TestCase):
         )
 
         plan_flow = yaml.safe_load(PLAN_FLOW_YAML.read_text(encoding="utf-8"))
+        plan_main_modules = plan_flow["value"]["modules"]
+        self.assertEqual(len(plan_main_modules), 1)
+        self.assertEqual(plan_main_modules[0]["id"], "plan")
+        self.assertEqual(plan_main_modules[0]["value"]["type"], "script")
+        self.assertEqual(plan_main_modules[0]["value"]["path"], "f/vault/run_tf_plan")
         plan_modules = collect_flow_modules(plan_flow["value"])
-        self.assertEqual(len(plan_modules), 1)
-        self.assertEqual(plan_modules[0]["id"], "plan")
-        self.assertEqual(plan_modules[0]["value"]["type"], "script")
-        self.assertEqual(plan_modules[0]["value"]["path"], "f/vault/run_tf_plan")
+        self.assertEqual([m["id"] for m in plan_modules], ["plan", "failure"])
         for mod in plan_modules:
             self.assertNotIn("apply", str(mod.get("id", "")).lower())
             self.assertNotIn("apply", str((mod.get("value") or {}).get("path", "")).lower())
-        self.assertNotIn("failure_module", plan_flow["value"])
+        self.assertIn("failure_module", plan_flow["value"])
         self.assertNotIn("preprocessor_module", plan_flow["value"])
 
         apply_flow = yaml.safe_load(APPLY_FLOW_YAML.read_text(encoding="utf-8"))
+        apply_main_modules = apply_flow["value"]["modules"]
+        self.assertEqual([m["id"] for m in apply_main_modules], ["apply"])
         apply_modules = collect_flow_modules(apply_flow["value"])
-        self.assertEqual([m["id"] for m in apply_modules], ["apply"])
-        apply_mod = apply_modules[0]
+        self.assertEqual([m["id"] for m in apply_modules], ["apply", "failure"])
+        apply_mod = apply_main_modules[0]
         self.assertEqual(apply_mod["value"]["type"], "script")
         self.assertEqual(apply_mod["value"]["path"], "f/vault/run_tf_apply")
         self.assertEqual(
@@ -1086,8 +1236,267 @@ class WindmillOpsStackTests(unittest.TestCase):
             apply_mod["value"]["input_transforms"]["expected_plan_sha256"]["expr"],
             "flow_input.plan_sha256",
         )
-        self.assertNotIn("failure_module", apply_flow["value"])
+        self.assertIn("failure_module", apply_flow["value"])
         self.assertNotIn("preprocessor_module", apply_flow["value"])
+
+    def test_both_flows_wire_failure_module_to_tf_notify_only_on_failure(self):
+        self.assertTrue(TF_NOTIFY_SH.is_file())
+        self.assertTrue(os.access(TF_NOTIFY_SH, os.X_OK), f"{TF_NOTIFY_SH} must be executable")
+        self.assertTrue(TF_NOTIFY_YAML.is_file())
+
+        notify_meta = yaml.safe_load(TF_NOTIFY_YAML.read_text(encoding="utf-8"))
+        self.assertEqual(notify_meta["kind"], "script")
+        self.assertEqual(notify_meta["language"], "bash")
+        self.assertEqual(
+            notify_meta["schema"]["order"],
+            ["flow_name", "run_id", "step_id", "error_message", "plan_id", "error_name"],
+        )
+        self.assertEqual(notify_meta["schema"]["required"], [])
+
+        notify_sh = TF_NOTIFY_SH.read_text(encoding="utf-8")
+        self.assertIn("variables/get_value/f/vault/vault_notify_token", notify_sh)
+        self.assertNotIn("variables/get_value/f/vault/vault_token", notify_sh)
+        self.assertIn("/v1/kv/data/notify/discord/windmill", notify_sh)
+
+        for flow_path, expected_flow_name, expected_step_id in (
+            (PLAN_FLOW_YAML, "f/vault/vault_tf_plan", "plan"),
+            (APPLY_FLOW_YAML, "f/vault/vault_tf_apply", "apply"),
+        ):
+            flow = yaml.safe_load(flow_path.read_text(encoding="utf-8"))
+            val = flow["value"]
+            for mod in val["modules"]:
+                self.assertNotIn("tf_notify", str((mod.get("value") or {}).get("path", "")))
+                self.assertFalse(bool(mod.get("continue_on_error")))
+
+            self.assertIn("failure_module", val, f"{flow_path} missing failure_module")
+            fm = val["failure_module"]
+            self.assertEqual(fm["id"], "failure")
+            self.assertNotIn("retry", fm)
+            fm_val = fm["value"]
+            self.assertEqual(fm_val["type"], "script")
+            self.assertEqual(fm_val["path"], "f/vault/tf_notify")
+            transforms = fm_val["input_transforms"]
+            self.assertEqual(
+                transforms["flow_name"],
+                {"type": "static", "value": expected_flow_name},
+            )
+            self.assertEqual(
+                transforms["run_id"],
+                {"type": "javascript", "expr": 'flow_job_id ?? ""'},
+            )
+            self.assertEqual(
+                transforms["step_id"],
+                {"type": "javascript", "expr": f'error.step_id ?? "{expected_step_id}"'},
+            )
+            self.assertEqual(
+                transforms["error_message"],
+                {"type": "javascript", "expr": 'error.message ?? ""'},
+            )
+            self.assertEqual(
+                transforms["plan_id"],
+                {"type": "javascript", "expr": 'flow_input.plan_id ?? ""'},
+            )
+            self.assertEqual(
+                transforms["error_name"],
+                {"type": "javascript", "expr": 'error.name ?? ""'},
+            )
+
+    def test_tf_notify_reads_openbao_kv_and_posts_compact_discord_payload(self):
+        fake_notify_token = "hvs.notify-secret-token"
+        fake_tf_token = "hvs.tf-secret-unused"
+        long_err = (
+            "Error calling 'https://discord.com/api/webhooks/1234567890/u027LEAKED-WH' "
+            "with token hvs.LEAKED_VAULT_TOKEN_999 and Bearer eyJ.secret.jwt: "
+            + ("X" * 500)
+        )
+
+        with MockWebhookCaptureServer(response_status=204) as webhook:
+            webhook_url = f"{webhook.base_url}/api/webhooks/12345/fake-secret-hook"
+            with MockOpenBaoServer(
+                expected_token=fake_notify_token,
+                kv_secrets={"notify/discord/windmill": {"url": webhook_url}},
+            ) as openbao:
+                with MockWindmillServer(
+                    expected_token="wm-test-token",
+                    variables={
+                        "f/vault/vault_addr": {"value": openbao.base_url, "is_secret": False},
+                        "f/vault/vault_token": {"value": fake_tf_token, "is_secret": True},
+                        "f/vault/vault_notify_token": {"value": fake_notify_token, "is_secret": True},
+                    },
+                ) as windmill:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        workdir = Path(tmp) / "work"
+                        workdir.mkdir()
+                        base_env = {
+                            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                            "HOME": tmp,
+                            "WM_TOKEN": "wm-test-token",
+                            "WM_WORKSPACE": "ops",
+                            "BASE_INTERNAL_URL": windmill.base_url,
+                        }
+                        loopback_env = {
+                            **base_env,
+                            "TF_NOTIFY_ALLOW_LOOPBACK_WEBHOOK": "1",
+                        }
+
+                        res = subprocess.run(
+                            [
+                                str(TF_NOTIFY_SH),
+                                "f/vault/vault_tf_apply",
+                                "01945000-0000-7000-8000-000000000001",
+                                "apply",
+                                long_err,
+                                "vault-20261207-plan1",
+                                "ExitStatus",
+                            ],
+                            env=loopback_env,
+                            cwd=str(workdir),
+                            text=True,
+                            capture_output=True,
+                        )
+                        self.assertEqual(res.returncode, 0, res.stderr)
+
+                        for secret in (fake_notify_token, fake_tf_token, "fake-secret-hook", webhook_url):
+                            self.assertNotIn(secret, res.stdout)
+                            self.assertNotIn(secret, res.stderr)
+
+                        result_text = (workdir / "result.json").read_text(encoding="utf-8")
+                        for secret in (fake_notify_token, fake_tf_token, "fake-secret-hook", webhook_url):
+                            self.assertNotIn(secret, result_text)
+                        result_data = json.loads(result_text)
+                        self.assertNotIn("recover", result_data)
+                        self.assertEqual(
+                            result_data,
+                            {
+                                "notified": True,
+                                "flow": "f/vault/vault_tf_apply",
+                                "run_id": "01945000-0000-7000-8000-000000000001",
+                                "step_id": "apply",
+                                "plan_id": "vault-20261207-plan1",
+                                "http_status": 204,
+                            },
+                        )
+
+                        wm_paths = [r["path"] for r in windmill.requests]
+                        self.assertIn("/api/w/ops/variables/get_value/f/vault/vault_notify_token", wm_paths)
+                        self.assertNotIn("/api/w/ops/variables/get_value/f/vault/vault_token", wm_paths)
+
+                        self.assertEqual(len(openbao.requests), 1)
+                        self.assertEqual(openbao.requests[0]["path"], "/v1/kv/data/notify/discord/windmill")
+                        self.assertEqual(openbao.requests[0]["vault_token"], fake_notify_token)
+
+                        self.assertEqual(len(webhook.requests), 1)
+                        req = webhook.requests[0]
+                        self.assertEqual(req["path"], "/api/webhooks/12345/fake-secret-hook")
+                        self.assertEqual(req["content_type"], "application/json")
+                        payload = req["json"]
+                        self.assertIsInstance(payload, dict)
+                        self.assertEqual(len(payload["embeds"]), 1)
+                        embed = payload["embeds"][0]
+                        self.assertEqual(embed["title"], "Windmill failure: f/vault/vault_tf_apply")
+                        self.assertEqual(embed["color"], 15158332)
+                        self.assertEqual(
+                            embed["fields"],
+                            [
+                                {"name": "flow", "value": "f/vault/vault_tf_apply", "inline": True},
+                                {"name": "run_id", "value": "01945000-0000-7000-8000-000000000001", "inline": True},
+                                {"name": "step", "value": "apply", "inline": True},
+                                {"name": "plan_id", "value": "vault-20261207-plan1", "inline": True},
+                            ],
+                        )
+                        desc = embed["description"]
+                        self.assertLessEqual(len(desc), 403)
+                        self.assertTrue(desc.endswith("..."))
+                        self.assertIn("'[REDACTED-WEBHOOK]'", desc)
+                        self.assertIn("[REDACTED-TOKEN]", desc)
+                        self.assertIn("Bearer [REDACTED]", desc)
+                        for leaked in (
+                            "1234567890",
+                            "u027LEAKED-WH",
+                            "LEAKED-WH",
+                            "LEAKED_VAULT_TOKEN_999",
+                            "eyJ.secret.jwt",
+                        ):
+                            self.assertNotIn(leaked, desc)
+
+                        webhook.requests.clear()
+                        res_no_plan = subprocess.run(
+                            [
+                                str(TF_NOTIFY_SH),
+                                "f/vault/vault_tf_plan",
+                                "01945000-0000-7000-8000-000000000002",
+                                "plan",
+                                "terraform plan failed",
+                                "",
+                                "ExitStatus",
+                            ],
+                            env=loopback_env,
+                            cwd=str(workdir),
+                            text=True,
+                            capture_output=True,
+                        )
+                        self.assertEqual(res_no_plan.returncode, 0, res_no_plan.stderr)
+                        self.assertEqual(len(webhook.requests), 1)
+                        no_plan_fields = webhook.requests[0]["json"]["embeds"][0]["fields"]
+                        self.assertEqual([f["name"] for f in no_plan_fields], ["flow", "run_id", "step"])
+
+                        webhook.requests.clear()
+                        res_no_loopback = subprocess.run(
+                            [str(TF_NOTIFY_SH), "f/vault/vault_tf_plan", "run-3", "plan", "err", "", "ExitStatus"],
+                            env=base_env,
+                            cwd=str(workdir),
+                            text=True,
+                            capture_output=True,
+                        )
+                        self.assertNotEqual(res_no_loopback.returncode, 0)
+                        self.assertIn("failed allowlist check", res_no_loopback.stderr)
+                        self.assertEqual(webhook.requests, [])
+                        self.assertNotIn("fake-secret-hook", res_no_loopback.stdout)
+                        self.assertNotIn("fake-secret-hook", res_no_loopback.stderr)
+
+                        for bad_url in (
+                            "https://evil.example/api/webhooks/1/x",
+                            "https://discord.com.evil.example/api/webhooks/1/x",
+                        ):
+                            openbao.kv_secrets["notify/discord/windmill"] = {"url": bad_url}
+                            res_bad_url = subprocess.run(
+                                [str(TF_NOTIFY_SH), "f/vault/vault_tf_plan", "run-4", "plan", "err", "", "ExitStatus"],
+                                env=loopback_env,
+                                cwd=str(workdir),
+                                text=True,
+                                capture_output=True,
+                            )
+                            self.assertNotEqual(res_bad_url.returncode, 0, bad_url)
+                            self.assertIn("failed allowlist check", res_bad_url.stderr, bad_url)
+                            self.assertNotIn(bad_url, res_bad_url.stderr)
+                        self.assertEqual(webhook.requests, [])
+
+                        openbao.kv_secrets["notify/discord/windmill"] = {"url": webhook_url}
+                        windmill.variables["f/vault/vault_notify_token"]["value"] = "hvs.wrong-token"
+                        res_403 = subprocess.run(
+                            [str(TF_NOTIFY_SH), "f/vault/vault_tf_plan", "run-5", "plan", "err", "", "ExitStatus"],
+                            env=loopback_env,
+                            cwd=str(workdir),
+                            text=True,
+                            capture_output=True,
+                        )
+                        self.assertNotEqual(res_403.returncode, 0)
+                        self.assertNotIn("hvs.wrong-token", res_403.stderr)
+                        self.assertEqual(webhook.requests, [])
+
+                        del windmill.variables["f/vault/vault_notify_token"]
+                        openbao.requests.clear()
+                        res_missing_var = subprocess.run(
+                            [str(TF_NOTIFY_SH), "f/vault/vault_tf_plan", "run-6", "plan", "err", "", "ExitStatus"],
+                            env=loopback_env,
+                            cwd=str(workdir),
+                            text=True,
+                            capture_output=True,
+                        )
+                        self.assertNotEqual(res_missing_var.returncode, 0)
+                        self.assertIn("vault_notify_token", res_missing_var.stderr)
+                        self.assertEqual(openbao.requests, [])
+                        self.assertEqual(webhook.requests, [])
 
         apply_script_meta = yaml.safe_load(RUN_TF_APPLY_YAML.read_text(encoding="utf-8"))
         self.assertTrue({"plan_id", "expected_plan_sha256"} <= set(apply_script_meta["schema"]["required"]))
@@ -1130,6 +1539,13 @@ class WindmillOpsStackTests(unittest.TestCase):
                 self.assertIsNone(re.search(r"least[- ]privilege", line, re.I), line)
         for ee_ref in ("resume_form", "user_auth_required", "approval_gate"):
             self.assertNotIn(ee_ref, windmill_readme)
+        for notify_doc in (
+            "kv/notify/discord/windmill",
+            "windmill-notify",
+            "f/vault/vault_notify_token",
+            "bao kv put",
+        ):
+            self.assertIn(notify_doc, windmill_readme)
 
     def test_down_sh_refuses_to_delete_state_when_compose_teardown_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1545,6 +1961,56 @@ class WindmillOpsStackTests(unittest.TestCase):
                 )
                 self.assertNotEqual(res_bad_secret.returncode, 0)
                 self.assertEqual(server.requests, [])
+
+    def test_load_vault_token_target_notify_upserts_notify_secret_variable(self):
+        with MockWindmillServer(expected_token="superadmin-secret-notify") as server:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                state_dir = tmp_path / "state"
+                state_dir.mkdir()
+                runtime_env = state_dir / "runtime.env"
+                runtime_env.write_text(
+                    f"WINDMILL_PORT={server.port}\n"
+                    "WINDMILL_WORKSPACE=ops\n"
+                    "WINDMILL_SUPERADMIN_SECRET=superadmin-secret-notify\n",
+                    encoding="utf-8",
+                )
+                base_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path)}
+
+                res_env = subprocess.run(
+                    [str(LOAD_TOKEN_SH), "--target", "notify", "--provider", "env", "--state-dir", str(state_dir)],
+                    env={**base_env, "VAULT_NOTIFY_TOKEN": "hvs.notify-env-111"},
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(res_env.returncode, 0, res_env.stderr)
+                self.assertNotIn("hvs.notify-env-111", res_env.stdout)
+                self.assertNotIn("hvs.notify-env-111", res_env.stderr)
+                self.assertEqual(set(server.variables.keys()), {"f/vault/vault_notify_token"})
+                self.assertEqual(server.variables["f/vault/vault_notify_token"]["value"], "hvs.notify-env-111")
+                self.assertIs(server.variables["f/vault/vault_notify_token"]["is_secret"], True)
+
+                res_prompt = subprocess.run(
+                    [str(LOAD_TOKEN_SH), "--target", "notify", "--provider", "prompt", "--state-dir", str(state_dir)],
+                    input="hvs.notify-prompt-222\n",
+                    env=base_env,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(res_prompt.returncode, 0, res_prompt.stderr)
+                self.assertNotIn("hvs.notify-prompt-222", res_prompt.stdout)
+                self.assertNotIn("hvs.notify-prompt-222", res_prompt.stderr)
+                self.assertEqual(set(server.variables.keys()), {"f/vault/vault_notify_token"})
+                self.assertEqual(server.variables["f/vault/vault_notify_token"]["value"], "hvs.notify-prompt-222")
+                self.assertIs(server.variables["f/vault/vault_notify_token"]["is_secret"], True)
+
+                res_bad_target = subprocess.run(
+                    [str(LOAD_TOKEN_SH), "--target", "invalid", "--provider", "env", "--state-dir", str(state_dir)],
+                    env={**base_env, "VAULT_NOTIFY_TOKEN": "hvs.unused"},
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertNotEqual(res_bad_target.returncode, 0)
 
 
 if __name__ == "__main__":
