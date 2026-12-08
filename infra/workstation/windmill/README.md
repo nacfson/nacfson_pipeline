@@ -31,7 +31,7 @@ All Windmill scripts and flows live in Git under [`workspace/`](workspace/) and 
 - [`workspace/bootstrap-sync.sh`](workspace/bootstrap-sync.sh) — executed automatically by the one-shot `windmill_sync` Compose profile during `up.sh`; waits for `/api/version`, creates workspace `ops` (and binds `admin@windmill.dev`), rotates `admin@windmill.dev`'s password to the per-session `WINDMILL_ADMIN_PASSWORD` via `/api/users/set_password_of/admin%40windmill.dev`, writes a short-lived mode-`0600` `remotes.ndjson` so `wmill sync push --yes --skip-secrets --skip-variables` runs with zero tokens on CLI `argv`, and sets non-secret `f/vault/vault_addr`.
 - [`workspace/f/vault/run_tf_plan.sh`](workspace/f/vault/run_tf_plan.sh) — runs `terraform init -lockfile=readonly` and `terraform plan -detailed-exitcode -out=...`, writing `plan_id`, `plan_sha256`, and `has_changes`.
 - [`workspace/f/vault/run_tf_apply.sh`](workspace/f/vault/run_tf_apply.sh) — re-hashes `/var/lib/windmill-plans/<plan_id>.tfplan`, fails closed unless it matches `expected_plan_sha256`, runs `terraform apply`, and deletes the single-use `.tfplan` file.
-- [`workspace/f/vault/tf_notify.sh`](workspace/f/vault/tf_notify.sh) — flow failure handler (`f/vault/tf_notify`) that reads OpenBao KV v2 `kv/data/notify/discord/windmill` with `f/vault/vault_notify_token` and posts a compact Discord embed without exposing secrets.
+- [`workspace/f/vault/tf_notify.sh`](workspace/f/vault/tf_notify.sh) — flow failure handler (`f/vault/tf_notify`) that reads Windmill secret variable `f/vault/discord_webhook` (zero OpenBao calls) and posts a compact Discord embed without exposing secrets.
 - [`workspace/f/vault/vault_tf_plan.flow/flow.yaml`](workspace/f/vault/vault_tf_plan.flow/flow.yaml) — standalone read-only plan flow (`f/vault/vault_tf_plan`) with flow-level `failure_module` wired to `f/vault/tf_notify`.
 - [`workspace/f/vault/vault_tf_apply.flow/flow.yaml`](workspace/f/vault/vault_tf_apply.flow/flow.yaml) — directly triggered Community Edition apply flow (`f/vault/vault_tf_apply`) requiring `plan_id` and `plan_sha256` (`^[0-9a-f]{64}$`) plus optional `approver_note` and `kubeconfig_context`, with flow-level `failure_module` wired to `f/vault/tf_notify`.
 
@@ -108,30 +108,20 @@ Stop early (fails non-zero preserving `<state_dir>` if compose teardown fails):
 
 Both `f/vault/vault_tf_plan` and `f/vault/vault_tf_apply` attach a Community Edition flow-level `failure_module` (`id: failure`, pointing to `f/vault/tf_notify`). In Windmill Community Edition `1.901.0`, `failure_module` runs **once** after a failing step exhausts any retries, never runs on success, and keeps the overall flow status marked failed unless `{recover: true}` is returned (`tf_notify.sh` does not emit `recover: true`).
 
-### Why `tf_notify.sh` reads OpenBao directly instead of calling `vault-notify-proxy`
+### Why `tf_notify.sh` reads `f/vault/discord_webhook` instead of OpenBao or `vault-notify-proxy`
 
-`vault-notify-proxy` (`services/vault-proxies/cmd/notify-proxy/`) authenticates `POST /v1/notify/{channel}` callers strictly by resolving the peer Pod IP via the Kubernetes API (`podid.Resolver`) and checking `NOTIFY_GRANTS` plus `NetworkPolicy/notify-proxy-policy` (only in-cluster pods in namespace `observability` are permitted). Forwarding `svc/notify-gateway` from a workstation arrives at `vault-notify-proxy:8080` from `127.0.0.1`, which matches no Pod IP and fails with `403 Forbidden`.
+- **Outage independence**: A notification path that reads credentials from OpenBao goes silent precisely when OpenBao is the thing that failed, and an ephemeral 60-minute stack should not leave a webhook URL behind in OpenBao.
+- **Pod-identity constraint**: `vault-notify-proxy` (`services/vault-proxies/cmd/notify-proxy/`) authenticates `POST /v1/notify/{channel}` callers strictly by resolving peer Pod IP via the Kubernetes API (`podid.Resolver`) and checking `NOTIFY_GRANTS` plus `NetworkPolicy/notify-proxy-policy` (only in-cluster pods in namespace `observability` are permitted). Forwarding `svc/notify-gateway` from a workstation arrives at `vault-notify-proxy:8080` from `127.0.0.1`, which matches no Pod IP and fails with `403 Forbidden`.
+- **Single Windmill secret variable**: `tf_notify.sh` reads **`f/vault/discord_webhook`** (`is_secret: true`) directly from Windmill's internal variable API (`$BASE_INTERNAL_URL` with `$WM_TOKEN`), makes zero OpenBao calls, requires no Vault token, and disappears automatically when the ephemeral stack tears down.
+- **Prerequisite for live Discord delivery**: `windmill_worker` must have outbound HTTPS egress to `https://discord.com/api/webhooks/...`. Because Windmill Community Edition passes `Error::ExitStatus` for failed bash scripts without setting `error.step_id`, each flow passes `error.step_id ?? "plan"` or `error.step_id ?? "apply"` as the failing step fallback.
 
-To preserve the repository's secret boundary (Discord webhook URLs remain exclusively inside OpenBao, never in Git, `.env`, Windmill variables, or shell arguments):
-- The Discord webhook URL lives in OpenBao KV v2 at **`kv/notify/discord/windmill`** (API path `kv/data/notify/discord/windmill`, field `url`, matching `vault-notify-proxy`'s `kv/notify/discord/<channel>` layout).
-- Read access is granted by a separate single-path OpenBao policy, [`deploy/platform/vault/policies/windmill-notify.hcl`](../../../deploy/platform/vault/policies/windmill-notify.hcl) (managed by `infra/vault/policies.tf`), granting `read` on `kv/data/notify/discord/windmill` and nothing else. `vault-terraform.hcl` stays untouched with zero `kv/*` access.
-- `tf_notify.sh` reuses the existing OpenBao loopback tunnel (`kubectl -n vault port-forward svc/openbao-service 8200:8200` -> `f/vault/vault_addr`) and authenticates with a separate short-lived token stored in Windmill secret variable **`f/vault/vault_notify_token`**.
-- **Prerequisite for live Discord delivery**: the container running `windmill_worker` must have outbound HTTPS egress to `https://discord.com/api/webhooks/...` alongside its OpenBao tunnel (`VAULT_ADDR`). Because Windmill Community Edition passes `Error::ExitStatus` for failed bash scripts without setting `error.step_id`, each flow passes `error.step_id ?? "plan"` or `error.step_id ?? "apply"` as the failing step fallback.
+### Seeding `f/vault/discord_webhook` Once Per Stack
 
-### One-Time Webhook Registration & Ephemeral Notify Token Setup
+Seed `f/vault/discord_webhook` (`is_secret: true`) once after starting the stack (silent prompt + `WINDMILL_SUPERADMIN_SECRET` from `runtime.env`, keeping the URL out of Git, shell history, and `argv`):
 
-1. **Register the Discord webhook URL out of band in OpenBao** (silent prompt + stdin so the URL never enters Git, shell history, or `argv`):
-   ```bash
-   read -r -s -p "Discord webhook URL: " u && echo && printf '%s' "$u" | VAULT_ADDR=http://127.0.0.1:8200 bao kv put kv/notify/discord/windmill url=- && unset u
-   ```
-   *(If `windmill-notify` has not yet been applied via `infra/vault`, write it first with `VAULT_ADDR=http://127.0.0.1:8200 bao policy write windmill-notify deploy/platform/vault/policies/windmill-notify.hcl`.)*
-
-2. **Mint a short-lived `windmill-notify` token and load it into `f/vault/vault_notify_token`**:
-   ```bash
-   VAULT_ADDR=http://127.0.0.1:8200 bao token create -policy=windmill-notify -ttl=60m -field=token
-   ./infra/workstation/windmill/load-vault-token.sh --target notify --provider prompt
-   ```
-   *(Or pass `VAULT_NOTIFY_TOKEN="$(...)" ./infra/workstation/windmill/load-vault-token.sh --target notify --provider env`.)*
+```bash
+read -r -s -p "Discord webhook URL: " u && echo && s=$(grep '^WINDMILL_SUPERADMIN_SECRET=' "${XDG_RUNTIME_DIR:-/tmp}/nacfson-windmill/runtime.env" | cut -d= -f2-) && WM_V="$u" jq -cn '{path:"f/vault/discord_webhook",value:env.WM_V,is_secret:true}' | curl -fsS -K <(printf 'header = "Authorization: Bearer %s"\n' "$s") -H 'Content-Type: application/json' -X POST --data-binary @- "http://127.0.0.1:${WINDMILL_PORT:-8000}/api/w/ops/variables/create" >/dev/null && unset u s
+```
 
 ## 8. Bitwarden Secrets Manager (`bws`) Seam (Not Yet Implemented)
 

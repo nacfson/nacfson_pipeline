@@ -1,5 +1,5 @@
 summary: Notify Discord on infra/vault flow failure
-description: Reads the Discord webhook URL from OpenBao kv/data/notify/discord/windmill using f/vault/vault_notify_token and posts a compact failure notification without leaking secrets.
+description: Reads f/vault/discord_webhook from Windmill's variable API with zero Vault calls and posts a compact failure notification keeping secrets out of stdout, stderr, and result.json.
 lock: []
 kind: script
 language: bash

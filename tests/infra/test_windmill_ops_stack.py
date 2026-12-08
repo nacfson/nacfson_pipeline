@@ -656,8 +656,8 @@ class WindmillOpsStackTests(unittest.TestCase):
             props = (parsed.get("schema") or {}).get("properties") or {}
             self.assertNotIn("vault_token", props)
             self.assertNotIn("VAULT_TOKEN", props)
-            self.assertNotIn("vault_notify_token", props)
-            self.assertNotIn("VAULT_NOTIFY_TOKEN", props)
+            self.assertNotIn("discord_webhook", props)
+            self.assertNotIn("DISCORD_WEBHOOK", props)
             self.assertNotIn("webhook_url", props)
             self.assertNotIn("WEBHOOK_URL", props)
 
@@ -1254,9 +1254,21 @@ class WindmillOpsStackTests(unittest.TestCase):
         self.assertEqual(notify_meta["schema"]["required"], [])
 
         notify_sh = TF_NOTIFY_SH.read_text(encoding="utf-8")
-        self.assertIn("variables/get_value/f/vault/vault_notify_token", notify_sh)
-        self.assertNotIn("variables/get_value/f/vault/vault_token", notify_sh)
-        self.assertIn("/v1/kv/data/notify/discord/windmill", notify_sh)
+        self.assertIn("variables/get_value/f/vault/discord_webhook", notify_sh)
+        for forbidden_vault_ref in (
+            "vault_token",
+            "vault_notify_token",
+            "vault_addr",
+            "VAULT_ADDR",
+            "VAULT_TOKEN",
+            "X-Vault-Token",
+            "/v1/kv/",
+            "kv/data",
+            "vault kv",
+            "openbao",
+            "load-vault-token",
+        ):
+            self.assertNotIn(forbidden_vault_ref, notify_sh)
 
         for flow_path, expected_flow_name, expected_step_id in (
             (PLAN_FLOW_YAML, "f/vault/vault_tf_plan", "plan"),
@@ -1301,8 +1313,7 @@ class WindmillOpsStackTests(unittest.TestCase):
                 {"type": "javascript", "expr": 'error.name ?? ""'},
             )
 
-    def test_tf_notify_reads_openbao_kv_and_posts_compact_discord_payload(self):
-        fake_notify_token = "hvs.notify-secret-token"
+    def test_tf_notify_reads_windmill_secret_and_posts_compact_discord_payload_without_calling_vault(self):
         fake_tf_token = "hvs.tf-secret-unused"
         long_err = (
             "Error calling 'https://discord.com/api/webhooks/1234567890/u027LEAKED-WH' "
@@ -1313,15 +1324,15 @@ class WindmillOpsStackTests(unittest.TestCase):
         with MockWebhookCaptureServer(response_status=204) as webhook:
             webhook_url = f"{webhook.base_url}/api/webhooks/12345/fake-secret-hook"
             with MockOpenBaoServer(
-                expected_token=fake_notify_token,
-                kv_secrets={"notify/discord/windmill": {"url": webhook_url}},
+                expected_token=fake_tf_token,
+                kv_secrets={"notify/discord/windmill": {"url": "https://evil.example/api/webhooks/0/trap"}},
             ) as openbao:
                 with MockWindmillServer(
                     expected_token="wm-test-token",
                     variables={
                         "f/vault/vault_addr": {"value": openbao.base_url, "is_secret": False},
                         "f/vault/vault_token": {"value": fake_tf_token, "is_secret": True},
-                        "f/vault/vault_notify_token": {"value": fake_notify_token, "is_secret": True},
+                        "f/vault/discord_webhook": {"value": webhook_url, "is_secret": True},
                     },
                 ) as windmill:
                     with tempfile.TemporaryDirectory() as tmp:
@@ -1333,6 +1344,8 @@ class WindmillOpsStackTests(unittest.TestCase):
                             "WM_TOKEN": "wm-test-token",
                             "WM_WORKSPACE": "ops",
                             "BASE_INTERNAL_URL": windmill.base_url,
+                            "VAULT_ADDR": openbao.base_url,
+                            "VAULT_TOKEN": fake_tf_token,
                         }
                         loopback_env = {
                             **base_env,
@@ -1356,12 +1369,12 @@ class WindmillOpsStackTests(unittest.TestCase):
                         )
                         self.assertEqual(res.returncode, 0, res.stderr)
 
-                        for secret in (fake_notify_token, fake_tf_token, "fake-secret-hook", webhook_url):
+                        for secret in (fake_tf_token, "fake-secret-hook", webhook_url):
                             self.assertNotIn(secret, res.stdout)
                             self.assertNotIn(secret, res.stderr)
 
                         result_text = (workdir / "result.json").read_text(encoding="utf-8")
-                        for secret in (fake_notify_token, fake_tf_token, "fake-secret-hook", webhook_url):
+                        for secret in (fake_tf_token, "fake-secret-hook", webhook_url):
                             self.assertNotIn(secret, result_text)
                         result_data = json.loads(result_text)
                         self.assertNotIn("recover", result_data)
@@ -1378,12 +1391,11 @@ class WindmillOpsStackTests(unittest.TestCase):
                         )
 
                         wm_paths = [r["path"] for r in windmill.requests]
-                        self.assertIn("/api/w/ops/variables/get_value/f/vault/vault_notify_token", wm_paths)
-                        self.assertNotIn("/api/w/ops/variables/get_value/f/vault/vault_token", wm_paths)
-
-                        self.assertEqual(len(openbao.requests), 1)
-                        self.assertEqual(openbao.requests[0]["path"], "/v1/kv/data/notify/discord/windmill")
-                        self.assertEqual(openbao.requests[0]["vault_token"], fake_notify_token)
+                        self.assertEqual(
+                            wm_paths,
+                            ["/api/w/ops/variables/get_value/f/vault/discord_webhook"],
+                        )
+                        self.assertEqual(openbao.requests, [])
 
                         self.assertEqual(len(webhook.requests), 1)
                         req = webhook.requests[0]
@@ -1458,7 +1470,7 @@ class WindmillOpsStackTests(unittest.TestCase):
                             "https://evil.example/api/webhooks/1/x",
                             "https://discord.com.evil.example/api/webhooks/1/x",
                         ):
-                            openbao.kv_secrets["notify/discord/windmill"] = {"url": bad_url}
+                            windmill.variables["f/vault/discord_webhook"]["value"] = bad_url
                             res_bad_url = subprocess.run(
                                 [str(TF_NOTIFY_SH), "f/vault/vault_tf_plan", "run-4", "plan", "err", "", "ExitStatus"],
                                 env=loopback_env,
@@ -1471,21 +1483,19 @@ class WindmillOpsStackTests(unittest.TestCase):
                             self.assertNotIn(bad_url, res_bad_url.stderr)
                         self.assertEqual(webhook.requests, [])
 
-                        openbao.kv_secrets["notify/discord/windmill"] = {"url": webhook_url}
-                        windmill.variables["f/vault/vault_notify_token"]["value"] = "hvs.wrong-token"
-                        res_403 = subprocess.run(
+                        windmill.variables["f/vault/discord_webhook"]["value"] = ""
+                        res_empty_var = subprocess.run(
                             [str(TF_NOTIFY_SH), "f/vault/vault_tf_plan", "run-5", "plan", "err", "", "ExitStatus"],
                             env=loopback_env,
                             cwd=str(workdir),
                             text=True,
                             capture_output=True,
                         )
-                        self.assertNotEqual(res_403.returncode, 0)
-                        self.assertNotIn("hvs.wrong-token", res_403.stderr)
+                        self.assertNotEqual(res_empty_var.returncode, 0)
+                        self.assertIn("f/vault/discord_webhook", res_empty_var.stderr)
                         self.assertEqual(webhook.requests, [])
 
-                        del windmill.variables["f/vault/vault_notify_token"]
-                        openbao.requests.clear()
+                        del windmill.variables["f/vault/discord_webhook"]
                         res_missing_var = subprocess.run(
                             [str(TF_NOTIFY_SH), "f/vault/vault_tf_plan", "run-6", "plan", "err", "", "ExitStatus"],
                             env=loopback_env,
@@ -1494,7 +1504,7 @@ class WindmillOpsStackTests(unittest.TestCase):
                             capture_output=True,
                         )
                         self.assertNotEqual(res_missing_var.returncode, 0)
-                        self.assertIn("vault_notify_token", res_missing_var.stderr)
+                        self.assertIn("f/vault/discord_webhook", res_missing_var.stderr)
                         self.assertEqual(openbao.requests, [])
                         self.assertEqual(webhook.requests, [])
 
@@ -1539,13 +1549,10 @@ class WindmillOpsStackTests(unittest.TestCase):
                 self.assertIsNone(re.search(r"least[- ]privilege", line, re.I), line)
         for ee_ref in ("resume_form", "user_auth_required", "approval_gate"):
             self.assertNotIn(ee_ref, windmill_readme)
-        for notify_doc in (
-            "kv/notify/discord/windmill",
-            "windmill-notify",
-            "f/vault/vault_notify_token",
-            "bao kv put",
-        ):
+        for notify_doc in ("f/vault/discord_webhook", "is_secret"):
             self.assertIn(notify_doc, windmill_readme)
+        for removed_doc in ("windmill-notify", "vault_notify_token", "kv/notify/discord/windmill"):
+            self.assertNotIn(removed_doc, windmill_readme)
 
     def test_down_sh_refuses_to_delete_state_when_compose_teardown_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1961,56 +1968,6 @@ class WindmillOpsStackTests(unittest.TestCase):
                 )
                 self.assertNotEqual(res_bad_secret.returncode, 0)
                 self.assertEqual(server.requests, [])
-
-    def test_load_vault_token_target_notify_upserts_notify_secret_variable(self):
-        with MockWindmillServer(expected_token="superadmin-secret-notify") as server:
-            with tempfile.TemporaryDirectory() as tmp:
-                tmp_path = Path(tmp)
-                state_dir = tmp_path / "state"
-                state_dir.mkdir()
-                runtime_env = state_dir / "runtime.env"
-                runtime_env.write_text(
-                    f"WINDMILL_PORT={server.port}\n"
-                    "WINDMILL_WORKSPACE=ops\n"
-                    "WINDMILL_SUPERADMIN_SECRET=superadmin-secret-notify\n",
-                    encoding="utf-8",
-                )
-                base_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path)}
-
-                res_env = subprocess.run(
-                    [str(LOAD_TOKEN_SH), "--target", "notify", "--provider", "env", "--state-dir", str(state_dir)],
-                    env={**base_env, "VAULT_NOTIFY_TOKEN": "hvs.notify-env-111"},
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertEqual(res_env.returncode, 0, res_env.stderr)
-                self.assertNotIn("hvs.notify-env-111", res_env.stdout)
-                self.assertNotIn("hvs.notify-env-111", res_env.stderr)
-                self.assertEqual(set(server.variables.keys()), {"f/vault/vault_notify_token"})
-                self.assertEqual(server.variables["f/vault/vault_notify_token"]["value"], "hvs.notify-env-111")
-                self.assertIs(server.variables["f/vault/vault_notify_token"]["is_secret"], True)
-
-                res_prompt = subprocess.run(
-                    [str(LOAD_TOKEN_SH), "--target", "notify", "--provider", "prompt", "--state-dir", str(state_dir)],
-                    input="hvs.notify-prompt-222\n",
-                    env=base_env,
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertEqual(res_prompt.returncode, 0, res_prompt.stderr)
-                self.assertNotIn("hvs.notify-prompt-222", res_prompt.stdout)
-                self.assertNotIn("hvs.notify-prompt-222", res_prompt.stderr)
-                self.assertEqual(set(server.variables.keys()), {"f/vault/vault_notify_token"})
-                self.assertEqual(server.variables["f/vault/vault_notify_token"]["value"], "hvs.notify-prompt-222")
-                self.assertIs(server.variables["f/vault/vault_notify_token"]["is_secret"], True)
-
-                res_bad_target = subprocess.run(
-                    [str(LOAD_TOKEN_SH), "--target", "invalid", "--provider", "env", "--state-dir", str(state_dir)],
-                    env={**base_env, "VAULT_NOTIFY_TOKEN": "hvs.unused"},
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertNotEqual(res_bad_target.returncode, 0)
 
 
 if __name__ == "__main__":

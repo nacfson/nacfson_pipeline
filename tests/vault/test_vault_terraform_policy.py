@@ -6,7 +6,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 POLICY_PATH = REPO_ROOT / "deploy" / "platform" / "vault" / "policies" / "vault-terraform.hcl"
-NOTIFY_POLICY_PATH = REPO_ROOT / "deploy" / "platform" / "vault" / "policies" / "windmill-notify.hcl"
 POLICIES_TF_PATH = REPO_ROOT / "infra" / "vault" / "policies.tf"
 
 _spec = importlib.util.spec_from_file_location(
@@ -96,40 +95,6 @@ class VaultTerraformPolicyTests(unittest.TestCase):
             tf_text,
             r'setsubtract\(\s*fileset\(\s*local\.policies_dir\s*,\s*"\*\.hcl"\s*\)\s*,\s*local\.excluded_policy_files\s*\)',
         )
-
-    def test_windmill_notify_policy_exists_and_has_zero_comments(self):
-        self.assertTrue(NOTIFY_POLICY_PATH.is_file())
-        text = NOTIFY_POLICY_PATH.read_text(encoding="utf-8")
-        self.assertEqual(strip_hcl_comments(text), text)
-
-    def test_windmill_notify_policy_grants_exact_webhook_read_only(self):
-        text = NOTIFY_POLICY_PATH.read_text(encoding="utf-8")
-        blocks = parse_hcl_policy(text)
-        expected = {
-            "kv/data/notify/discord/windmill": {"read"},
-        }
-        self.assertEqual(blocks, expected)
-        for forbidden in (
-            "*",
-            "+",
-            "create",
-            "update",
-            "delete",
-            "list",
-            "sudo",
-            "kv/metadata",
-            "sys/",
-            "auth/",
-            "errors",
-            "ai-debug",
-            "kafka",
-        ):
-            self.assertNotIn(forbidden, text)
-
-    def test_policies_tf_manages_windmill_notify_and_excludes_vault_terraform(self):
-        tf_text = POLICIES_TF_PATH.read_text(encoding="utf-8")
-        self.assertIn('"vault-terraform.hcl"', tf_text)
-        self.assertNotIn('"windmill-notify.hcl"', tf_text)
 
 
 if __name__ == "__main__":
