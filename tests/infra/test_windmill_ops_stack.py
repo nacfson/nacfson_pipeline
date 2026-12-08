@@ -173,12 +173,16 @@ class MockWindmillServer:
         fail_status: int | None = None,
         expected_token_file: Path | None = None,
         add_user_status: int | None = None,
+        fail_body: str = '{"error":"injected failure"}',
+        fail_path: str | None = None,
     ):
         self.expected_token = expected_token
         self.expected_token_file = expected_token_file
         self.workspace = workspace
         self.variables: dict[str, dict] = copy.deepcopy(variables) if variables else {}
         self.fail_status = fail_status
+        self.fail_body = fail_body
+        self.fail_path = fail_path
         self.add_user_status = add_user_status
         self.requests: list[dict] = []
         self._lock = threading.Lock()
@@ -231,9 +235,19 @@ class MockWindmillServer:
                     if auth != f"Bearer {parent._current_expected_token()}":
                         self._send(401, '{"error":"unauthorized"}')
                         return
-                    if parent.fail_status is not None:
-                        self._send(parent.fail_status, '{"error":"injected failure"}')
+                    if parent.fail_status is not None and (
+                        parent.fail_path is None or self.path == parent.fail_path
+                    ):
+                        self._send(parent.fail_status, parent.fail_body)
                         return
+                    if method == "POST":
+                        ctype = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                        if ctype != "application/json":
+                            self._send(
+                                415,
+                                "Expected request with `Content-Type: application/json`",
+                            )
+                            return
 
                     if method == "POST" and self.path == "/api/workspaces/create":
                         try:
@@ -244,8 +258,16 @@ class MockWindmillServer:
                         if (
                             not isinstance(parsed, dict)
                             or "username" in parsed
-                            or not parsed.get("id")
-                            or not parsed.get("name")
+                            or not isinstance(parsed.get("id"), str)
+                            or not parsed["id"]
+                            or not isinstance(parsed.get("name"), str)
+                            or not parsed["name"]
+                            or not (set(parsed.keys()) <= {"id", "name", "color"})
+                            or (
+                                "color" in parsed
+                                and parsed["color"] is not None
+                                and not isinstance(parsed["color"], str)
+                            )
                         ):
                             self._send(400, '{"error":"invalid create workspace body"}')
                             return
@@ -262,6 +284,10 @@ class MockWindmillServer:
                             return
                         if (
                             not isinstance(parsed, dict)
+                            or not (
+                                set(parsed.keys())
+                                <= {"workspace_id", "email", "is_admin", "operator", "role", "username"}
+                            )
                             or parsed.get("workspace_id") != parent.workspace
                             or not isinstance(parsed.get("email"), str)
                             or not parsed.get("email")
@@ -274,6 +300,24 @@ class MockWindmillServer:
                         self._send(201, "{}")
                         return
                     if method == "POST" and self.path == "/api/users/set_password_of/admin%40windmill.dev":
+                        try:
+                            parsed = json.loads(raw_body)
+                        except json.JSONDecodeError:
+                            self._send(422, '{"error":"invalid json"}')
+                            return
+                        if not isinstance(parsed, dict) or "password" not in parsed:
+                            self._send(
+                                422,
+                                "Failed to deserialize the JSON body into the target type: missing field `password`",
+                            )
+                            return
+                        if (
+                            not isinstance(parsed.get("password"), str)
+                            or not parsed["password"]
+                            or set(parsed.keys()) != {"password"}
+                        ):
+                            self._send(422, '{"error":"invalid set_password body"}')
+                            return
                         self._send(200, "{}")
                         return
 
@@ -290,21 +334,99 @@ class MockWindmillServer:
                         self._send(200, json.dumps(parent.variables[var_path]["value"]))
                         return
                     if method == "POST" and self.path == prefix + "create":
-                        parsed = json.loads(raw_body)
+                        try:
+                            parsed = json.loads(raw_body)
+                        except json.JSONDecodeError:
+                            self._send(422, '{"error":"invalid json"}')
+                            return
+                        if not isinstance(parsed, dict):
+                            self._send(422, '{"error":"invalid CreateVariable body"}')
+                            return
+                        missing = next(
+                            (k for k in ("path", "value", "is_secret", "description") if k not in parsed),
+                            None,
+                        )
+                        if missing is not None:
+                            self._send(
+                                422,
+                                f"Failed to deserialize the JSON body into the target type: missing field `{missing}`",
+                            )
+                            return
+                        allowed_var_keys = {
+                            "path",
+                            "value",
+                            "is_secret",
+                            "description",
+                            "is_oauth",
+                            "is_expired",
+                            "account",
+                        }
+                        if (
+                            not isinstance(parsed["path"], str)
+                            or not parsed["path"]
+                            or not isinstance(parsed["value"], str)
+                            or not isinstance(parsed["is_secret"], bool)
+                            or not isinstance(parsed["description"], str)
+                            or not (set(parsed.keys()) <= allowed_var_keys)
+                            or (
+                                "is_oauth" in parsed
+                                and parsed["is_oauth"] is not None
+                                and not isinstance(parsed["is_oauth"], bool)
+                            )
+                            or (
+                                "is_expired" in parsed
+                                and parsed["is_expired"] is not None
+                                and not isinstance(parsed["is_expired"], bool)
+                            )
+                            or (
+                                "account" in parsed
+                                and parsed["account"] is not None
+                                and (isinstance(parsed["account"], bool) or not isinstance(parsed["account"], int))
+                            )
+                        ):
+                            self._send(422, '{"error":"invalid CreateVariable body"}')
+                            return
+                        if parsed["path"] in parent.variables:
+                            self._send(400, '{"error":"variable already exists"}')
+                            return
                         parent.variables[parsed["path"]] = {
                             "value": parsed["value"],
                             "is_secret": parsed["is_secret"],
-                            "description": parsed.get("description", ""),
+                            "description": parsed["description"],
                         }
-                        self._send(200, "{}")
+                        self._send(201, "{}")
                         return
                     if method == "POST" and self.path.startswith(prefix + "update/"):
                         var_path = self.path[len(prefix + "update/") :]
-                        parsed = json.loads(raw_body)
+                        try:
+                            parsed = json.loads(raw_body)
+                        except json.JSONDecodeError:
+                            self._send(422, '{"error":"invalid json"}')
+                            return
+                        allowed_update_keys = {
+                            "path",
+                            "value",
+                            "is_secret",
+                            "description",
+                            "is_oauth",
+                            "is_expired",
+                            "account",
+                        }
+                        if (
+                            not isinstance(parsed, dict)
+                            or not (set(parsed.keys()) <= allowed_update_keys)
+                            or ("path" in parsed and (not isinstance(parsed["path"], str) or not parsed["path"]))
+                            or ("value" in parsed and not isinstance(parsed["value"], str))
+                            or ("is_secret" in parsed and not isinstance(parsed["is_secret"], bool))
+                            or ("description" in parsed and not isinstance(parsed["description"], str))
+                        ):
+                            self._send(422, '{"error":"invalid EditVariable body"}')
+                            return
+                        existing = parent.variables.get(var_path, {"value": "", "is_secret": False, "description": ""})
                         parent.variables[var_path] = {
-                            "value": parsed["value"],
-                            "is_secret": parsed["is_secret"],
-                            "description": parsed.get("description", ""),
+                            "value": parsed.get("value", existing["value"]),
+                            "is_secret": parsed.get("is_secret", existing["is_secret"]),
+                            "description": parsed.get("description", existing["description"]),
                         }
                         self._send(200, "{}")
                         return
@@ -812,16 +934,116 @@ class WindmillOpsStackTests(unittest.TestCase):
                         "role": "developer",
                     },
                 )
-                for bad_path, bad_body, expected_code in (
+                set_pw_req = next(
+                    r
+                    for r in server.requests
+                    if r["path"] == "/api/users/set_password_of/admin%40windmill.dev"
+                )
+                self.assertEqual(
+                    json.loads(set_pw_req["body"]),
+                    {"password": secrets1["WINDMILL_ADMIN_PASSWORD"]},
+                )
+                var_reqs = [
+                    json.loads(r["body"])
+                    for r in server.requests
+                    if r["path"] == "/api/w/ops/variables/create"
+                ]
+                self.assertEqual(
+                    var_reqs,
+                    [
+                        {
+                            "path": "f/vault/vault_addr",
+                            "value": "http://127.0.0.1:9999",
+                            "is_secret": False,
+                            "description": "",
+                        },
+                        {
+                            "path": "f/vault/vault_token",
+                            "value": "test-token-1",
+                            "is_secret": True,
+                            "description": "",
+                        },
+                    ],
+                )
+                for bad_path, bad_body, expected_code, expected_substr in (
                     (
                         "/api/workspaces/create",
                         {"id": "ops", "name": "ops", "username": "admin"},
                         400,
+                        "invalid create workspace body",
+                    ),
+                    (
+                        "/api/workspaces/create",
+                        {"id": "ops"},
+                        400,
+                        "invalid create workspace body",
+                    ),
+                    (
+                        "/api/workspaces/create",
+                        {"id": "ops", "name": "ops", "extra": 1},
+                        400,
+                        "invalid create workspace body",
                     ),
                     (
                         "/api/w/ops/workspaces/add_user",
                         {"email": "admin@windmill.dev", "is_admin": True},
                         422,
+                        "invalid WorkspaceInvite",
+                    ),
+                    (
+                        "/api/users/set_password_of/admin%40windmill.dev",
+                        {},
+                        422,
+                        "missing field `password`",
+                    ),
+                    (
+                        "/api/users/set_password_of/admin%40windmill.dev",
+                        {"password": ""},
+                        422,
+                        "invalid set_password body",
+                    ),
+                    (
+                        "/api/w/ops/variables/create",
+                        {
+                            "path": "f/vault/vault_addr",
+                            "value": "http://host.docker.internal:8200",
+                            "is_secret": False,
+                        },
+                        422,
+                        "missing field `description`",
+                    ),
+                    (
+                        "/api/w/ops/variables/create",
+                        {
+                            "path": "f/vault/x",
+                            "value": "v",
+                            "is_secret": False,
+                            "description": None,
+                        },
+                        422,
+                        "invalid CreateVariable body",
+                    ),
+                    (
+                        "/api/w/ops/variables/create",
+                        {
+                            "path": "f/vault/x",
+                            "value": "v",
+                            "description": "",
+                        },
+                        422,
+                        "missing field `is_secret`",
+                    ),
+                    (
+                        "/api/w/ops/variables/create",
+                        {
+                            "path": "f/vault/x",
+                            "value": "v",
+                            "is_secret": False,
+                            "description": "",
+                            "unknown": 1,
+                        },
+                        422,
+                        "invalid CreateVariable body",
                     ),
                 ):
                     req = urllib.request.Request(
@@ -836,11 +1058,27 @@ class WindmillOpsStackTests(unittest.TestCase):
                     with self.assertRaises(urllib.error.HTTPError) as ctx:
                         urllib.request.urlopen(req, timeout=5)
                     self.assertEqual(ctx.exception.code, expected_code)
+                    err_body = ctx.exception.read().decode("utf-8")
                     ctx.exception.close()
+                    self.assertIn(expected_substr, err_body)
+                no_ctype_req = urllib.request.Request(
+                    f"{server.base_url}/api/w/ops/variables/create",
+                    data=b"{}",
+                    headers={
+                        "Authorization": f"Bearer {secrets1['WINDMILL_SUPERADMIN_SECRET']}",
+                    },
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctype_ctx:
+                    urllib.request.urlopen(no_ctype_req, timeout=5)
+                self.assertEqual(ctype_ctx.exception.code, 415)
+                ctype_ctx.exception.close()
                 self.assertEqual(server.variables["f/vault/vault_addr"]["value"], "http://127.0.0.1:9999")
                 self.assertIs(server.variables["f/vault/vault_addr"]["is_secret"], False)
+                self.assertEqual(server.variables["f/vault/vault_addr"]["description"], "")
                 self.assertEqual(server.variables["f/vault/vault_token"]["value"], "test-token-1")
                 self.assertIs(server.variables["f/vault/vault_token"]["is_secret"], True)
+                self.assertEqual(server.variables["f/vault/vault_token"]["description"], "")
 
                 docker_log.unlink()
                 server.requests.clear()
@@ -954,6 +1192,91 @@ class WindmillOpsStackTests(unittest.TestCase):
                     self.assertNotEqual(res.returncode, 0, f"expected failure for --port {bad_port}")
                 bad_opt = subprocess.run([str(WINDMILL_SH), "up", "--bogus"], env=base_env, text=True, capture_output=True)
                 self.assertNotEqual(bad_opt.returncode, 0)
+
+    def test_windmill_sh_up_surfaces_api_error_body_and_tears_down_on_bootstrap_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mock_bin = tmp_path / "bin"
+            mock_bin.mkdir()
+            docker_log = tmp_path / "docker.log"
+            write_executable(
+                mock_bin / "docker",
+                "#!/usr/bin/env bash\n"
+                f'echo "$*" >> "{docker_log}"\n'
+                "exit 0\n",
+            )
+            write_executable(mock_bin / "systemctl", "#!/usr/bin/env bash\nexit 0\n")
+            write_executable(mock_bin / "systemd-run", "#!/usr/bin/env bash\nexit 0\n")
+
+            base_env = {
+                "PATH": f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "HOME": str(tmp_path),
+                "XDG_RUNTIME_DIR": str(tmp_path / "xdg"),
+            }
+
+            state_dir = tmp_path / "state_var_err"
+            err_msg = "Failed to deserialize the JSON body into the target type: missing field `description`"
+            with MockWindmillServer(
+                expected_token_file=state_dir / "runtime.env",
+                fail_status=422,
+                fail_path="/api/w/ops/variables/create",
+                fail_body=err_msg,
+            ) as server:
+                res = subprocess.run(
+                    [
+                        str(WINDMILL_SH),
+                        "up",
+                        "--port",
+                        str(server.port),
+                        "--state-dir",
+                        str(state_dir),
+                    ],
+                    env={**base_env, "VAULT_TOKEN": "secret-do-not-leak"},
+                    text=True,
+                    capture_output=True,
+                )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn(err_msg, res.stderr)
+            self.assertIn("/api/w/ops/variables/create", res.stderr)
+            self.assertIn("startup failed", res.stderr)
+            self.assertNotIn("secret-do-not-leak", res.stdout)
+            self.assertNotIn("secret-do-not-leak", res.stderr)
+            self.assertFalse(state_dir.exists())
+            docker_calls = docker_log.read_text(encoding="utf-8")
+            self.assertIn("up -d --build --wait", docker_calls)
+            self.assertIn("down -v --remove-orphans", docker_calls)
+            self.assertGreater(
+                docker_calls.rindex("down -v --remove-orphans"),
+                docker_calls.index("up -d --build --wait"),
+            )
+
+            docker_log.unlink()
+            state_dir2 = tmp_path / "state_ws_err"
+            ws_err = '{"error":"workspace id ops already exists"}'
+            with MockWindmillServer(
+                expected_token_file=state_dir2 / "runtime.env",
+                fail_status=400,
+                fail_path="/api/workspaces/create",
+                fail_body=ws_err,
+            ) as server2:
+                res2 = subprocess.run(
+                    [
+                        str(WINDMILL_SH),
+                        "up",
+                        "--port",
+                        str(server2.port),
+                        "--state-dir",
+                        str(state_dir2),
+                    ],
+                    env=base_env,
+                    text=True,
+                    capture_output=True,
+                )
+            self.assertNotEqual(res2.returncode, 0)
+            self.assertIn(ws_err, res2.stderr)
+            self.assertIn("/api/workspaces/create", res2.stderr)
+            self.assertIn("startup failed", res2.stderr)
+            self.assertFalse(state_dir2.exists())
 
     def test_windmill_sh_ttl_timer_and_watchdog_lifecycle(self):
         real_sleep = shutil.which("sleep")

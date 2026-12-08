@@ -58,12 +58,12 @@ trap cleanup_on_err ERR INT TERM
 compose up -d --build --wait
 base="http://127.0.0.1:${port}"
 ready=0; for _ in $(seq 1 30); do if curl -fsS "${base}/api/version" >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done; [[ "${ready}" -eq 1 ]]
-api() { curl -fsS -K <(printf 'header = "Authorization: Bearer %s"\n' "${superadmin_secret}") -H 'Content-Type: application/json' "$@"; }
+api() { local out rc=0; out="$(curl -sS --fail-with-body -K <(printf 'header = "Authorization: Bearer %s"\n' "${superadmin_secret}") -H 'Content-Type: application/json' "$@")" || rc=$?; if [[ "${rc}" -ne 0 ]]; then printf 'ERROR: Windmill API %s failed (exit %s)%s\n' "${!#}" "${rc}" "${out:+: ${out}}" >&2; return "${rc}"; fi; printf '%s' "${out}"; }
 jq -cn --arg i "${workspace}" '{id:$i,name:$i}' | api -X POST --data-binary @- "${base}/api/workspaces/create" >/dev/null
 jq -cn --arg w "${workspace}" '{workspace_id:$w,email:"admin@windmill.dev",is_admin:true,operator:false,role:"developer"}' | api -X POST --data-binary @- "${base}/api/w/${workspace}/workspaces/add_user" >/dev/null || true
 WM_P="${admin_password}" jq -cn '{password:env.WM_P}' | api -X POST --data-binary @- "${base}/api/users/set_password_of/admin%40windmill.dev" >/dev/null
 compose --profile sync run --rm --no-deps -T windmill_sync
-set_var() { WM_V="$3" jq -cn --arg p "$1" --argjson s "$2" '{path:$p,value:env.WM_V,is_secret:$s}' | api -X POST --data-binary @- "${base}/api/w/${workspace}/variables/create" >/dev/null; }
+set_var() { WM_V="$3" jq -cn --arg p "$1" --argjson s "$2" '{path:$p,value:env.WM_V,is_secret:$s,description:""}' | api -X POST --data-binary @- "${base}/api/w/${workspace}/variables/create" >/dev/null; }
 set_var "f/vault/vault_addr" false "${vault_addr}"
 if [[ -n "${vault_token}" ]]; then set_var "f/vault/vault_token" true "${vault_token}"; fi; unset vault_token
 if command -v systemd-run >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
