@@ -78,14 +78,19 @@ services:
       - sync
     image: ${WINDMILL_IMAGE:-ghcr.io/windmill-labs/windmill:1.901.0}
     restart: "no"
-    working_dir: /tmp/sync
-    entrypoint: ["/bin/bash", "/sync/bootstrap-sync.sh"]
+    working_dir: /tmp
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - >-
+        mkdir -p /tmp/sync /tmp/wmill/windmill && chmod 700 /tmp/wmill /tmp/wmill/windmill &&
+        cp -a /sync/. /tmp/sync/ &&
+        (umask 077 && jq -cn '{name:env.WINDMILL_WORKSPACE,workspaceId:env.WINDMILL_WORKSPACE,remote:(env.WINDMILL_INTERNAL_URL+"/"),token:env.WINDMILL_SUPERADMIN_SECRET}' > /tmp/wmill/windmill/remotes.ndjson && printf '%s' "$$WINDMILL_WORKSPACE" > /tmp/wmill/windmill/activeWorkspace) &&
+        cd /tmp/sync &&
+        wmill --config-dir /tmp/wmill sync push --workspace "$$WINDMILL_WORKSPACE" --yes --skip-secrets --skip-variables
     environment:
       WINDMILL_INTERNAL_URL: "http://windmill_server:8000"
       WINDMILL_WORKSPACE: "${WINDMILL_WORKSPACE:-ops}"
       WINDMILL_SUPERADMIN_SECRET: "${WINDMILL_SUPERADMIN_SECRET:-}"
-      WINDMILL_ADMIN_PASSWORD: "${WINDMILL_ADMIN_PASSWORD:-}"
-      VAULT_ADDR: "${VAULT_ADDR:-http://host.docker.internal:8200}"
     volumes:
       - ./workspace:/sync:ro
     depends_on:
