@@ -49,7 +49,7 @@ base="http://127.0.0.1:${port}"
 ready=0; for _ in $(seq 1 30); do if curl -fsS "${base}/api/version" >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done; [[ "${ready}" -eq 1 ]]
 api() { curl -fsS -K <(printf 'header = "Authorization: Bearer %s"\n' "${superadmin_secret}") -H 'Content-Type: application/json' "$@"; }
 jq -cn --arg i "${workspace}" '{id:$i,name:$i}' | api -X POST --data-binary @- "${base}/api/workspaces/create" >/dev/null
-api -X POST --data-binary '{"email":"admin@windmill.dev","is_admin":true}' "${base}/api/w/${workspace}/workspaces/add_user" >/dev/null
+jq -cn --arg w "${workspace}" '{workspace_id:$w,email:"admin@windmill.dev",is_admin:true,operator:false,role:"developer"}' | api -X POST --data-binary @- "${base}/api/w/${workspace}/workspaces/add_user" >/dev/null || true
 WM_P="${admin_password}" jq -cn '{password:env.WM_P}' | api -X POST --data-binary @- "${base}/api/users/set_password_of/admin%40windmill.dev" >/dev/null
 compose --profile sync run --rm --no-deps -T windmill_sync
 set_var() { WM_V="$3" jq -cn --arg p "$1" --argjson s "$2" '{path:$p,value:env.WM_V,is_secret:$s}' | api -X POST --data-binary @- "${base}/api/w/${workspace}/variables/create" >/dev/null; }

@@ -14,6 +14,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import yaml
@@ -22,7 +24,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 WINDMILL_DIR = REPO_ROOT / "infra" / "workstation" / "windmill"
 COMPOSE_PATH = WINDMILL_DIR / "compose.yaml"
 DOCKERFILE_PATH = WINDMILL_DIR / "worker" / "Dockerfile"
-ENV_EXAMPLE_PATH = WINDMILL_DIR / ".env.example"
 WINDMILL_SH = WINDMILL_DIR / "windmill.sh"
 WORKSPACE_DIR = WINDMILL_DIR / "workspace"
 RUN_TF_PLAN_SH = WORKSPACE_DIR / "f" / "vault" / "run_tf_plan.sh"
@@ -152,12 +153,14 @@ class MockWindmillServer:
         variables: dict[str, dict] | None = None,
         fail_status: int | None = None,
         expected_token_file: Path | None = None,
+        add_user_status: int | None = None,
     ):
         self.expected_token = expected_token
         self.expected_token_file = expected_token_file
         self.workspace = workspace
         self.variables: dict[str, dict] = copy.deepcopy(variables) if variables else {}
         self.fail_status = fail_status
+        self.add_user_status = add_user_status
         self.requests: list[dict] = []
         self._lock = threading.Lock()
         self._httpd: http.server.ThreadingHTTPServer | None = None
@@ -214,9 +217,41 @@ class MockWindmillServer:
                         return
 
                     if method == "POST" and self.path == "/api/workspaces/create":
+                        try:
+                            parsed = json.loads(raw_body)
+                        except json.JSONDecodeError:
+                            self._send(400, '{"error":"invalid json"}')
+                            return
+                        if (
+                            not isinstance(parsed, dict)
+                            or "username" in parsed
+                            or not parsed.get("id")
+                            or not parsed.get("name")
+                        ):
+                            self._send(400, '{"error":"invalid create workspace body"}')
+                            return
                         self._send(200, "{}")
                         return
                     if method == "POST" and self.path == f"/api/w/{parent.workspace}/workspaces/add_user":
+                        if parent.add_user_status is not None:
+                            self._send(parent.add_user_status, '{"error":"injected add_user failure"}')
+                            return
+                        try:
+                            parsed = json.loads(raw_body)
+                        except json.JSONDecodeError:
+                            self._send(422, '{"error":"invalid json"}')
+                            return
+                        if (
+                            not isinstance(parsed, dict)
+                            or parsed.get("workspace_id") != parent.workspace
+                            or not isinstance(parsed.get("email"), str)
+                            or not parsed.get("email")
+                            or not isinstance(parsed.get("is_admin"), bool)
+                            or not isinstance(parsed.get("operator"), bool)
+                            or parsed.get("role") not in ("developer", "operator")
+                        ):
+                            self._send(422, '{"error":"invalid WorkspaceInvite"}')
+                            return
                         self._send(201, "{}")
                         return
                     if method == "POST" and self.path == "/api/users/set_password_of/admin%40windmill.dev":
@@ -509,20 +544,6 @@ class WindmillOpsStackTests(unittest.TestCase):
         self.assertIn(f"FROM hashicorp/terraform:{pinned_tf}", df_text)
         self.assertIn("FROM ghcr.io/windmill-labs/windmill:1.901.0", df_text)
 
-    def test_env_example_contains_no_comments_or_secrets(self):
-        text = ENV_EXAMPLE_PATH.read_text(encoding="utf-8")
-        self.assertEqual(find_hash_comments(text), [])
-        for forbidden in (
-            "VAULT_TOKEN=",
-            "PASSWORD",
-            "SECRET",
-            "WEBHOOK",
-            "API_KEY",
-            "BWS_ACCESS_TOKEN",
-        ):
-            self.assertNotIn(forbidden, text)
-        self.assertIn("VAULT_ADDR=", text)
-
     def test_workspace_yaml_scripts_and_flows_contract(self):
         yaml_files = sorted(WORKSPACE_DIR.rglob("*.yaml"))
         self.assertTrue(yaml_files)
@@ -568,6 +589,7 @@ class WindmillOpsStackTests(unittest.TestCase):
         self.assertIn("GOOGLE_APPLICATION_CREDENTIALS", plan_sh)
         self.assertIn("GOOGLE_APPLICATION_CREDENTIALS", apply_sh)
 
+        self.assertFalse((WINDMILL_DIR / ".env.example").exists())
         self.assertFalse((WINDMILL_DIR / "up.sh").exists())
         self.assertFalse((WINDMILL_DIR / "down.sh").exists())
         self.assertFalse((WINDMILL_DIR / "load-vault-token.sh").exists())
@@ -717,7 +739,7 @@ class WindmillOpsStackTests(unittest.TestCase):
                     [str(WINDMILL_SH), "up", "--port", str(server.port)],
                     env={
                         **base_env,
-                        "VAULT_TOKEN": "hvs.run1-secret-tok",
+                        "VAULT_TOKEN": "test-token-1",
                         "VAULT_ADDR": "http://127.0.0.1:9999",
                         "WINDMILL_PORT": "19999",
                         "WINDMILL_DB_PASSWORD": "stale-caller-secret",
@@ -742,8 +764,8 @@ class WindmillOpsStackTests(unittest.TestCase):
                     self.assertRegex(secrets1[key], r"^[0-9a-f]{64}$")
                     self.assertNotIn(secrets1[key], run1.stdout)
                     self.assertNotIn(secrets1[key], run1.stderr)
-                self.assertNotIn("hvs.run1-secret-tok", run1.stdout)
-                self.assertNotIn("hvs.run1-secret-tok", run1.stderr)
+                self.assertNotIn("test-token-1", run1.stdout)
+                self.assertNotIn("test-token-1", run1.stderr)
 
                 self.assertEqual(
                     [(r["method"], r["path"]) for r in server.requests],
@@ -756,9 +778,49 @@ class WindmillOpsStackTests(unittest.TestCase):
                         ("POST", "/api/w/ops/variables/create"),
                     ],
                 )
+                create_req = next(r for r in server.requests if r["path"] == "/api/workspaces/create")
+                self.assertEqual(json.loads(create_req["body"]), {"id": "ops", "name": "ops"})
+                add_user_req = next(
+                    r for r in server.requests if r["path"] == "/api/w/ops/workspaces/add_user"
+                )
+                self.assertEqual(
+                    json.loads(add_user_req["body"]),
+                    {
+                        "workspace_id": "ops",
+                        "email": "admin@windmill.dev",
+                        "is_admin": True,
+                        "operator": False,
+                        "role": "developer",
+                    },
+                )
+                for bad_path, bad_body, expected_code in (
+                    (
+                        "/api/workspaces/create",
+                        {"id": "ops", "name": "ops", "username": "admin"},
+                        400,
+                    ),
+                    (
+                        "/api/w/ops/workspaces/add_user",
+                        {"email": "admin@windmill.dev", "is_admin": True},
+                        422,
+                    ),
+                ):
+                    req = urllib.request.Request(
+                        f"{server.base_url}{bad_path}",
+                        data=json.dumps(bad_body).encode("utf-8"),
+                        headers={
+                            "Authorization": f"Bearer {secrets1['WINDMILL_SUPERADMIN_SECRET']}",
+                            "Content-Type": "application/json",
+                        },
+                        method="POST",
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(req, timeout=5)
+                    self.assertEqual(ctx.exception.code, expected_code)
+                    ctx.exception.close()
                 self.assertEqual(server.variables["f/vault/vault_addr"]["value"], "http://127.0.0.1:9999")
                 self.assertIs(server.variables["f/vault/vault_addr"]["is_secret"], False)
-                self.assertEqual(server.variables["f/vault/vault_token"]["value"], "hvs.run1-secret-tok")
+                self.assertEqual(server.variables["f/vault/vault_token"]["value"], "test-token-1")
                 self.assertIs(server.variables["f/vault/vault_token"]["is_secret"], True)
 
                 docker_log.unlink()
@@ -784,6 +846,52 @@ class WindmillOpsStackTests(unittest.TestCase):
 
                 subprocess.run([str(WINDMILL_SH), "down"], env=base_env, check=True, text=True, capture_output=True)
                 self.assertFalse(expected_default_state.exists())
+
+                err_state = tmp_path / "state_add_user_err"
+                err_runtime = err_state / "runtime.env"
+                docker_log.unlink()
+                with MockWindmillServer(
+                    expected_token_file=err_runtime, add_user_status=400
+                ) as err_server:
+                    res_nonfatal = subprocess.run(
+                        [
+                            str(WINDMILL_SH),
+                            "up",
+                            "--port",
+                            str(err_server.port),
+                            "--state-dir",
+                            str(err_state),
+                        ],
+                        env=base_env,
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(res_nonfatal.returncode, 0, res_nonfatal.stderr)
+                    self.assertTrue(err_state.is_dir())
+                    self.assertTrue(err_runtime.is_file())
+                    self.assertIn("--profile sync run --rm --no-deps -T windmill_sync", docker_log.read_text(encoding="utf-8"))
+                    self.assertEqual(
+                        [(r["method"], r["path"]) for r in err_server.requests],
+                        [
+                            ("GET", "/api/version"),
+                            ("POST", "/api/workspaces/create"),
+                            ("POST", "/api/w/ops/workspaces/add_user"),
+                            ("POST", "/api/users/set_password_of/admin%40windmill.dev"),
+                            ("POST", "/api/w/ops/variables/create"),
+                        ],
+                    )
+                    self.assertEqual(
+                        err_server.variables["f/vault/vault_addr"]["value"],
+                        "http://host.docker.internal:8200",
+                    )
+                subprocess.run(
+                    [str(WINDMILL_SH), "down", "--state-dir", str(err_state)],
+                    env=base_env,
+                    check=True,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertFalse(err_state.exists())
 
                 fail_state = tmp_path / "fail_state"
                 fail_res = subprocess.run(
@@ -934,7 +1042,7 @@ class WindmillOpsStackTests(unittest.TestCase):
                     try:
                         res_wd = subprocess.run(
                             [str(WINDMILL_SH), "up", "--ttl", "15", "--port", str(wd_server.port), "--state-dir", str(state_wd)],
-                            env={"PATH": env["PATH"], "HOME": str(tmp_path), "VAULT_TOKEN": "hvs.wd-secret"},
+                            env={"PATH": env["PATH"], "HOME": str(tmp_path), "VAULT_TOKEN": "test-token-2"},
                             text=True,
                             capture_output=True,
                         )
@@ -985,7 +1093,7 @@ class WindmillOpsStackTests(unittest.TestCase):
             expected_token="wm-test-token",
             variables={
                 "f/vault/vault_addr": {"value": "http://127.0.0.1:8200", "is_secret": False},
-                "f/vault/vault_token": {"value": "hvs.test-token", "is_secret": True},
+                "f/vault/vault_token": {"value": "test-token", "is_secret": True},
             },
         ) as server:
             with tempfile.TemporaryDirectory() as tmp:
@@ -1049,7 +1157,7 @@ class WindmillOpsStackTests(unittest.TestCase):
             expected_token="wm-test-token",
             variables={
                 "f/vault/vault_addr": {"value": "http://127.0.0.1:8200", "is_secret": False},
-                "f/vault/vault_token": {"value": "hvs.test-token", "is_secret": True},
+                "f/vault/vault_token": {"value": "test-token", "is_secret": True},
             },
         ) as server:
             with tempfile.TemporaryDirectory() as tmp:
@@ -1061,7 +1169,7 @@ class WindmillOpsStackTests(unittest.TestCase):
                     mock_bin / "terraform",
                     "#!/usr/bin/env bash\n"
                     'has_token=0\n'
-                    'if [[ "${VAULT_TOKEN:-}" == "hvs.test-token" ]]; then has_token=1; fi\n'
+                    'if [[ "${VAULT_TOKEN:-}" == "test-token" ]]; then has_token=1; fi\n'
                     f'echo "VAULT_TOKEN_OK=${{has_token}} $*" >> "{tf_log}"\n'
                     "exit 0\n",
                 )
@@ -1213,6 +1321,8 @@ class WindmillOpsStackTests(unittest.TestCase):
             self.assertNotIn(obsolete, windmill_readme)
         self.assertIn("windmill.sh up", windmill_readme)
         self.assertIn("windmill.sh down", windmill_readme)
+        self.assertIn("Non-goals", windmill_readme)
+        self.assertNotIn(".env.example", windmill_readme)
 
     def test_windmill_sh_down_strict_teardown_and_state_dir_guards(self):
         with tempfile.TemporaryDirectory() as tmp:

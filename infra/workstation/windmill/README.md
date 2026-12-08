@@ -91,3 +91,11 @@ Stop early (fails non-zero preserving `<state_dir>` if compose teardown fails):
 4. To authorize changes, copy `PLAN_ID` and the exact 64-character lowercase hex `PLAN_SHA256` from the plan output, open **`f/vault/vault_tf_apply`**, enter `plan_id`, `plan_sha256`, and optional `approver_note`, and run the flow (triggering `vault_tf_apply` with the verified digest is the approval step).
 5. `run_tf_apply.sh` re-hashes `/var/lib/windmill-plans/<plan_id>.tfplan` on disk, fails closed unless it matches `plan_sha256` bit-for-bit, runs `terraform apply`, and deletes the single-use `.tfplan` file immediately afterward.
 6. Run `./infra/workstation/windmill/windmill.sh down` when finished (or let the 60-minute TTL timer tear the stack down automatically).
+
+## 7. Non-goals
+
+- **Alternative container engines**: Docker Engine plus the Compose v2 plugin (`docker compose`) only; there is no container-engine abstraction or fallback runtime.
+- **Bash-side self-verification**: `windmill.sh up` spawns the stack, waits for `/api/version`, creates the workspace, syncs flows once, seeds variables, schedules TTL teardown, and exits; runtime and workflow checks belong in Windmill, not bash.
+- **Persistent state or secret reuse**: Every `windmill.sh up` tears down any prior instance and generates fresh ephemeral credentials and an empty database.
+- **`.env` file configuration or standing secrets**: `windmill.sh` never reads `.env` (`--env-file` points strictly to ephemeral `$state_dir/runtime.env`), and no secret-provider plugin or standing token file is maintained; configuration comes solely from CLI flags and shell environment variables.
+- **Windmill Enterprise Edition features**: Approval gates and workspace flows rely exclusively on Community Edition primitives (the two-flow plan -> SHA-256 -> apply pattern).

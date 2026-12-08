@@ -85,6 +85,5 @@ infra/oci/ansible/inventory/bastion.local.yml
 infra/oci/ansible/build/
 build/strimzi/
 tests/kafka/rehearsal/.run/
-infra/workstation/windmill/.env
 infra/workstation/windmill/.state/
 infra/workstation/windmill/*.tfplan

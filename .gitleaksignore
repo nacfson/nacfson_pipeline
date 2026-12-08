@@ -1,3 +1,4 @@
 b0759c915f9a1bfd1fb312ec715977f808798b57:tests/vault/test_registry_proxy.sh:curl-auth-header:48
 710c35346e02571100b0a9abfc29028e29a10742:gateway/tests/handler_test.go:generic-api-key:168
 adea1b2b2b15707974d0920551ab4a22af184b51:tests/kafka/test_observability_pipeline.py:generic-api-key:310
+75b6dceaa3a60f1d76f39fc454b6852ea5f5e3e8:tests/infra/test_windmill_ops_stack.py:generic-api-key:720
