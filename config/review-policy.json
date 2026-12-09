@@ -47,8 +47,17 @@
   "blast_radius_overrides": {
     "scripts/**": "medium",
     "config/**": "medium",
+    "tests/**": "low",
+    "specs/**": "low",
     "AGENTS.md": "low",
     "README.md": "low",
     "INDEX.md": "low"
-  }
+  },
+  "complexity_exempt_paths": [
+    "tests/**",
+    "docs/**",
+    "*.md",
+    "specs/**",
+    "contracts/**"
+  ]
 }

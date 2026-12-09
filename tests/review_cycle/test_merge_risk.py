@@ -112,6 +112,60 @@ class TestMergeRiskAxes(unittest.TestCase):
         self.assertEqual(result["overall"], "high")
         self.assertTrue(result["unknown"])
 
+    def test_classifier_output_envelope_is_unwrapped(self):
+        payload = {
+            "classifier2_override": "High",
+            "rationale": "ordering change",
+            "axes": {"complexity": {"level": "high", "why": "changed ordering"}},
+            "findings": [],
+        }
+        result = self.eng.merge_risk_axes(["docs/notes.md"], self.policy, diff_text="", overrides=payload)
+        self.assertEqual(result["axes"]["complexity"]["level"], "high")
+        self.assertEqual(result["overall"], "high")
+
+    def test_override_cannot_lower_the_deterministic_axis(self):
+        overrides = {"potential_damage": {"level": "low", "why": "reviewer says it is fine"}}
+        result = self.eng.merge_risk_axes(
+            ["deploy/platform/ingress/ingressroute.yaml"], self.policy, diff_text="", overrides=overrides
+        )
+        self.assertEqual(result["axes"]["potential_damage"]["level"], "high")
+        self.assertEqual(result["overall"], "high")
+
+    def test_override_cannot_downgrade_a_one_way_door(self):
+        overrides = {"revertibility": {"door": "two-way"}}
+        result = self.eng.merge_risk_axes(
+            ["deploy/platform/database/postgres-init-job.yaml"], self.policy, diff_text="", overrides=overrides
+        )
+        self.assertEqual(result["axes"]["revertibility"]["door"], "one-way")
+
+    def test_low_override_cannot_resolve_an_unknown_axis(self):
+        overrides = {"complexity": {"level": "low"}}
+        result = self.eng.merge_risk_axes(["gateway/main.go"], self.policy, diff_text=None, overrides=overrides)
+        self.assertEqual(result["axes"]["complexity"]["level"], "unknown")
+        self.assertEqual(result["overall"], "high")
+
+    def test_docs_only_change_ignores_concurrency_words_in_prose(self):
+        prose = "+The old code held a sync.Mutex while it selected over a channel.\n"
+        result = self.eng.merge_risk_axes(["docs/review-notes.md"], self.policy, diff_text=prose)
+        self.assertEqual(result["axes"]["complexity"]["level"], "low")
+        self.assertEqual(result["overall"], "low")
+
+    def test_exempt_test_fixtures_do_not_set_complexity(self):
+        diff = (
+            "+++ b/tests/review_cycle/test_merge_risk.py\n"
+            '+    locking = "+mu sync.Mutex\\n+x.Lock()\\n"\n'
+        )
+        result = self.eng.merge_risk_axes(
+            ["tests/review_cycle/test_merge_risk.py"], self.policy, diff_text=diff
+        )
+        self.assertEqual(result["axes"]["complexity"]["level"], "low")
+        self.assertEqual(result["overall"], "medium")
+
+    def test_locking_in_a_real_source_hunk_still_scores_high(self):
+        diff = "+++ b/gateway/main.go\n+mu sync.Mutex\n+x.Lock()\n"
+        result = self.eng.merge_risk_axes(["gateway/main.go"], self.policy, diff_text=diff)
+        self.assertEqual(result["axes"]["complexity"]["level"], "high")
+
 
 class TestBaseRef(unittest.TestCase):
     def test_base_ref_prefers_origin_over_a_stale_local_main(self):

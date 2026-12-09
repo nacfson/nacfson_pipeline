@@ -410,12 +410,42 @@ def derive_revertibility(changed_files: list[str], policy: dict) -> dict:
     }
 
 
-def behavioral_complexity(diff_text: str | None, changed_files: list[str]) -> dict:
+def _diff_sections(diff_text: str) -> dict[str, list[str]]:
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in diff_text.splitlines():
+        if line.startswith("+++ b/"):
+            current = line[6:].strip()
+            sections.setdefault(current, [])
+            continue
+        if line.startswith("+++ "):
+            current = None
+            continue
+        if current is not None:
+            sections[current].append(line)
+    return sections
+
+
+def behavioral_complexity(
+    diff_text: str | None,
+    changed_files: list[str],
+    exempt_paths: list[str] | None = None,
+) -> dict:
     if diff_text is None:
         return {"level": "unknown", "why": "no diff was available to score"}
+    exempt = exempt_paths or []
+    sections = _diff_sections(diff_text) if "+++ b/" in diff_text else {}
+    if sections:
+        scanned: list[str] = []
+        for path, lines in sections.items():
+            if _matches_any(path, exempt):
+                continue
+            scanned.extend(lines)
+    else:
+        scanned = diff_text.splitlines()
     body = "\n".join(
         line[1:]
-        for line in diff_text.splitlines()
+        for line in scanned
         if line[:1] in ("+", "-") and not line.startswith(("+++", "---"))
     )
     for pattern, label in COMPLEXITY_MARKERS:
@@ -449,6 +479,29 @@ def derive_overall(axes: dict) -> tuple[str, bool]:
     return MERGE_RISK_ORDER[index], False
 
 
+def _apply_axis_override(current: dict, value: dict) -> dict:
+    merged = dict(current)
+    if "door" in value:
+        door = str(value["door"]).lower()
+        if door == "one-way" or str(current.get("door", "")).lower() == "one-way":
+            merged["door"] = "one-way"
+    if "level" in value:
+        candidate = str(value["level"]).lower()
+        floor = str(current.get("level", "unknown")).lower()
+        if candidate not in MERGE_RISK_LEVELS:
+            merged["level"] = "unknown"
+        elif floor not in MERGE_RISK_LEVELS:
+            merged["level"] = floor
+        elif MERGE_RISK_LEVELS[candidate] < MERGE_RISK_LEVELS[floor]:
+            merged["level"] = floor
+        else:
+            merged["level"] = candidate
+    for field in ("why", "reach", "consumers", "units"):
+        if field in value:
+            merged[field] = value[field]
+    return merged
+
+
 def merge_risk_axes(
     changed_files: list[str],
     policy: dict,
@@ -459,9 +512,12 @@ def merge_risk_axes(
     skip_paths = policy.get("skip_paths", [])
     low_paths = policy.get("low_paths", [])
     scored = [f for f in changed if not _matches_any(f, skip_paths)]
+    docs_only = bool(scored) and all(_matches_any(f, low_paths) for f in scored)
+    exempt = policy.get("complexity_exempt_paths", [])
+    complexity_files = [f for f in scored if not _matches_any(f, exempt)]
     tier = _path_tier(changed, policy)
 
-    if scored and all(_matches_any(f, low_paths) for f in scored):
+    if docs_only:
         blast = {"level": "low", "reach": 0, "units": [], "consumers": []}
         blast_why = "documentation and test paths only"
     else:
@@ -490,17 +546,20 @@ def merge_risk_axes(
     axes = {
         "potential_damage": {"level": tier.lower(), "why": damage_why},
         "blast_radius": dict(blast, why=blast_why),
-        "complexity": behavioral_complexity(diff_text, scored),
+        "complexity": (
+            {"level": "low", "why": "documentation and test paths only"}
+            if not complexity_files
+            else behavioral_complexity(diff_text, complexity_files, exempt)
+        ),
         "revertibility": derive_revertibility(scored, policy),
     }
-    for key, value in (overrides or {}).items():
+    payload = overrides or {}
+    if isinstance(payload.get("axes"), dict):
+        payload = payload["axes"]
+    for key, value in payload.items():
         if key not in axes or not isinstance(value, dict):
             continue
-        merged = dict(axes[key])
-        for field in ("level", "why", "reach", "consumers", "door", "units"):
-            if field in value:
-                merged[field] = value[field]
-        axes[key] = merged
+        axes[key] = _apply_axis_override(axes[key], value)
 
     overall, unknown = derive_overall(axes)
     return {"overall": overall, "unknown": unknown, "axes": axes}
