@@ -343,6 +343,10 @@ Across both `local-k3s` and `gke`, `DaemonSet/fluent-bit` replaces the retired s
    ./scripts/ops/kafka-rehearsal.sh down --with-observability
    ```
 
+### OCI Broker Rebuild & WireGuard Key Restore
+
+To rebuild a broker, run `infra/oci/ansible/site.yml` (or `rebuild-node.yml -e target=<host>`). The key is restored, so you do not edit any peer. Before the run, open `kubectl -n vault port-forward svc/openbao-service 8200:8200` in a separate shell. Then export `VAULT_ADDR=http://127.0.0.1:8200` and a short-lived `VAULT_TOKEN` that has only the Terraform-managed `wireguard-keys` policy (for example, `bao token create -policy=wireguard-keys -ttl=1h`). The `wireguard` role reads `kv/data/wireguard/<host>` on the controller and writes that key to `/etc/wireguard/private.key` (`0600`) on the new disk. The public key therefore stays the same, and the brokers, `infra/wireguard/peers.yaml`, and the GKE `wg-slot-agent` need no change. `wg genkey` runs only when neither the disk nor OpenBao has a key. The role then stores the new key at the same path (check-and-set `cas=0`), so the next rebuild is a restore. A key that exists only on disk is copied to OpenBao on the next run that has `VAULT_*` set. `wireguard_rotate_key=true` overwrites the OpenBao entry. The role stops instead of generating or rotating a key when `VAULT_ADDR`/`VAULT_TOKEN` are unset and the disk has no key or `wireguard_rotate_key=true` is set. It also stops when the disk key and the OpenBao key differ and you did not request a rotation. If `rebuild-node.yml` prints its "new WireGuard key" reminder after a restore, ignore it: the public key did not change, so `wg-sync.py sync-oci` has nothing to change.
+
 ### Open the Local / Legacy VPS VictoriaLogs UI
 
 1. On `local-k3s` (when its API is on `127.0.0.1:6443`): `./scripts/ops/open-hubble-ui.sh` and `./scripts/ops/open-victorialogs-ui.sh`.
