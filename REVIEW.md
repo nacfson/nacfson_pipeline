@@ -77,3 +77,29 @@ To minimize token overhead while preserving primary model quality, [`.agents/ski
 Models per stage:
 - **Stage 1 hunters**: `gemini-4-hydrogen` (Antigravity) / `claude-sonnet-5-5` (Claude Code)
 - **Stage 2 (`finding-verifier`, conditional)**: `gemini-4-carbon` (Antigravity) / `claude-opus-5-5` (Claude Code)
+
+---
+
+## 7. Merge Risk
+
+Merge risk answers a question the findings do not: if this lands and is wrong, what happens, how far does it reach, and can it be undone? It never changes a finding's severity, never replaces the finding counts, and never blocks a commit on its own.
+
+**Three orthogonal axes**, because "risk: medium" is not actionable:
+
+- **Potential damage** — how bad a failure here would be. Taken from the path tier (`high_paths` in `config/review-policy.json`: auth, vault, admission, cluster scope, contracts; `low_paths`: documentation, tests). Business criticality lives here, not in blast radius.
+- **Blast radius** — how many consumers the changed unit has. Counted deterministically from the repository itself: `git grep` over manifests and Go sources for the changed unit path, thresholds in `blast_radius`. Paths whose consumer set cannot be counted honestly (shared tooling such as `scripts/**` and `config/**`) carry a declared level in `blast_radius_overrides`, which acts as a **floor**: countable units in the same diff are still counted and the higher of the two wins, so a tooling file can never hide a wide-reaching change.
+- **Behavioral complexity** — what kind of behaviour changes: concurrency, locking, ordering, transactions, schema migration. Size is not complexity; file and line counts only separate a mechanical change from a small one.
+- **Revertibility** — a fourth question that changes the answer for everything else. `one_way_paths` (database state, OpenBao state) are not restored by reverting the commit; everything else applies and reverts from the manifest. When a one-way door is involved, the overall level escalates one step.
+
+**Derived, never judged.** The overall level is the maximum of the three axes, escalated one step for a one-way door, computed by `derive_overall()`. An engine may report the axes, and may only raise them; the overall level is always recomputed in code, so a change annotated `low` next to a schema migration is escalated rather than believed. An axis that cannot be evidenced is `unknown`, and `unknown` forces `high` — an unscored change is never a low-risk change. That includes a branch diff git could not read: an unresolvable base ref scores every axis `unknown` and the tier `High`, and is never confused with an empty diff, which says "no files changed in this scope" and scores `low`.
+
+```bash
+python3 scripts/hooks/review-cycle.py merge-risk --scope branch --json
+python3 scripts/hooks/review-cycle.py merge-risk --scope branch --axes-file engine.json
+```
+
+The first command computes every axis deterministically; the second accepts engine-reported axes (for example from the `risk-classifier` subagent) and applies the same composition rules.
+
+**Relationship to the tier.** `required_human_approvals` and `review_depth` continue to follow `effective_tier` from the path-tier classifier. Merge risk is reported alongside them and is the signal a merge policy reads: low risk with no blocking finding is a candidate for auto-approval, high risk means a human reads the change and the plan behind it. A merge policy may never treat merge risk as evidence that a finding is invalid.
+
+**Branch scope diffs against `origin/main`.** `_base_ref()` prefers `origin/HEAD` / `origin/main` over a local `main` because a clone whose local `main` was last fetched weeks ago turns every PR into a hundreds-of-files diff, which pins potential damage at `High` and makes the whole signal useless. If neither exists, it falls back to `main`.

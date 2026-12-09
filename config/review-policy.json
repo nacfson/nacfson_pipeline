@@ -27,5 +27,37 @@
     "CONSTITUTION.md",
     "contracts/**",
     "docs/platform-architecture.html"
+  ],
+  "one_way_paths": [
+    "deploy/platform/database/**",
+    "deploy/platform/vault/**",
+    "infra/vault/**"
+  ],
+  "two_way_paths": [
+    "docs/**",
+    "*.md",
+    "tests/**",
+    "specs/**",
+    "contracts/**"
+  ],
+  "blast_radius": {
+    "high": 10,
+    "medium": 3
+  },
+  "blast_radius_overrides": {
+    "scripts/**": "medium",
+    "config/**": "medium",
+    "tests/**": "low",
+    "specs/**": "low",
+    "AGENTS.md": "low",
+    "README.md": "low",
+    "INDEX.md": "low"
+  },
+  "complexity_exempt_paths": [
+    "tests/**",
+    "docs/**",
+    "*.md",
+    "specs/**",
+    "contracts/**"
   ]
 }
