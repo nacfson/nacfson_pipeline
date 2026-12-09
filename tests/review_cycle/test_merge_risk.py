@@ -1,0 +1,175 @@
+import importlib.util
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "hooks" / "review-cycle.py"
+
+
+def _load_engine():
+    spec = importlib.util.spec_from_file_location("review_cycle_merge_risk", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _axes(damage, blast, complexity, door="two-way"):
+    return {
+        "potential_damage": {"level": damage},
+        "blast_radius": {"level": blast},
+        "complexity": {"level": complexity},
+        "revertibility": {"door": door},
+    }
+
+
+class TestMergeRiskAxes(unittest.TestCase):
+    def setUp(self):
+        self.eng = _load_engine()
+        self.policy = json.loads((ROOT / "config/review-policy.json").read_text(encoding="utf-8"))
+
+    def test_overall_is_the_maximum_of_the_three_axes(self):
+        self.assertEqual(self.eng.derive_overall(_axes("low", "low", "low"))[0], "low")
+        self.assertEqual(self.eng.derive_overall(_axes("low", "medium", "low"))[0], "medium")
+        self.assertEqual(self.eng.derive_overall(_axes("high", "low", "low"))[0], "high")
+        self.assertEqual(self.eng.derive_overall(_axes("low", "low", "high"))[0], "high")
+
+    def test_one_way_door_escalates_an_otherwise_low_change(self):
+        self.assertEqual(self.eng.derive_overall(_axes("low", "low", "low", "one-way"))[0], "medium")
+        self.assertEqual(self.eng.derive_overall(_axes("medium", "low", "low", "one-way"))[0], "high")
+        self.assertEqual(self.eng.derive_overall(_axes("high", "low", "low", "one-way"))[0], "high")
+
+    def test_unknown_axis_is_never_low(self):
+        overall, unknown = self.eng.derive_overall(_axes("low", "unknown", "low"))
+        self.assertEqual(overall, "high")
+        self.assertTrue(unknown)
+        missing, unknown_missing = self.eng.derive_overall({})
+        self.assertEqual(missing, "high")
+        self.assertTrue(unknown_missing)
+
+    def test_revertibility_is_one_way_for_stateful_paths_only(self):
+        database = self.eng.derive_revertibility(["deploy/platform/database/postgres-init-job.yaml"], self.policy)
+        self.assertEqual(database["door"], "one-way")
+        docs = self.eng.derive_revertibility(["docs/platform-architecture.md"], self.policy)
+        self.assertEqual(docs["door"], "two-way")
+        manifest = self.eng.derive_revertibility(["deploy/platform/ingress/ingressroute.yaml"], self.policy)
+        self.assertEqual(manifest["door"], "two-way")
+
+    def test_complexity_flags_concurrency_and_ordering_constructs(self):
+        locking = "+++ b/gateway/main.go\n+mu sync.Mutex\n+x.Lock()\n"
+        self.assertEqual(self.eng.behavioral_complexity(locking, ["gateway/main.go"])["level"], "high")
+        migration = "+ALTER TABLE users ADD COLUMN email text\n"
+        self.assertEqual(self.eng.behavioral_complexity(migration, ["deploy/platform/database/x.yaml"])["level"], "high")
+        mechanical = "".join(f"+line {i}\n" for i in range(4))
+        self.assertEqual(self.eng.behavioral_complexity(mechanical, ["docs/a.md"])["level"], "low")
+
+    def test_complexity_is_unknown_when_no_diff_was_read(self):
+        self.assertEqual(self.eng.behavioral_complexity(None, ["gateway/main.go"])["level"], "unknown")
+
+    def test_blast_radius_uses_the_consumer_count(self):
+        counter = lambda needles: {"clusters/gke/layers.yaml", "clusters/local-k3s/layers.yaml"}
+        result = self.eng.blast_radius(["deploy/platform/ingress/ingressroute.yaml"], self.policy, counter=counter)
+        self.assertEqual(result["level"], "low")
+        self.assertEqual(result["reach"], 2)
+        self.assertEqual(result["units"], ["deploy/platform/ingress"])
+
+        wide = lambda needles: {f"clusters/c{i}/layers.yaml" for i in range(11)}
+        self.assertEqual(
+            self.eng.blast_radius(["deploy/platform/ingress/ingressroute.yaml"], self.policy, counter=wide)["level"],
+            "high",
+        )
+
+    def test_blast_radius_is_unknown_when_the_graph_cannot_be_read(self):
+        result = self.eng.blast_radius(
+            ["deploy/platform/ingress/ingressroute.yaml"], self.policy, counter=lambda needles: None
+        )
+        self.assertEqual(result["level"], "unknown")
+        self.assertIsNone(result["reach"])
+
+    def test_declared_blast_radius_override_beats_the_count(self):
+        counter = lambda needles: set()
+        result = self.eng.blast_radius(["scripts/hooks/review-cycle.py"], self.policy, counter=counter)
+        self.assertTrue(result["declared"])
+        self.assertEqual(result["level"], "medium")
+
+    def test_merge_risk_axes_keeps_docs_only_changes_low(self):
+        result = self.eng.merge_risk_axes(["docs/notes.md"], self.policy, diff_text="")
+        self.assertEqual(result["overall"], "low")
+        self.assertFalse(result["unknown"])
+
+    def test_merge_risk_axes_accepts_engine_axis_overrides(self):
+        overrides = {"complexity": {"level": "high", "why": "concurrent reindex"}}
+        result = self.eng.merge_risk_axes(["docs/notes.md"], self.policy, diff_text="", overrides=overrides)
+        self.assertEqual(result["axes"]["complexity"]["level"], "high")
+        self.assertEqual(result["axes"]["complexity"]["why"], "concurrent reindex")
+        self.assertEqual(result["overall"], "high")
+
+    def test_bad_override_field_is_ignored(self):
+        overrides = {"potential_damage": {"level": "banana"}, "nonsense": {"level": "high"}}
+        result = self.eng.merge_risk_axes(["docs/notes.md"], self.policy, diff_text="", overrides=overrides)
+        self.assertEqual(result["overall"], "high")
+        self.assertTrue(result["unknown"])
+
+
+class TestBaseRef(unittest.TestCase):
+    def test_base_ref_prefers_origin_over_a_stale_local_main(self):
+        eng = _load_engine()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                    cwd=repo,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+
+            git("init", "-q", "-b", "main")
+            (repo / "a.txt").write_text("one\n")
+            git("add", "a.txt")
+            git("commit", "-qm", "one")
+            stale = git("rev-parse", "HEAD").strip()
+
+            (repo / "b.txt").write_text("two\n")
+            git("add", "b.txt")
+            git("commit", "-qm", "two")
+            head = git("rev-parse", "HEAD").strip()
+            git("update-ref", "refs/remotes/origin/main", head)
+
+            self.assertEqual(eng._base_ref(cwd=repo), "origin/main")
+            stale_diff = git("diff", f"{stale}...HEAD", "--name-only").split()
+            fresh_diff = git("diff", f"{eng._base_ref(cwd=repo)}...HEAD", "--name-only").split()
+            self.assertIn("b.txt", stale_diff)
+            self.assertEqual(fresh_diff, [])
+
+    def test_classify_risk_keeps_its_published_keys_when_axes_are_on(self):
+        eng = _load_engine()
+        policy = json.loads((ROOT / "config/review-policy.json").read_text(encoding="utf-8"))
+        result = eng.classify_risk(
+            ["deploy/platform/ingress/ingressroute.yaml"],
+            policy,
+            {"state": "CLOSED"},
+            author="nacfson",
+            diff_text="",
+            with_axes=True,
+        )
+        for key in (
+            "path_tier",
+            "classifier2_override",
+            "effective_tier",
+            "required_human_approvals",
+            "review_depth",
+            "circuit_breaker",
+            "merge_risk",
+        ):
+            self.assertIn(key, result)
+        self.assertEqual(result["effective_tier"], "High")
+        self.assertEqual(result["merge_risk"]["overall"], "high")
+
+
+if __name__ == "__main__":
+    unittest.main()

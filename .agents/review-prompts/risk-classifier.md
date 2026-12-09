@@ -18,7 +18,18 @@ Inspect the semantic blast radius of a diff after deterministic path classificat
 4. **When to Keep `Low` (`review_depth: Quick`, `required_human_approvals: 0`)**:
    - Pure typo fixes, non-normative documentation clarifications, or isolated test additions with zero runtime or policy impact.
 
-## 3. Required JSON Output Schema
+## 3. Merge-Risk Axes You May Adjust
+
+`python3 scripts/hooks/review-cycle.py merge-risk --scope branch --json` prints the deterministic axes. Read it before deciding, then correct only what this diff lets you evidence, and return the corrected axes as `axes` in your JSON so the composer can derive the overall level. The three axes are independent; do not collapse them into one impression.
+
+1. **Potential damage** — raise when the diff touches authentication, OpenBao policy, admission control, cluster scope, or a normative contract even though the path policy did not classify it as high. Never lower it: `effective_tier = max(path_tier, classifier2_override)` still holds.
+2. **Blast radius** — raise when the changed unit is consumed by more manifests or services than the reference count shows (generated references, annotations, external DNS, project overlays). Lower it only when the change is self-contained and no other unit reads the value it sets.
+3. **Behavioral complexity** — raise when the changed lines alter concurrency, locking, ordering, retries, idempotency, or a migration path, even if the diff is small. Do not raise it for size alone: a large mechanical rename is not complex.
+4. **Revertibility** — set `door` to `one-way` whenever reverting the commit would not restore the prior state: schema or data migrations, CRD or contract removal, OpenBao state, certificates already issued. Otherwise `two-way`.
+
+Return `unknown` for any axis you cannot evidence from the diff. Never answer `low` by default: `unknown` forces the overall level to `high`, which is the intended behaviour for an unscored change.
+
+## 4. Required JSON Output Schema
 
 Return the risk classification decision and any semantic risk findings using the standard `REVIEW.md` finding schema (`line_start`, `line_end`, `severity`, `class_of_bug`):
 
@@ -26,6 +37,12 @@ Return the risk classification decision and any semantic risk findings using the
 {
   "classifier2_override": "High",
   "rationale": "Diff modifies session cookie validation in gateway/ and requires Deep review.",
+  "axes": {
+    "potential_damage": {"level": "high", "why": "session validation in gateway/ is a declared high-damage path"},
+    "blast_radius": {"level": "medium", "why": "two gateways and the identity overlay consume the cookie format"},
+    "complexity": {"level": "high", "why": "changed lines alter session ordering and token expiry"},
+    "revertibility": {"door": "two-way", "why": "reverting the commit restores the previous cookie verification"}
+  },
   "findings": [
     {
       "id": "F-RISK-001",

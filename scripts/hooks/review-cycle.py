@@ -97,6 +97,22 @@ def _matches_any(rel_path: str, patterns: list[str]) -> bool:
     return any(_matches_pattern(rel_path, p) for p in patterns)
 
 
+BASE_REF_CANDIDATES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
+
+
+def _base_ref(cwd: Path = REPO_ROOT) -> str:
+    for candidate in BASE_REF_CANDIDATES:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", candidate],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return candidate
+    return "main"
+
+
 def compute_diff_sha256(diff_text: str) -> str:
     if not diff_text:
         return "EMPTY"
@@ -150,7 +166,7 @@ def get_changed_files(
             return files
         if scope == "branch":
             out = subprocess.check_output(
-                ["git", "diff", "main...HEAD", "--name-only"],
+                ["git", "diff", f"{_base_ref()}...HEAD", "--name-only"],
                 cwd=REPO_ROOT,
                 text=True,
                 stderr=subprocess.DEVNULL,
@@ -187,7 +203,7 @@ def get_diff_text(
             )
         if scope == "branch":
             return subprocess.check_output(
-                ["git", "diff", "main...HEAD"],
+                ["git", "diff", f"{_base_ref()}...HEAD"],
                 cwd=REPO_ROOT,
                 text=True,
                 stderr=subprocess.DEVNULL,
@@ -203,22 +219,12 @@ def classify_risk(
     breaker: dict,
     author: str | None = None,
     classifier2_override: str | None = None,
+    diff_text: str | None = None,
+    with_axes: bool = False,
 ) -> dict:
-    skip_paths = policy.get("skip_paths", [])
-    high_paths = policy.get("high_paths", [])
-    low_paths = policy.get("low_paths", [])
     trusted_authors = set(policy.get("trusted_authors", []))
 
-    non_skipped = [f for f in changed_files if not _matches_any(f, skip_paths)]
-
-    if not non_skipped:
-        path_tier = "Low"
-    elif any(_matches_any(f, high_paths) for f in non_skipped):
-        path_tier = "High"
-    elif all(_matches_any(f, low_paths) for f in non_skipped):
-        path_tier = "Low"
-    else:
-        path_tier = "Medium"
+    path_tier = _path_tier(changed_files, policy)
 
     effective_idx = TIER_ORDER[path_tier]
     cb_state = str(breaker.get("state", "CLOSED")).upper()
@@ -234,7 +240,7 @@ def classify_risk(
 
     effective_tier = ORDER_TO_TIER[effective_idx]
 
-    return {
+    result = {
         "path_tier": path_tier,
         "classifier2_override": classifier2_override,
         "effective_tier": effective_tier,
@@ -242,6 +248,262 @@ def classify_risk(
         "review_depth": DEPTH_BY_TIER[effective_tier],
         "circuit_breaker": cb_state,
     }
+    if with_axes:
+        overrides = None
+        if classifier2_override in TIER_ORDER and TIER_ORDER[classifier2_override] > TIER_ORDER[path_tier]:
+            overrides = {
+                "potential_damage": {
+                    "level": classifier2_override.lower(),
+                    "why": "semantic classifier escalated potential damage",
+                }
+            }
+        result["merge_risk"] = merge_risk_axes(changed_files, policy, diff_text, overrides)
+    return result
+
+
+MERGE_RISK_LEVELS = {"low": 0, "medium": 1, "high": 2}
+MERGE_RISK_ORDER = {0: "low", 1: "medium", 2: "high"}
+
+MERGE_RISK_CONTAINER_ROOTS = (
+    "deploy/platform",
+    "deploy/projects",
+    "services",
+    "clusters",
+    "infra",
+    "specs",
+    "analytics",
+    "grafana",
+)
+
+MERGE_RISK_SINGLE_ROOTS = (
+    "gateway",
+    "bootstrap",
+    "contracts",
+    "scripts",
+    "config",
+    "docs",
+    "tests",
+)
+
+REFERENCE_PATHSPECS = ("*.yaml", "*.yml", "*.json", "*.tf", "*.hcl", "*.go")
+
+COMPLEXITY_MARKERS = (
+    (r"\bgo\s+func\b", "goroutine"),
+    (r"\bsync\.(?:Mutex|RWMutex|WaitGroup|Once|Map)\b", "shared-state locking"),
+    (r"\batomic\.", "atomic state"),
+    (r"\bchan\s+\w+", "channel handoff"),
+    (r"\bselect\s*\{", "channel select"),
+    (r"\bALTER\s+TABLE\b|\bDROP\s+TABLE\b|\bCREATE\s+INDEX\b", "schema migration"),
+    (r"\bBEGIN\b|\bCOMMIT\b|\bROLLBACK\b", "transaction boundary"),
+)
+
+
+def _path_tier(changed_files: list[str], policy: dict) -> str:
+    skip_paths = policy.get("skip_paths", [])
+    high_paths = policy.get("high_paths", [])
+    low_paths = policy.get("low_paths", [])
+    non_skipped = [f for f in changed_files if not _matches_any(f, skip_paths)]
+    if not non_skipped:
+        return "Low"
+    if any(_matches_any(f, high_paths) for f in non_skipped):
+        return "High"
+    if all(_matches_any(f, low_paths) for f in non_skipped):
+        return "Low"
+    return "Medium"
+
+
+def _unit_of(rel_path: str) -> str:
+    parts = PurePosixPath(_normalize_rel_path(rel_path)).parts
+    if not parts:
+        return ""
+    for root in MERGE_RISK_CONTAINER_ROOTS:
+        root_parts = PurePosixPath(root).parts
+        if parts[: len(root_parts)] == root_parts and len(parts) > len(root_parts):
+            return "/".join(parts[: len(root_parts) + 1])
+    for root in MERGE_RISK_SINGLE_ROOTS:
+        if parts[0] == root:
+            return root
+    return parts[0]
+
+
+def _count_references(needles: list[str], cwd: Path = REPO_ROOT) -> set[str] | None:
+    hits: set[str] = set()
+    for needle in needles:
+        proc = subprocess.run(
+            ["git", "grep", "-l", "-F", "-e", needle, "--", *REFERENCE_PATHSPECS],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode not in (0, 1):
+            return None
+        for line in proc.stdout.splitlines():
+            if line.strip():
+                hits.add(line.strip())
+    return hits
+
+
+def blast_radius(changed_files: list[str], policy: dict, counter=None) -> dict:
+    changed = [_normalize_rel_path(f) for f in changed_files]
+    units = sorted({u for u in (_unit_of(f) for f in changed) if u})
+    declared = policy.get("blast_radius_overrides") or {}
+    declared_levels = [
+        str(level).lower()
+        for pattern, level in declared.items()
+        if any(_matches_any(f, [pattern]) for f in changed)
+    ]
+    if declared_levels:
+        level = max(declared_levels, key=lambda item: MERGE_RISK_LEVELS.get(item, 3))
+        if level not in MERGE_RISK_LEVELS:
+            level = "unknown"
+        return {
+            "level": level,
+            "reach": None,
+            "units": units[:5],
+            "consumers": [],
+            "declared": True,
+        }
+    if not units:
+        return {"level": "low", "reach": 0, "units": [], "consumers": []}
+    needles: set[str] = set()
+    for unit in units:
+        needles.add(unit)
+        tail = unit.split("/", 1)[1] if "/" in unit else ""
+        if tail.count("/") >= 1:
+            needles.add(tail)
+    lookup = counter or _count_references
+    hits = lookup(sorted(needles))
+    if hits is None:
+        return {"level": "unknown", "reach": None, "units": units[:5], "consumers": []}
+    skip_paths = policy.get("skip_paths", [])
+    excluded = set(changed)
+    consumers = sorted(
+        hit for hit in hits if hit not in excluded and not _matches_any(hit, skip_paths)
+    )
+    thresholds = policy.get("blast_radius") or {}
+    high = int(thresholds.get("high", 10))
+    medium = int(thresholds.get("medium", 3))
+    reach = len(consumers)
+    if reach >= high:
+        level = "high"
+    elif reach >= medium:
+        level = "medium"
+    else:
+        level = "low"
+    return {"level": level, "reach": reach, "units": units[:5], "consumers": consumers[:5]}
+
+
+def derive_revertibility(changed_files: list[str], policy: dict) -> dict:
+    one_way = policy.get("one_way_paths", [])
+    two_way = policy.get("two_way_paths", [])
+    one_way_hits = [f for f in changed_files if _matches_any(f, one_way)]
+    if one_way_hits:
+        return {
+            "door": "one-way",
+            "why": f"{one_way_hits[0]} is not restored by reverting the commit",
+        }
+    if changed_files and all(_matches_any(f, two_way) for f in changed_files):
+        return {"door": "two-way", "why": "documentation and test paths only"}
+    return {
+        "door": "two-way",
+        "why": "declarative manifests apply and revert from the same commit",
+    }
+
+
+def behavioral_complexity(diff_text: str | None, changed_files: list[str]) -> dict:
+    if diff_text is None:
+        return {"level": "unknown", "why": "no diff was available to score"}
+    body = "\n".join(
+        line[1:]
+        for line in diff_text.splitlines()
+        if line[:1] in ("+", "-") and not line.startswith(("+++", "---"))
+    )
+    for pattern, label in COMPLEXITY_MARKERS:
+        if re.search(pattern, body):
+            return {"level": "high", "why": f"changed lines alter {label}"}
+    touched = len(changed_files)
+    lines = len(body.splitlines())
+    why = f"{touched} files and {lines} changed lines without concurrency or ordering constructs"
+    if touched >= 3 or lines >= 120:
+        return {"level": "medium", "why": why}
+    return {"level": "low", "why": why}
+
+
+def derive_overall(axes: dict) -> tuple[str, bool]:
+    levels: list[int] = []
+    unknown = False
+    for key in ("potential_damage", "blast_radius", "complexity"):
+        level = str((axes.get(key) or {}).get("level", "unknown")).lower()
+        if level in MERGE_RISK_LEVELS:
+            levels.append(MERGE_RISK_LEVELS[level])
+        else:
+            unknown = True
+    door = str((axes.get("revertibility") or {}).get("door", "unknown")).lower()
+    if door not in ("one-way", "two-way"):
+        unknown = True
+    if unknown:
+        return "high", True
+    index = max(levels) if levels else MERGE_RISK_LEVELS["high"]
+    if door == "one-way":
+        index = min(len(MERGE_RISK_ORDER) - 1, index + 1)
+    return MERGE_RISK_ORDER[index], False
+
+
+def merge_risk_axes(
+    changed_files: list[str],
+    policy: dict,
+    diff_text: str | None = None,
+    overrides: dict | None = None,
+) -> dict:
+    changed = [_normalize_rel_path(f) for f in changed_files]
+    skip_paths = policy.get("skip_paths", [])
+    low_paths = policy.get("low_paths", [])
+    scored = [f for f in changed if not _matches_any(f, skip_paths)]
+    tier = _path_tier(changed, policy)
+
+    if scored and all(_matches_any(f, low_paths) for f in scored):
+        blast = {"level": "low", "reach": 0, "units": [], "consumers": []}
+        blast_why = "documentation and test paths only"
+    else:
+        blast = blast_radius(scored, policy)
+        if blast.get("declared"):
+            blast_why = "declared in config/review-policy.json for this path"
+        elif blast.get("reach") is None:
+            blast_why = "the reference graph could not be read"
+        else:
+            blast_why = (
+                f"{blast['reach']} manifests and code files reference "
+                f"{', '.join(blast['units']) or 'the changed unit'}"
+            )
+
+    if tier == "High":
+        high_paths = policy.get("high_paths", [])
+        damage_file = next((f for f in scored if _matches_any(f, high_paths)), "")
+        damage_why = (
+            f"{damage_file} is a declared high-damage path in config/review-policy.json"
+        )
+    elif tier == "Low":
+        damage_why = "documentation and test paths only"
+    else:
+        damage_why = "matches neither the high-damage nor the documentation path set"
+
+    axes = {
+        "potential_damage": {"level": tier.lower(), "why": damage_why},
+        "blast_radius": dict(blast, why=blast_why),
+        "complexity": behavioral_complexity(diff_text, scored),
+        "revertibility": derive_revertibility(scored, policy),
+    }
+    for key, value in (overrides or {}).items():
+        if key not in axes or not isinstance(value, dict):
+            continue
+        merged = dict(axes[key])
+        for field in ("level", "why", "reach", "consumers", "door", "units"):
+            if field in value:
+                merged[field] = value[field]
+        axes[key] = merged
+
+    overall, unknown = derive_overall(axes)
+    return {"overall": overall, "unknown": unknown, "axes": axes}
 
 
 def _load_or_init_state(state_path: Path) -> dict:
@@ -924,6 +1186,15 @@ def main() -> int:
     )
     p_risk.add_argument("--json", action="store_true")
 
+    p_merge = subparsers.add_parser(
+        "merge-risk", help="Compose merge-risk axes and derive the overall level."
+    )
+    p_merge.add_argument(
+        "--scope", choices=["staged", "worktree", "branch"], default="branch"
+    )
+    p_merge.add_argument("--axes-file", default=None)
+    p_merge.add_argument("--json", action="store_true")
+
     p_rec = subparsers.add_parser(
         "record-receipt", help="Validate and record a review receipt."
     )
@@ -995,6 +1266,8 @@ def main() -> int:
             breaker,
             author=args.author,
             classifier2_override=args.classifier2_override,
+            diff_text=get_diff_text(args.scope),
+            with_axes=True,
         )
         if args.json:
             print(json.dumps(res, indent=2))
@@ -1002,7 +1275,28 @@ def main() -> int:
             print(
                 f"Risk Tier: {res['effective_tier']} "
                 f"(path={res['path_tier']}, depth={res['review_depth']}, "
-                f"approvals={res['required_human_approvals']}, cb={res['circuit_breaker']})"
+                f"approvals={res['required_human_approvals']}, cb={res['circuit_breaker']}, "
+                f"merge_risk={res['merge_risk']['overall']})"
+            )
+        return 0
+
+    if args.subcommand == "merge-risk":
+        policy = load_policy()
+        overrides = {}
+        if args.axes_file:
+            overrides = json.loads(Path(args.axes_file).read_text(encoding="utf-8"))
+        changed = get_changed_files(args.scope)
+        res = merge_risk_axes(changed, policy, get_diff_text(args.scope), overrides)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            axes = res["axes"]
+            print(
+                f"Merge risk: {res['overall'].upper()}"
+                f" (damage={axes['potential_damage']['level']}, "
+                f"blast={axes['blast_radius']['level']}, "
+                f"complexity={axes['complexity']['level']}, "
+                f"door={axes['revertibility']['door']}, unknown={res['unknown']})"
             )
         return 0
 
