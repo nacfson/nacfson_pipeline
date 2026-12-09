@@ -94,6 +94,34 @@ class TestMergeRiskAxes(unittest.TestCase):
         self.assertTrue(result["declared"])
         self.assertEqual(result["level"], "medium")
 
+    def test_single_root_unit_uses_a_path_shaped_needle(self):
+        seen = {}
+
+        def counter(needles):
+            seen["needles"] = list(needles)
+            return set()
+
+        self.eng.blast_radius(["gateway/main.go"], self.policy, counter=counter)
+        self.assertIn("gateway/", seen["needles"])
+        self.assertNotIn("gateway", seen["needles"])
+
+    def test_consumers_inside_the_changed_unit_are_not_counted(self):
+        counter = lambda needles: {
+            "gateway/main.go",
+            "gateway/session.go",
+            ".github/workflows/build-images.yaml",
+        }
+        result = self.eng.blast_radius(["gateway/main.go"], self.policy, counter=counter)
+        self.assertEqual(result["reach"], 1)
+        self.assertEqual(result["consumers"], [".github/workflows/build-images.yaml"])
+
+    def test_root_level_file_contributes_no_unit(self):
+        counter = lambda needles: {"deploy/platform/ingress/ingressroute.yaml"}
+        result = self.eng.blast_radius(["CONTRIBUTING.md"], self.policy, counter=counter)
+        self.assertEqual(result["units"], [])
+        self.assertEqual(result["reach"], 0)
+        self.assertEqual(result["level"], "low")
+
     def test_merge_risk_axes_keeps_docs_only_changes_low(self):
         result = self.eng.merge_risk_axes(["docs/notes.md"], self.policy, diff_text="")
         self.assertEqual(result["overall"], "low")
@@ -265,6 +293,33 @@ class TestBaseRef(unittest.TestCase):
             fresh_diff = git("diff", f"{eng._base_ref(cwd=repo)}...HEAD", "--name-only").split()
             self.assertIn("b.txt", stale_diff)
             self.assertEqual(fresh_diff, [])
+
+    def test_readability_requires_a_merge_base_not_just_a_base_ref(self):
+        eng = _load_engine()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                    cwd=repo,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+
+            git("init", "-q", "-b", "main")
+            (repo / "a.txt").write_text("one\n")
+            git("add", "-A")
+            git("commit", "-qm", "one")
+            git("checkout", "-q", "--orphan", "cutover")
+            (repo / "b.txt").write_text("two\n")
+            git("add", "-A")
+            git("commit", "-qm", "two")
+
+            base = git("rev-parse", "--verify", "main").strip()
+            self.assertTrue(base)
+            self.assertFalse(eng._branch_diff_readable(cwd=repo))
 
     def test_classify_risk_keeps_its_published_keys_when_axes_are_on(self):
         eng = _load_engine()

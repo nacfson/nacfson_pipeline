@@ -305,12 +305,12 @@ COMPLEXITY_MARKERS = (
 def _branch_diff_readable(cwd: Path = REPO_ROOT) -> bool:
     base = _base_ref(cwd)
     proc = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"],
+        ["git", "diff", "--quiet", f"{base}...HEAD"],
         cwd=cwd,
         capture_output=True,
         text=True,
     )
-    return proc.returncode == 0 and bool(proc.stdout.strip())
+    return proc.returncode in (0, 1)
 
 
 def _path_tier(changed_files: list[str], policy: dict) -> str:
@@ -336,9 +336,9 @@ def _unit_of(rel_path: str) -> str:
         if parts[: len(root_parts)] == root_parts and len(parts) > len(root_parts):
             return "/".join(parts[: len(root_parts) + 1])
     for root in MERGE_RISK_SINGLE_ROOTS:
-        if parts[0] == root:
+        if parts[0] == root and len(parts) > 1:
             return root
-    return parts[0]
+    return ""
 
 
 def _count_references(needles: list[str], cwd: Path = REPO_ROOT) -> set[str] | None:
@@ -382,10 +382,13 @@ def blast_radius(changed_files: list[str], policy: dict, counter=None) -> dict:
         return {"level": "low", "reach": 0, "units": [], "consumers": []}
     needles: set[str] = set()
     for unit in units:
-        needles.add(unit)
-        tail = unit.split("/", 1)[1] if "/" in unit else ""
-        if tail.count("/") >= 1:
-            needles.add(tail)
+        if "/" in unit:
+            needles.add(unit)
+            tail = unit.split("/", 1)[1]
+            if tail.count("/") >= 1:
+                needles.add(tail)
+        else:
+            needles.add(unit + "/")
     lookup = counter or _count_references
     hits = lookup(sorted(needles))
     if hits is None:
@@ -393,7 +396,11 @@ def blast_radius(changed_files: list[str], policy: dict, counter=None) -> dict:
     skip_paths = policy.get("skip_paths", [])
     excluded = set(changed)
     consumers = sorted(
-        hit for hit in hits if hit not in excluded and not _matches_any(hit, skip_paths)
+        hit
+        for hit in hits
+        if hit not in excluded
+        and not _matches_any(hit, skip_paths)
+        and not any(hit == unit or hit.startswith(unit + "/") for unit in units)
     )
     thresholds = policy.get("blast_radius") or {}
     high = int(thresholds.get("high", 10))
