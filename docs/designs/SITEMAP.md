@@ -1,8 +1,8 @@
 # Design Specifications Sitemap (EGM)
 
-This directory contains all canonical Elephant-Goldfish Model (EGM) feature design specifications for `nacfson_pipeline`. New specifications drafted with `/egm:egm-draft` are registered in the table below.
+This directory is the canonical home for all Elephant-Goldfish Model (EGM) architecture definitions, subsystem boundaries, and platform security/transport exceptions in `nacfson_pipeline`. New specifications drafted with `/egm:egm-draft` are registered in the table below.
 
-Live, preflight-enforced operational contracts sit in [`contracts/README.md`](../../contracts/README.md), and platform governance lives in [`CONSTITUTION.md`](../../CONSTITUTION.md).
+Live, preflight-enforced operational schemas sit in [`contracts/README.md`](../../contracts/README.md), while [`CONSTITUTION.md`](../../CONSTITUTION.md) (`<= 50` lines) holds only the single active governance version, its design/contract dependencies, and top-level non-negotiable rules.
 
 | Document | Date | Author | Status | Primary Components | Description |
 | :--- | :--- | :--- | :--- | :--- | :--- |

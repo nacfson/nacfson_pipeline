@@ -1,7 +1,7 @@
 # CONTRACT_AUTH_DOOR: Project Door Separation, Sign-In Choice & Session Verification
 
 **Status**: Enforced (`platform-preflight.py`, `gateway/`)  
-**Governing Principles**: [Constitution Principle III & Amendment 2.0.0](../CONSTITUTION.md)  
+**Governing Principles**: [Constitution v4.0.0](../CONSTITUTION.md)  
 **Related Specs**: [`spec001-project-platform.md`](../docs/designs/spec001-project-platform.md), [`spec006-separate-project-auth.md`](../docs/designs/spec006-separate-project-auth.md), [`spec009-host-scoped-shared-auth.md`](../docs/designs/spec009-host-scoped-shared-auth.md)
 
 ---
@@ -96,3 +96,16 @@ How long a sign-in lasts. These are the only contracted values. The realm import
 5. Client-level overrides (`client.session.idle.timeout`, `client.session.max.lifespan`, realm `clientSessionIdleTimeout`) MUST NOT be set. They would silently shorten this table.
 
 Source of truth: [`deploy/platform/identity/keycloak-realm-config.yaml`](../deploy/platform/identity/keycloak-realm-config.yaml). Background: [`docs/issues/FIX_GithubIssue93.md`](../docs/issues/FIX_GithubIssue93.md).
+
+---
+
+## 6. Operator Web Dashboards & Administrative Access Boundary
+
+1. **Public Internet Surface Lock**:
+   - Public internet ingress ([`deploy/platform/ingress/ingress-allowlist.yaml`](../deploy/platform/ingress/ingress-allowlist.yaml)) MUST expose only declared project routes, minimal browser-facing OIDC sign-in routes, and authenticated session revocation.
+   - Keycloak `/admin/`, master realm, metrics port `9000`, health endpoints, and internal cluster JWKS/introspection channels MUST NEVER be exposed via public internet ingress.
+2. **Private LAN / WireGuard Operator Web Dashboards**:
+   - Custom operator and observability web dashboards MAY be served over HTTP/HTTPS on a restricted private LAN or WireGuard network (never routed through public internet ingress) when authenticated via **Keycloak identity** `(issuer, subject)`.
+3. **Direct Cluster-API & Node Break-Glass Access**:
+   - Direct Kubernetes API (`kubectl`) and VM SSH paths MUST authenticate a named operator identity using strong credentials (cloud IAM MFA or an operator-held SSH private key) authorized by Kubernetes RBAC.
+   - Shared accounts, anonymous access, and committed or shared administrator credentials are strictly prohibited.
