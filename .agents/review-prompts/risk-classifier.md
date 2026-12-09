@@ -22,10 +22,12 @@ Inspect the semantic blast radius of a diff after deterministic path classificat
 
 `python3 scripts/hooks/review-cycle.py merge-risk --scope branch --json` prints the deterministic axes. Read it before deciding, then correct only what this diff lets you evidence, and return the corrected axes as `axes` in your JSON so the composer can derive the overall level. The three axes are independent; do not collapse them into one impression.
 
+The composer is **raise-only**: your level is kept only when it is higher than the deterministic one. A lower level is discarded, so record a suspected over-count or over-estimate in `rationale` instead of returning a lower level; the deterministic counter is fixed in code, not by a review.
+
 1. **Potential damage** — raise when the diff touches authentication, OpenBao policy, admission control, cluster scope, or a normative contract even though the path policy did not classify it as high. Never lower it: `effective_tier = max(path_tier, classifier2_override)` still holds.
-2. **Blast radius** — raise when the changed unit is consumed by more manifests or services than the reference count shows (generated references, annotations, external DNS, project overlays). Lower it only when the change is self-contained and no other unit reads the value it sets.
+2. **Blast radius** — raise when the changed unit is consumed by more manifests or services than the reference count shows (generated references, annotations, external DNS, project overlays). A self-contained change still returns the deterministic level; say in `rationale` that the count looks higher than the real reach.
 3. **Behavioral complexity** — raise when the changed lines alter concurrency, locking, ordering, retries, idempotency, or a migration path, even if the diff is small. Do not raise it for size alone: a large mechanical rename is not complex.
-4. **Revertibility** — set `door` to `one-way` whenever reverting the commit would not restore the prior state: schema or data migrations, CRD or contract removal, OpenBao state, certificates already issued. Otherwise `two-way`.
+4. **Revertibility** — set `door` to `one-way` whenever reverting the commit would not restore the prior state: schema or data migrations, CRD or contract removal, OpenBao state, certificates already issued. `unknown` is accepted and forces the overall level to `high`; otherwise `two-way`.
 
 Return `unknown` for any axis you cannot evidence from the diff. Never answer `low` by default: `unknown` forces the overall level to `high`, which is the intended behaviour for an unscored change.
 
