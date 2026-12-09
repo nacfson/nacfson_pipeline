@@ -360,59 +360,93 @@ def _count_references(needles: list[str], cwd: Path = REPO_ROOT) -> set[str] | N
 
 def blast_radius(changed_files: list[str], policy: dict, counter=None) -> dict:
     changed = [_normalize_rel_path(f) for f in changed_files]
-    units = sorted({u for u in (_unit_of(f) for f in changed) if u})
     declared = policy.get("blast_radius_overrides") or {}
-    declared_levels = [
-        str(level).lower()
-        for pattern, level in declared.items()
-        if any(_matches_any(f, [pattern]) for f in changed)
-    ]
-    if declared_levels:
-        level = max(declared_levels, key=lambda item: MERGE_RISK_LEVELS.get(item, 3))
-        if level not in MERGE_RISK_LEVELS:
-            level = "unknown"
+    declared_levels: list[str] = []
+    countable: list[str] = []
+    for path in changed:
+        declared_level = next(
+            (str(level).lower() for pattern, level in declared.items() if _matches_any(path, [pattern])),
+            None,
+        )
+        if declared_level is None:
+            countable.append(path)
+        else:
+            declared_levels.append(
+                declared_level if declared_level in MERGE_RISK_LEVELS else "unknown"
+            )
+
+    units = sorted({u for u in (_unit_of(f) for f in changed) if u})
+    counted_units = sorted({u for u in (_unit_of(f) for f in countable) if u})
+
+    consumers: list[str] = []
+    reach: int | None = None
+    counted_level: str | None = None
+    went_unread = False
+    if counted_units:
+        needles: set[str] = set()
+        for unit in counted_units:
+            if "/" in unit:
+                needles.add(unit)
+                tail = unit.split("/", 1)[1]
+                if tail.count("/") >= 1:
+                    needles.add(tail)
+            else:
+                needles.add(unit + "/")
+        lookup = counter or _count_references
+        hits = lookup(sorted(needles))
+        if hits is None:
+            counted_level = "unknown"
+            went_unread = True
+        else:
+            skip_paths = policy.get("skip_paths", [])
+            excluded = set(changed)
+            consumers = sorted(
+                hit
+                for hit in hits
+                if hit not in excluded
+                and not _matches_any(hit, skip_paths)
+                and not any(hit == unit or hit.startswith(unit + "/") for unit in counted_units)
+            )
+            reach = len(consumers)
+            thresholds = policy.get("blast_radius") or {}
+            high = int(thresholds.get("high", 10))
+            medium = int(thresholds.get("medium", 3))
+            if reach >= high:
+                counted_level = "high"
+            elif reach >= medium:
+                counted_level = "medium"
+            else:
+                counted_level = "low"
+
+    levels = declared_levels + ([counted_level] if counted_level else [])
+    if not levels:
         return {
-            "level": level,
-            "reach": None,
+            "level": "low",
+            "reach": 0,
             "units": units[:5],
             "consumers": [],
-            "declared": True,
+            "why": "no dependency unit was matched",
         }
-    if not units:
-        return {"level": "low", "reach": 0, "units": [], "consumers": []}
-    needles: set[str] = set()
-    for unit in units:
-        if "/" in unit:
-            needles.add(unit)
-            tail = unit.split("/", 1)[1]
-            if tail.count("/") >= 1:
-                needles.add(tail)
-        else:
-            needles.add(unit + "/")
-    lookup = counter or _count_references
-    hits = lookup(sorted(needles))
-    if hits is None:
-        return {"level": "unknown", "reach": None, "units": units[:5], "consumers": []}
-    skip_paths = policy.get("skip_paths", [])
-    excluded = set(changed)
-    consumers = sorted(
-        hit
-        for hit in hits
-        if hit not in excluded
-        and not _matches_any(hit, skip_paths)
-        and not any(hit == unit or hit.startswith(unit + "/") for unit in units)
-    )
-    thresholds = policy.get("blast_radius") or {}
-    high = int(thresholds.get("high", 10))
-    medium = int(thresholds.get("medium", 3))
-    reach = len(consumers)
-    if reach >= high:
-        level = "high"
-    elif reach >= medium:
-        level = "medium"
-    else:
-        level = "low"
-    return {"level": level, "reach": reach, "units": units[:5], "consumers": consumers[:5]}
+
+    rank = lambda item: MERGE_RISK_LEVELS.get(item, MERGE_RISK_LEVELS["high"])
+    level = max(levels, key=rank)
+    reasons: list[str] = []
+    if declared_levels:
+        reasons.append("declared in config/review-policy.json")
+    if went_unread:
+        reasons.append("the reference graph could not be read")
+    elif counted_level:
+        reasons.append(
+            f"{reach} files outside {', '.join(counted_units[:3])} reference it"
+        )
+    return {
+        "level": level,
+        "reach": reach,
+        "units": units[:5],
+        "consumers": consumers[:5],
+        "declared": bool(declared_levels),
+        "why": "; ".join(reasons),
+    }
 
 
 def derive_revertibility(changed_files: list[str], policy: dict) -> dict:
@@ -513,8 +547,10 @@ def _apply_axis_override(current: dict, value: dict) -> dict:
     merged = dict(current)
     if "door" in value:
         door = str(value["door"]).lower()
-        if door == "one-way" or str(current.get("door", "")).lower() == "one-way":
+        if str(current.get("door", "")).lower() == "one-way":
             merged["door"] = "one-way"
+        elif door in ("one-way", "unknown"):
+            merged["door"] = door
     if "level" in value:
         candidate = str(value["level"]).lower()
         floor = str(current.get("level", "unknown")).lower()
@@ -572,19 +608,15 @@ def merge_risk_axes(
     tier = _path_tier(changed, policy)
 
     if docs_only:
-        blast = {"level": "low", "reach": 0, "units": [], "consumers": []}
-        blast_why = "documentation and test paths only"
+        blast = {
+            "level": "low",
+            "reach": 0,
+            "units": [],
+            "consumers": [],
+            "why": "documentation and test paths only",
+        }
     else:
         blast = blast_radius(scored, policy)
-        if blast.get("declared"):
-            blast_why = "declared in config/review-policy.json for this path"
-        elif blast.get("reach") is None:
-            blast_why = "the reference graph could not be read"
-        else:
-            blast_why = (
-                f"{blast['reach']} manifests and code files reference "
-                f"{', '.join(blast['units']) or 'the changed unit'}"
-            )
 
     if tier == "High":
         high_paths = policy.get("high_paths", [])
@@ -599,7 +631,7 @@ def merge_risk_axes(
 
     axes = {
         "potential_damage": {"level": tier.lower(), "why": damage_why},
-        "blast_radius": dict(blast, why=blast_why),
+        "blast_radius": blast,
         "complexity": (
             {"level": "low", "why": "documentation and test paths only"}
             if not complexity_files
@@ -1399,7 +1431,17 @@ def main() -> int:
         policy = load_policy()
         overrides = {}
         if args.axes_file:
-            overrides = json.loads(Path(args.axes_file).read_text(encoding="utf-8"))
+            try:
+                overrides = json.loads(Path(args.axes_file).read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f"merge-risk: cannot read axes file {args.axes_file}: {exc}", file=sys.stderr)
+                return 2
+            if not isinstance(overrides, dict):
+                print(
+                    f"merge-risk: axes file {args.axes_file} must contain a JSON object",
+                    file=sys.stderr,
+                )
+                return 2
         changed = get_changed_files(args.scope)
         readable = _branch_diff_readable() if args.scope == "branch" else True
         res = merge_risk_axes(changed, policy, get_diff_text(args.scope), overrides, readable)

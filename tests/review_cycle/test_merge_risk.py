@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -121,6 +122,49 @@ class TestMergeRiskAxes(unittest.TestCase):
         self.assertEqual(result["units"], [])
         self.assertEqual(result["reach"], 0)
         self.assertEqual(result["level"], "low")
+
+    def test_declared_override_is_a_floor_next_to_counting(self):
+        calls = []
+
+        def counter(needles):
+            calls.append(list(needles))
+            return {f"clusters/c{i}/layers.yaml" for i in range(12)}
+
+        result = self.eng.blast_radius(
+            ["scripts/hooks/review-cycle.py", "deploy/platform/ingress/ingressroute.yaml"],
+            self.policy,
+            counter=counter,
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertIn("deploy/platform/ingress", calls[0])
+        self.assertEqual(result["reach"], 12)
+        self.assertEqual(result["level"], "high")
+        self.assertTrue(result["declared"])
+
+    def test_declared_override_alone_does_not_invoke_the_counter(self):
+        def counter(needles):
+            raise AssertionError("counter should not run for declared-only paths")
+
+        result = self.eng.blast_radius(["scripts/hooks/review-cycle.py"], self.policy, counter=counter)
+        self.assertTrue(result["declared"])
+        self.assertEqual(result["level"], "medium")
+        self.assertIsNone(result["reach"])
+
+    def test_engine_unknown_door_is_not_flattened(self):
+        overrides = {"revertibility": {"door": "unknown", "why": "cannot prove a rollback"}}
+        result = self.eng.merge_risk_axes(
+            ["deploy/platform/ingress/ingressroute.yaml"], self.policy, diff_text="", overrides=overrides
+        )
+        self.assertEqual(result["axes"]["revertibility"]["door"], "unknown")
+        self.assertEqual(result["overall"], "high")
+        self.assertTrue(result["unknown"])
+
+    def test_engine_unknown_door_cannot_displace_one_way(self):
+        overrides = {"revertibility": {"door": "unknown"}}
+        result = self.eng.merge_risk_axes(
+            ["deploy/platform/database/postgres-init-job.yaml"], self.policy, diff_text="", overrides=overrides
+        )
+        self.assertEqual(result["axes"]["revertibility"]["door"], "one-way")
 
     def test_merge_risk_axes_keeps_docs_only_changes_low(self):
         result = self.eng.merge_risk_axes(["docs/notes.md"], self.policy, diff_text="")
@@ -361,6 +405,39 @@ class TestBaseRef(unittest.TestCase):
         self.assertEqual(result["required_human_approvals"], 2)
         self.assertEqual(result["review_depth"], "Deep")
         self.assertTrue(result["merge_risk"]["unknown"])
+
+
+class TestAxesFileCli(unittest.TestCase):
+    def _run(self, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "merge-risk", "--scope", "worktree", *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_missing_axes_file_reports_without_a_traceback(self):
+        proc = self._run("--axes-file", "/nonexistent/axes.json")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("cannot read axes file", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_prose_instead_of_json_reports_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "axes.json"
+            path.write_text("the reviewer says this is fine", encoding="utf-8")
+            proc = self._run("--axes-file", str(path))
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("cannot read axes file", proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+
+    def test_json_array_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "axes.json"
+            path.write_text("[]", encoding="utf-8")
+            proc = self._run("--axes-file", str(path))
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("must contain a JSON object", proc.stderr)
 
 
 if __name__ == "__main__":
