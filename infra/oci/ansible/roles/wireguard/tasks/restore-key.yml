@@ -1,0 +1,78 @@
+- name: Check whether the VM already holds a WireGuard private key
+  ansible.builtin.stat:
+    path: /etc/wireguard/private.key
+  register: wireguard_key_on_disk
+
+- name: Read the OpenBao address and token from the controller environment
+  ansible.builtin.set_fact:
+    wireguard_vault_addr: "{{ lookup('ansible.builtin.env', 'VAULT_ADDR') | regex_replace('/+$', '') }}"
+    wireguard_vault_token: "{{ lookup('ansible.builtin.env', 'VAULT_TOKEN') }}"
+  no_log: true
+
+- name: Refuse to mint a new WireGuard key without checking OpenBao first
+  ansible.builtin.assert:
+    that:
+      - wireguard_vault_addr | length > 0
+      - wireguard_vault_token | length > 0
+    fail_msg: >-
+      {{ inventory_hostname }} has no /etc/wireguard/private.key. Export VAULT_ADDR and VAULT_TOKEN
+      (kubectl -n vault port-forward svc/openbao-service 8200:8200; VAULT_ADDR=http://127.0.0.1:8200)
+      so the key is restored from kv/data/wireguard/{{ inventory_hostname }} instead of regenerated.
+    quiet: true
+  when: not wireguard_key_on_disk.stat.exists
+
+- name: Report that OpenBao is skipped because the key is on disk and VAULT_ADDR or VAULT_TOKEN is unset
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} keeps its on-disk WireGuard key; VAULT_ADDR or VAULT_TOKEN is unset, so
+      kv/data/wireguard/{{ inventory_hostname }} is neither read nor backfilled on this run.
+  when:
+    - wireguard_key_on_disk.stat.exists
+    - (wireguard_vault_addr | length == 0) or (wireguard_vault_token | length == 0)
+
+- name: Record whether this run talks to OpenBao
+  ansible.builtin.set_fact:
+    wireguard_vault_enabled: "{{ (wireguard_vault_addr | length > 0) and (wireguard_vault_token | length > 0) }}"
+  no_log: true
+
+- name: Read the stored WireGuard private key from OpenBao on the controller
+  ansible.builtin.uri:
+    url: "{{ wireguard_vault_addr }}/v1/kv/data/wireguard/{{ inventory_hostname }}"
+    method: GET
+    headers:
+      X-Vault-Token: "{{ wireguard_vault_token }}"
+    return_content: true
+    status_code: [200, 404]
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  register: wireguard_vault_key_lookup
+  no_log: true
+  when: wireguard_vault_enabled | bool
+
+- name: Extract the stored WireGuard private key
+  ansible.builtin.set_fact:
+    wireguard_vault_private_key: >-
+      {{ (wireguard_vault_key_lookup.json.data.data.private_key | default('') | trim)
+         if (wireguard_vault_enabled | bool) and wireguard_vault_key_lookup.status == 200 else '' }}
+  no_log: true
+
+- name: Report where the WireGuard key comes from
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} WireGuard key source:
+      {{ 'disk (kept)' if wireguard_key_on_disk.stat.exists
+         else ('OpenBao (restore)' if wireguard_vault_private_key | length > 0
+         else 'none (generate and store)') }}
+
+- name: Restore the WireGuard private key from OpenBao
+  ansible.builtin.copy:
+    content: "{{ wireguard_vault_private_key }}\n"
+    dest: /etc/wireguard/private.key
+    mode: "0600"
+  register: wireguard_key_restored
+  no_log: true
+  notify: Restart wg0
+  when:
+    - not wireguard_key_on_disk.stat.exists
+    - wireguard_vault_private_key | length > 0

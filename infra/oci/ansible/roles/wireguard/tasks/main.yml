@@ -4,6 +4,7 @@
       - ansible_play_hosts_all | length == 1
     fail_msg: "wireguard_rotate_key=true must target exactly one broker host (--limit <broker>)"
   when: wireguard_rotate_key | bool
+  tags: [wireguard_key]
 
 - name: Install zero-drop WireGuard sync helper
   ansible.builtin.copy:
@@ -19,6 +20,11 @@
     path: /etc/wireguard
     state: directory
     mode: "0700"
+  tags: [wireguard_key]
+
+- name: Restore the VM's WireGuard key from OpenBao when the disk has none
+  ansible.builtin.import_tasks: restore-key.yml
+  tags: [wireguard_key]
 
 - name: Generate the VM's WireGuard key on the VM
   ansible.builtin.shell: umask 077 && wg genkey > /etc/wireguard/private.key
@@ -26,6 +32,8 @@
     creates: /etc/wireguard/private.key
   register: wireguard_key_generated
   notify: Restart wg0
+  when: wireguard_key_restored is not changed
+  tags: [wireguard_key]
 
 - name: Rotate the VM's WireGuard key atomically when requested
   ansible.builtin.shell: >-
@@ -34,6 +42,11 @@
   when: (wireguard_rotate_key | bool) and not (wireguard_key_generated.changed | default(false))
   changed_when: true
   notify: Restart wg0
+  tags: [wireguard_key]
+
+- name: Store a new or rotated WireGuard key in OpenBao for the next rebuild
+  ansible.builtin.import_tasks: store-key.yml
+  tags: [wireguard_key]
 
 - name: Read the VM's WireGuard public key
   ansible.builtin.shell: wg pubkey < /etc/wireguard/private.key

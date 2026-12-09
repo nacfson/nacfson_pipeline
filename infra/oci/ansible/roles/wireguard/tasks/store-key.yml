@@ -1,0 +1,50 @@
+- name: Read the VM's WireGuard private key for the OpenBao comparison
+  ansible.builtin.slurp:
+    src: /etc/wireguard/private.key
+  register: wireguard_key_slurp
+  no_log: true
+  when:
+    - wireguard_vault_enabled | bool
+    - (not ansible_check_mode) or wireguard_key_on_disk.stat.exists
+
+- name: Compare the VM's WireGuard private key with OpenBao
+  ansible.builtin.set_fact:
+    wireguard_disk_private_key: >-
+      {{ (wireguard_key_slurp.content | b64decode | trim) if (wireguard_key_slurp.content is defined) else '' }}
+  no_log: true
+  when: wireguard_vault_enabled | bool
+
+- name: Refuse to overwrite a different OpenBao key without an explicit rotation
+  ansible.builtin.assert:
+    that:
+      - (wireguard_rotate_key | bool) or wireguard_vault_private_key == wireguard_disk_private_key
+    fail_msg: >-
+      /etc/wireguard/private.key on {{ inventory_hostname }} differs from kv/data/wireguard/{{ inventory_hostname }}.
+      Peers trust exactly one of them. Rerun with -e wireguard_rotate_key=true --limit {{ inventory_hostname }}
+      to keep a new key, or remove /etc/wireguard/private.key to restore the OpenBao key.
+    quiet: true
+  when:
+    - wireguard_vault_enabled | bool
+    - wireguard_vault_private_key | length > 0
+    - wireguard_disk_private_key | length > 0
+
+- name: Store the VM's WireGuard private key in OpenBao on the controller
+  ansible.builtin.uri:
+    url: "{{ wireguard_vault_addr }}/v1/kv/data/wireguard/{{ inventory_hostname }}"
+    method: POST
+    headers:
+      X-Vault-Token: "{{ wireguard_vault_token }}"
+    body_format: json
+    body: >-
+      {{ {'data': {'private_key': wireguard_disk_private_key}}
+         | combine({'options': {'cas': 0}} if wireguard_vault_private_key | length == 0 else {}) }}
+    status_code: [200, 204]
+  delegate_to: localhost
+  become: false
+  register: wireguard_key_stored
+  changed_when: true
+  no_log: true
+  when:
+    - wireguard_vault_enabled | bool
+    - wireguard_disk_private_key | length > 0
+    - wireguard_disk_private_key != wireguard_vault_private_key
