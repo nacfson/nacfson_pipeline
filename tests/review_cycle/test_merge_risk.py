@@ -166,6 +166,72 @@ class TestMergeRiskAxes(unittest.TestCase):
         result = self.eng.merge_risk_axes(["gateway/main.go"], self.policy, diff_text=diff)
         self.assertEqual(result["axes"]["complexity"]["level"], "high")
 
+    def test_unreadable_branch_diff_is_not_low(self):
+        result = self.eng.merge_risk_axes(["gateway/main.go"], self.policy, diff_text="", readable=False)
+        self.assertEqual(result["overall"], "high")
+        self.assertTrue(result["unknown"])
+        for key in ("potential_damage", "blast_radius", "complexity"):
+            self.assertEqual(result["axes"][key]["level"], "unknown")
+
+    def test_empty_changeset_gets_its_own_rationale(self):
+        result = self.eng.merge_risk_axes([], self.policy, diff_text="")
+        self.assertEqual(result["overall"], "low")
+        self.assertEqual(result["axes"]["potential_damage"]["why"], "no files changed in this scope")
+
+    def test_override_can_confirm_high_on_an_unknown_axis(self):
+        overrides = {"complexity": {"level": "high", "why": "concurrent reindex"}}
+        result = self.eng.merge_risk_axes(
+            ["gateway/main.go"], self.policy, diff_text=None, overrides=overrides
+        )
+        self.assertEqual(result["axes"]["complexity"]["level"], "high")
+        self.assertEqual(result["axes"]["complexity"]["why"], "concurrent reindex")
+        self.assertFalse(result["unknown"])
+
+    def test_override_rationale_is_dropped_when_the_axis_stays_unknown(self):
+        overrides = {"complexity": {"level": "low", "why": "concurrent reindex"}}
+        result = self.eng.merge_risk_axes(
+            ["gateway/main.go"], self.policy, diff_text=None, overrides=overrides
+        )
+        self.assertEqual(result["axes"]["complexity"]["level"], "unknown")
+        self.assertEqual(result["axes"]["complexity"]["why"], "no diff was available to score")
+
+    def test_deleted_file_hunks_are_scanned_in_a_mixed_diff(self):
+        diff = (
+            "diff --git a/gateway/legacy.go b/gateway/legacy.go\n"
+            "deleted file mode 100644\n"
+            "--- a/gateway/legacy.go\n"
+            "+++ /dev/null\n"
+            "@@ -1,2 +0,0 @@\n"
+            "-mu sync.Mutex\n"
+            "-x.Lock()\n"
+            "diff --git a/docs/x.md b/docs/x.md\n"
+            "--- a/docs/x.md\n"
+            "+++ b/docs/x.md\n"
+            "@@ -1 +1 @@\n"
+            "-old\n"
+            "+new\n"
+        )
+        result = self.eng.merge_risk_axes(["gateway/legacy.go", "docs/x.md"], self.policy, diff_text=diff)
+        self.assertEqual(result["axes"]["complexity"]["level"], "high")
+
+    def test_deleted_exempt_file_is_not_scanned(self):
+        diff = (
+            "diff --git a/tests/review_cycle/old_test.py b/tests/review_cycle/old_test.py\n"
+            "deleted file mode 100644\n"
+            "--- a/tests/review_cycle/old_test.py\n"
+            "+++ /dev/null\n"
+            "@@ -1 +0,0 @@\n"
+            "-locking = \"sync.Mutex\"\n"
+            "diff --git a/docs/x.md b/docs/x.md\n"
+            "--- a/docs/x.md\n"
+            "+++ b/docs/x.md\n"
+            "@@ -1 +1 @@\n"
+            "-old\n"
+            "+new\n"
+        )
+        result = self.eng.merge_risk_axes(["tests/review_cycle/old_test.py", "docs/x.md"], self.policy, diff_text=diff)
+        self.assertEqual(result["axes"]["complexity"]["level"], "low")
+
 
 class TestBaseRef(unittest.TestCase):
     def test_base_ref_prefers_origin_over_a_stale_local_main(self):
@@ -223,6 +289,23 @@ class TestBaseRef(unittest.TestCase):
             self.assertIn(key, result)
         self.assertEqual(result["effective_tier"], "High")
         self.assertEqual(result["merge_risk"]["overall"], "high")
+
+    def test_unreadable_diff_escalates_the_tier_too(self):
+        eng = _load_engine()
+        policy = json.loads((ROOT / "config/review-policy.json").read_text(encoding="utf-8"))
+        result = eng.classify_risk(
+            [],
+            policy,
+            {"state": "CLOSED"},
+            author="nacfson",
+            diff_text="",
+            with_axes=True,
+            readable=False,
+        )
+        self.assertEqual(result["effective_tier"], "High")
+        self.assertEqual(result["required_human_approvals"], 2)
+        self.assertEqual(result["review_depth"], "Deep")
+        self.assertTrue(result["merge_risk"]["unknown"])
 
 
 if __name__ == "__main__":

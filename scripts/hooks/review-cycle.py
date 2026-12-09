@@ -221,6 +221,7 @@ def classify_risk(
     classifier2_override: str | None = None,
     diff_text: str | None = None,
     with_axes: bool = False,
+    readable: bool = True,
 ) -> dict:
     trusted_authors = set(policy.get("trusted_authors", []))
 
@@ -237,6 +238,9 @@ def classify_risk(
 
     if classifier2_override in TIER_ORDER:
         effective_idx = max(effective_idx, TIER_ORDER[classifier2_override])
+
+    if not readable:
+        effective_idx = max(effective_idx, TIER_ORDER["High"])
 
     effective_tier = ORDER_TO_TIER[effective_idx]
 
@@ -257,7 +261,7 @@ def classify_risk(
                     "why": "semantic classifier escalated potential damage",
                 }
             }
-        result["merge_risk"] = merge_risk_axes(changed_files, policy, diff_text, overrides)
+        result["merge_risk"] = merge_risk_axes(changed_files, policy, diff_text, overrides, readable)
     return result
 
 
@@ -296,6 +300,17 @@ COMPLEXITY_MARKERS = (
     (r"\bALTER\s+TABLE\b|\bDROP\s+TABLE\b|\bCREATE\s+INDEX\b", "schema migration"),
     (r"\bBEGIN\b|\bCOMMIT\b|\bROLLBACK\b", "transaction boundary"),
 )
+
+
+def _branch_diff_readable(cwd: Path = REPO_ROOT) -> bool:
+    base = _base_ref(cwd)
+    proc = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode == 0 and bool(proc.stdout.strip())
 
 
 def _path_tier(changed_files: list[str], policy: dict) -> str:
@@ -410,16 +425,24 @@ def derive_revertibility(changed_files: list[str], policy: dict) -> dict:
     }
 
 
+DIFF_GIT_RE = re.compile(r"^diff --git a/(.+) b/(.+)$")
+
+
 def _diff_sections(diff_text: str) -> dict[str, list[str]]:
     sections: dict[str, list[str]] = {}
     current: str | None = None
     for line in diff_text.splitlines():
+        header = DIFF_GIT_RE.match(line)
+        if header:
+            old_path, new_path = header.group(1), header.group(2)
+            current = None if old_path == "/dev/null" else old_path
+            sections.setdefault(old_path if old_path != "/dev/null" else new_path, [])
+            continue
         if line.startswith("+++ b/"):
             current = line[6:].strip()
             sections.setdefault(current, [])
             continue
-        if line.startswith("+++ "):
-            current = None
+        if line.startswith(("+++ ", "--- ")):
             continue
         if current is not None:
             sections[current].append(line)
@@ -491,14 +514,17 @@ def _apply_axis_override(current: dict, value: dict) -> dict:
         if candidate not in MERGE_RISK_LEVELS:
             merged["level"] = "unknown"
         elif floor not in MERGE_RISK_LEVELS:
-            merged["level"] = floor
+            merged["level"] = "high" if candidate == "high" else floor
         elif MERGE_RISK_LEVELS[candidate] < MERGE_RISK_LEVELS[floor]:
             merged["level"] = floor
         else:
             merged["level"] = candidate
-    for field in ("why", "reach", "consumers", "units"):
-        if field in value:
-            merged[field] = value[field]
+    level_moved = merged.get("level") != current.get("level")
+    door_moved = merged.get("door") != current.get("door")
+    if level_moved or door_moved or ("level" not in value and "door" not in value):
+        for field in ("why", "reach", "consumers", "units"):
+            if field in value:
+                merged[field] = value[field]
     return merged
 
 
@@ -507,8 +533,29 @@ def merge_risk_axes(
     policy: dict,
     diff_text: str | None = None,
     overrides: dict | None = None,
+    readable: bool = True,
 ) -> dict:
     changed = [_normalize_rel_path(f) for f in changed_files]
+    if not readable:
+        blank = {"level": "unknown", "why": "the branch diff could not be read"}
+        axes = {
+            "potential_damage": dict(blank),
+            "blast_radius": dict(blank, reach=None, units=[], consumers=[]),
+            "complexity": dict(blank),
+            "revertibility": {"door": "unknown", "why": "the branch diff could not be read"},
+        }
+        overall, unknown = derive_overall(axes)
+        return {"overall": overall, "unknown": unknown, "axes": axes}
+    if not changed:
+        blank = {"level": "low", "why": "no files changed in this scope"}
+        axes = {
+            "potential_damage": dict(blank),
+            "blast_radius": dict(blank, reach=0, units=[], consumers=[]),
+            "complexity": dict(blank),
+            "revertibility": {"door": "two-way", "why": "there is nothing to revert"},
+        }
+        overall, unknown = derive_overall(axes)
+        return {"overall": overall, "unknown": unknown, "axes": axes}
     skip_paths = policy.get("skip_paths", [])
     low_paths = policy.get("low_paths", [])
     scored = [f for f in changed if not _matches_any(f, skip_paths)]
@@ -1319,6 +1366,7 @@ def main() -> int:
         policy = load_policy()
         breaker = load_breaker()
         changed = get_changed_files(args.scope)
+        readable = _branch_diff_readable() if args.scope == "branch" else True
         res = classify_risk(
             changed,
             policy,
@@ -1327,6 +1375,7 @@ def main() -> int:
             classifier2_override=args.classifier2_override,
             diff_text=get_diff_text(args.scope),
             with_axes=True,
+            readable=readable,
         )
         if args.json:
             print(json.dumps(res, indent=2))
@@ -1345,7 +1394,8 @@ def main() -> int:
         if args.axes_file:
             overrides = json.loads(Path(args.axes_file).read_text(encoding="utf-8"))
         changed = get_changed_files(args.scope)
-        res = merge_risk_axes(changed, policy, get_diff_text(args.scope), overrides)
+        readable = _branch_diff_readable() if args.scope == "branch" else True
+        res = merge_risk_axes(changed, policy, get_diff_text(args.scope), overrides, readable)
         if args.json:
             print(json.dumps(res, indent=2))
         else:
