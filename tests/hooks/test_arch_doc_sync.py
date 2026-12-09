@@ -15,7 +15,7 @@ SPEC.loader.exec_module(MODULE)
 
 class TestArchDocSync(unittest.TestCase):
     def test_constitution_version_from_root_file(self) -> None:
-        self.assertEqual(MODULE.get_constitution_version(), "3.1.0")
+        self.assertEqual(MODULE.get_constitution_version(), "4.0.0")
 
     def test_spec_numbers_cover_baseline_and_ignore_drafts(self) -> None:
         nums = set(MODULE.get_spec_numbers())

@@ -9,7 +9,7 @@ description: >-
 
 Load these authoritative entrypoints in order before designing changes, writing specifications, or modifying platform manifests and Go services:
 
-1. **Supreme Governance (`v3.1.0`)**: [`CONSTITUTION.md`](../../../CONSTITUTION.md) — non-negotiable Principles I–VII, amendments `2.2.0`–`3.1.0` (including zero comments in code under `2.4.0`), and change rules.
+1. **Supreme Governance (`v4.0.0`, `< 50` lines)**: [`CONSTITUTION.md`](../../../CONSTITUTION.md) — single-version top-level charter pointing to `docs/designs/` and `contracts/` for architectural definitions and exceptions.
 2. **Repository Operating Guide**: [`AGENTS.md`](../../../AGENTS.md) — engineering rules, verification commands, review gates, and domain routing.
 3. **Architecture & Dependencies**:
    - [`ARCHITECTURE.md`](../../../ARCHITECTURE.md) — cluster topology, Flux 14-layer DAG, auth/TLS/Vault flows.
