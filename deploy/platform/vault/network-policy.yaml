@@ -67,6 +67,16 @@ spec:
       ports:
         - protocol: TCP
           port: 8200
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: oci-link
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: wg-slot-keygen
+      ports:
+        - protocol: TCP
+          port: 8200
   egress:
     - to:
         - podSelector:

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"nacfson_pipeline/services/wg-slot-agent/internal/kube"
+	"nacfson_pipeline/services/wg-slot-agent/internal/openbao"
 	"nacfson_pipeline/services/wg-slot-agent/internal/slots"
 	"nacfson_pipeline/services/wg-slot-agent/internal/wg"
 )
@@ -67,7 +68,28 @@ func keyedSlots(data map[string][]byte) []int {
 	return out
 }
 
-func keygen(ctx context.Context, api keyAPI, pool []int, now time.Time) error {
+type vaultAPI interface {
+	Get(ctx context.Context, slot int) (string, bool, error)
+	Create(ctx context.Context, slot int, key string) error
+}
+
+type keygenOptions struct {
+	Vault     vaultAPI
+	Bootstrap bool
+	Event     func(ctx context.Context, eventType, reason, message string)
+}
+
+func (o keygenOptions) emit(ctx context.Context, eventType, reason, message string) {
+	if o.Event != nil {
+		o.Event(ctx, eventType, reason, message)
+	}
+}
+
+func sameKey(a []byte, b string) bool {
+	return strings.TrimSpace(string(a)) == strings.TrimSpace(b)
+}
+
+func keygen(ctx context.Context, api keyAPI, pool []int, now time.Time, opt keygenOptions) error {
 	secret, err := api.GetSecret(ctx, keysSecret)
 	if errors.Is(err, kube.ErrNotFound) {
 		secret = kube.Secret{Metadata: kube.ObjectMeta{Name: keysSecret}, Type: "Opaque"}
@@ -86,17 +108,127 @@ func keygen(ctx context.Context, api keyAPI, pool []int, now time.Time) error {
 	if cm.Data == nil {
 		cm.Data = map[string]string{}
 	}
+
+	stored := map[int]string{}
+	broken := map[int]bool{}
+	var conflicts []string
+	vaultDown, downReason := opt.Vault == nil, "OPENBAO_ADDR is not set"
+	if !vaultDown {
+		for _, slot := range pool {
+			key, found, err := opt.Vault.Get(ctx, slot)
+			if errors.Is(err, openbao.ErrUnavailable) {
+				vaultDown, downReason = true, err.Error()
+				break
+			}
+			if err != nil {
+				broken[slot] = true
+				conflicts = append(conflicts, err.Error())
+				continue
+			}
+			if found {
+				stored[slot] = key
+			}
+		}
+	}
+	if vaultDown {
+		stored, broken, conflicts = map[int]string{}, map[int]bool{}, nil
+	}
+
+	var restore, generate, backfill, missing, refused []int
+	for _, slot := range pool {
+		if broken[slot] {
+			continue
+		}
+		priv, inSecret := secret.Data[keyName(slot)]
+		key, inVault := stored[slot]
+		switch {
+		case inSecret && vaultDown:
+		case inSecret && !inVault:
+			backfill = append(backfill, slot)
+		case inSecret && !sameKey(priv, key):
+			conflicts = append(conflicts, fmt.Sprintf("slot %d: Secret %s and OpenBao hold different keys", slot, keysSecret))
+		case inSecret:
+		case vaultDown:
+			missing = append(missing, slot)
+		case inVault:
+			if _, err := publicKey([]byte(key)); err != nil {
+				conflicts = append(conflicts, fmt.Sprintf("slot %d: OpenBao key is not a WireGuard private key", slot))
+				continue
+			}
+			restore = append(restore, slot)
+		case opt.Bootstrap || len(stored) > 0:
+			generate = append(generate, slot)
+		default:
+			refused = append(refused, slot)
+		}
+	}
+	if len(conflicts) > 0 {
+		msg := strings.Join(conflicts, "; ") + "; nothing was written"
+		opt.emit(ctx, "Warning", "SlotKeyConflict", msg)
+		return errors.New(msg)
+	}
+	if len(missing) > 0 {
+		msg := fmt.Sprintf("slots %v have no key in Secret %s and OpenBao is unavailable (%s); nothing was written", missing, keysSecret, downReason)
+		opt.emit(ctx, "Warning", "OpenBaoUnavailable", msg)
+		return errors.New(msg)
+	}
+	if len(refused) > 0 {
+		msg := fmt.Sprintf("slots %v have no key in Secret %s or OpenBao; restore the OpenBao snapshot, or set bootstrap: \"true\" in wg-slot-pool for a brand-new cluster; nothing was written", refused, keysSecret)
+		opt.emit(ctx, "Warning", "SlotKeyMissing", msg)
+		return errors.New(msg)
+	}
+
+	for _, slot := range restore {
+		secret.Data[keyName(slot)] = []byte(stored[slot])
+	}
+	for _, slot := range generate {
+		priv, err := newPrivateKey()
+		if err != nil {
+			return err
+		}
+		err = opt.Vault.Create(ctx, slot, string(priv))
+		if errors.Is(err, openbao.ErrExists) {
+			key, found, gerr := opt.Vault.Get(ctx, slot)
+			if gerr != nil || !found {
+				return fmt.Errorf("slot %d: OpenBao rejected the new key and the entry cannot be read; nothing was written to Secret %s", slot, keysSecret)
+			}
+			priv = []byte(key)
+		} else if err != nil {
+			msg := fmt.Sprintf("slot %d: storing the new key in OpenBao failed (%v); nothing was written to Secret %s", slot, err, keysSecret)
+			opt.emit(ctx, "Warning", "OpenBaoUnavailable", msg)
+			return errors.New(msg)
+		}
+		secret.Data[keyName(slot)] = priv
+	}
+	var backedUp []int
+	for _, slot := range backfill {
+		priv := secret.Data[keyName(slot)]
+		err := opt.Vault.Create(ctx, slot, string(priv))
+		if errors.Is(err, openbao.ErrExists) {
+			key, found, gerr := opt.Vault.Get(ctx, slot)
+			switch {
+			case gerr == nil && found && sameKey(priv, key):
+				continue
+			case gerr == nil && found:
+				msg := fmt.Sprintf("slot %d: Secret %s and OpenBao hold different keys; nothing was written", slot, keysSecret)
+				opt.emit(ctx, "Warning", "SlotKeyConflict", msg)
+				return errors.New(msg)
+			default:
+				vaultDown, downReason = true, fmt.Sprintf("slot %d: OpenBao rejected the backup", slot)
+				continue
+			}
+		}
+		if err != nil {
+			vaultDown, downReason = true, err.Error()
+			continue
+		}
+		backedUp = append(backedUp, slot)
+	}
+
 	listed := map[int]bool{}
 	for _, slot := range pool {
 		listed[slot] = true
-		priv, ok := secret.Data[keyName(slot)]
-		if !ok {
-			if priv, err = newPrivateKey(); err != nil {
-				return err
-			}
-			secret.Data[keyName(slot)] = priv
-		}
-		pub, err := publicKey(priv)
+		pub, err := publicKey(secret.Data[keyName(slot)])
 		if err != nil {
 			return fmt.Errorf("slot %d: %w", slot, err)
 		}
@@ -125,6 +257,12 @@ func keygen(ctx context.Context, api keyAPI, pool []int, now time.Time) error {
 	}
 	if err := api.PutConfigMap(ctx, cm); err != nil {
 		return err
+	}
+	if vaultDown {
+		opt.emit(ctx, "Warning", "OpenBaoUnavailable", fmt.Sprintf("serving slots %v from Secret %s; OpenBao backup skipped this run (%s)", pool, keysSecret, downReason))
+	}
+	if len(restore)+len(generate)+len(backedUp) > 0 {
+		opt.emit(ctx, "Normal", "SlotKeysSynced", fmt.Sprintf("restored %v, generated %v, backed up %v", restore, generate, backedUp))
 	}
 	if len(held) > 0 {
 		return fmt.Errorf("not removed while in use, retry later: %s", strings.Join(held, ", "))

@@ -44,10 +44,11 @@ spec:
            (request.resource.group in ['', 'events.k8s.io'] && request.resource.resource == 'events' && request.operation == 'CREATE'))) ||
         (request.userInfo.username == 'system:serviceaccount:oci-link:wg-slot-keygen' &&
           request.namespace == 'oci-link' &&
-          request.operation in ['CREATE', 'UPDATE'] &&
-          request.resource.group == '' &&
-          ((request.resource.resource == 'secrets' && request.name == 'wg-slot-keys') ||
-           (request.resource.resource == 'configmaps' && request.name == 'wg-slot-public'))) ||
+          ((request.operation in ['CREATE', 'UPDATE'] &&
+            request.resource.group == '' &&
+            ((request.resource.resource == 'secrets' && request.name == 'wg-slot-keys') ||
+             (request.resource.resource == 'configmaps' && request.name == 'wg-slot-public'))) ||
+           (request.resource.group in ['', 'events.k8s.io'] && request.resource.resource == 'events' && request.operation == 'CREATE'))) ||
         (request.userInfo.username == 'cc-kafka-runner@nacfson-pipeline.iam.gserviceaccount.com' &&
           request.namespace == 'oci-link' &&
           request.operation == 'CREATE' &&

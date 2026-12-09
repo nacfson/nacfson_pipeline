@@ -45,6 +45,11 @@ locals {
       namespace       = "vault"
       policy          = "raft-snapshot"
     }
+    "wg-slot-keygen" = {
+      service_account = "wg-slot-keygen"
+      namespace       = "oci-link"
+      policy          = "wg-slot-keygen"
+    }
   }
 }
 

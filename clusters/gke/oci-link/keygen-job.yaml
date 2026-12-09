@@ -16,6 +16,7 @@ spec:
         app.kubernetes.io/name: wg-slot-keygen
     spec:
       serviceAccountName: wg-slot-keygen
+      automountServiceAccountToken: true
       restartPolicy: Never
       securityContext:
         runAsNonRoot: true
@@ -27,6 +28,17 @@ spec:
         - name: keygen
           image: ghcr.io/nacfson/wg-slot-agent
           args: ["keygen"]
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: OPENBAO_ADDR
+              value: http://openbao-service.vault.svc:8200
+            - name: OPENBAO_ROLE
+              value: wg-slot-keygen
+            - name: OPENBAO_KV_PREFIX
+              value: kv/data/wireguard/gke
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

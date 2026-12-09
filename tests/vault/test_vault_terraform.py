@@ -29,6 +29,7 @@ EXPECTED_ROLES = {
     "vault-ai-proxy": ("vault-ai-proxy", "vault", "ai-proxy"),
     "vault-notify-proxy": ("vault-notify-proxy", "vault", "notify-proxy"),
     "openbao-backup": ("openbao-backup", "vault", "raft-snapshot"),
+    "wg-slot-keygen": ("wg-slot-keygen", "oci-link", "wg-slot-keygen"),
 }
 
 
@@ -96,7 +97,7 @@ class VaultTerraformContractTest(unittest.TestCase):
         self.assertIn('resource "vault_policy" "this"', policies_tf)
         self.assertIn("deploy/platform/vault/policies", policies_tf)
 
-    def test_roles_tf_declares_exact_nine_workload_roles(self):
+    def test_roles_tf_declares_exact_ten_workload_roles(self):
         roles_tf = (INFRA_VAULT / "roles.tf").read_text(encoding="utf-8")
         self.assertNotIn("vault-registry-proxy", roles_tf)
         for role, (sa, ns, policy) in EXPECTED_ROLES.items():

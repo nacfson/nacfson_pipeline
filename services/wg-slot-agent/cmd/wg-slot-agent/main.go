@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"nacfson_pipeline/services/wg-slot-agent/internal/kube"
 	"nacfson_pipeline/services/wg-slot-agent/internal/metrics"
+	"nacfson_pipeline/services/wg-slot-agent/internal/openbao"
 	"nacfson_pipeline/services/wg-slot-agent/internal/slots"
 	"nacfson_pipeline/services/wg-slot-agent/internal/wg"
 )
@@ -29,6 +31,11 @@ func readPool(path string) ([]int, error) {
 		return nil, err
 	}
 	return slots.ParsePool(string(b))
+}
+
+func readBootstrap(path string) bool {
+	b, err := os.ReadFile(path)
+	return err == nil && strings.TrimSpace(string(b)) == "true"
 }
 
 func main() {
@@ -49,7 +56,18 @@ func main() {
 		log.Fatalf("pool %s: %v", poolFile, err)
 	}
 	if os.Args[1] == "keygen" {
-		if err := keygen(ctx, client, pool, time.Now()); err != nil {
+		opt := keygenOptions{Bootstrap: readBootstrap(env("BOOTSTRAP_FILE", "/etc/wg-slot-pool/bootstrap"))}
+		if addr := os.Getenv("OPENBAO_ADDR"); addr != "" {
+			opt.Vault = openbao.New(addr, env("OPENBAO_ROLE", "wg-slot-keygen"), env("OPENBAO_KV_PREFIX", "kv/data/wireguard/gke"), client.Token)
+		}
+		if pod := os.Getenv("POD_NAME"); pod != "" {
+			opt.Event = func(ctx context.Context, eventType, reason, message string) {
+				if err := client.CreateEvent(ctx, kube.ObjectReference{APIVersion: "v1", Kind: "Pod", Name: pod, Namespace: client.Namespace}, eventType, reason, message, pod, time.Now()); err != nil {
+					log.Printf("event %s: %v", reason, err)
+				}
+			}
+		}
+		if err := keygen(ctx, client, pool, time.Now(), opt); err != nil {
 			log.Fatal(err)
 		}
 		log.Printf("keys ready for slots %v", pool)
