@@ -26,7 +26,7 @@ func newUpstream(t *testing.T, body string) *upstream {
 	u := &upstream{}
 	u.body.Store(body)
 	u.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/redirect" {
+		if r.URL.Path == "/redirect.tar.gz" {
 			http.Redirect(w, r, "/a.tar.gz", http.StatusFound)
 			return
 		}
@@ -60,7 +60,7 @@ func get(t *testing.T, m *Mirror, ifNoneMatch string) *httptest.ResponseRecorder
 func TestServesMirroredArtifactWithRevisionETagAnd304(t *testing.T) {
 	up := newUpstream(t, "tarball-v1")
 	a := &Artifact{URL: up.srv.URL + "/gitrepository/flux-system/nacfson-blog-content/aaa.tar.gz", Revision: "main@sha1:aaa", Digest: digestOf("tarball-v1")}
-	m := New(fixedResolver(a), up.srv.Client(), up.srv.URL+"/gitrepository/", 1<<20)
+	m := New(fixedResolver(a), up.srv.Client(), up.srv.URL+"/gitrepository/flux-system/nacfson-blog-content/", 1<<20)
 
 	if rec := get(t, m, ""); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("before first sync: status %d, want 503", rec.Code)
@@ -103,7 +103,7 @@ func TestServesMirroredArtifactWithRevisionETagAnd304(t *testing.T) {
 func TestUnchangedDigestSkipsDownload(t *testing.T) {
 	up := newUpstream(t, "tarball")
 	a := &Artifact{URL: up.srv.URL + "/a.tar.gz", Revision: "main@sha1:aaa", Digest: digestOf("tarball")}
-	m := New(fixedResolver(a), up.srv.Client(), up.srv.URL, 1<<20)
+	m := New(fixedResolver(a), up.srv.Client(), up.srv.URL+"/", 1<<20)
 
 	for i := 0; i < 3; i++ {
 		if _, err := m.Sync(context.Background()); err != nil {
@@ -118,7 +118,7 @@ func TestUnchangedDigestSkipsDownload(t *testing.T) {
 func TestRejectedDownloadKeepsPreviousArtifact(t *testing.T) {
 	up := newUpstream(t, "good")
 	a := &Artifact{URL: up.srv.URL + "/a.tar.gz", Revision: "r1", Digest: digestOf("good")}
-	m := New(fixedResolver(a), up.srv.Client(), up.srv.URL, 8)
+	m := New(fixedResolver(a), up.srv.Client(), up.srv.URL+"/", 8)
 	if _, err := m.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestRejectedDownloadKeepsPreviousArtifact(t *testing.T) {
 		},
 		"redirect not followed": func() {
 			up.body.Store("good2")
-			*a = Artifact{URL: up.srv.URL + "/redirect", Revision: "r2", Digest: digestOf("good2")}
+			*a = Artifact{URL: up.srv.URL + "/redirect.tar.gz", Revision: "r2", Digest: digestOf("good2")}
 		},
 		"oversize": func() {
 			up.body.Store("123456789")
@@ -213,6 +213,43 @@ func TestInClusterResolverRejectsMalformedName(t *testing.T) {
 	for _, in := range []string{"", "nacfson-blog-content", "/x", "ns/", "ns/a/b"} {
 		if _, err := InClusterResolver(in); err == nil {
 			t.Errorf("InClusterResolver(%q) succeeded", in)
+		}
+	}
+}
+
+func TestWithinPrefixRequiresSameAuthorityAndOneFileUnderPrefix(t *testing.T) {
+	const prefix = "http://source-controller.flux-system.svc.cluster.local./gitrepository/flux-system/nacfson-blog-content/"
+	accepted := []string{
+		prefix + "0123abcd.tar.gz",
+	}
+	rejected := []string{
+		"http://source-controller.flux-system.svc.cluster.local.evil/gitrepository/flux-system/nacfson-blog-content/x.tar.gz",
+		"http://source-controller.flux-system.svc.cluster.local.:8080/gitrepository/flux-system/nacfson-blog-content/x.tar.gz",
+		"https://source-controller.flux-system.svc.cluster.local./gitrepository/flux-system/nacfson-blog-content/x.tar.gz",
+		"http://user@source-controller.flux-system.svc.cluster.local./gitrepository/flux-system/nacfson-blog-content/x.tar.gz",
+		prefix + "../other/x.tar.gz",
+		prefix + "sub/x.tar.gz",
+		prefix + "x.tar.gz?y=1",
+		prefix + "x.tar.gz#frag",
+		prefix + "x%2F..%2Fy.tar.gz",
+		prefix + "x.zip",
+		prefix + ".tar.gz",
+		prefix,
+		"http://source-controller.flux-system.svc.cluster.local./gitrepository/flux-system/nacfson-blog-content-evil/x.tar.gz",
+	}
+	for _, u := range accepted {
+		if err := withinPrefix(u, prefix); err != nil {
+			t.Errorf("withinPrefix(%q) = %v, want nil", u, err)
+		}
+	}
+	for _, u := range rejected {
+		if err := withinPrefix(u, prefix); err == nil {
+			t.Errorf("withinPrefix(%q) accepted, want rejection", u)
+		}
+	}
+	for _, bad := range []string{"", "/relative/", "http://host/no-trailing-slash", "http://user@host/p/"} {
+		if err := withinPrefix(prefix+"x.tar.gz", bad); err == nil {
+			t.Errorf("prefix %q accepted, want rejection", bad)
 		}
 	}
 }

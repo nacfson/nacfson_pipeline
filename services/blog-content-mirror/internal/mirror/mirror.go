@@ -9,6 +9,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -61,8 +63,8 @@ func (m *Mirror) Sync(ctx context.Context) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("artifact digest %q is not sha256", a.Digest)
 	}
-	if !strings.HasPrefix(a.URL, m.urlPrefix) {
-		return "", fmt.Errorf("artifact url %q is outside %q", a.URL, m.urlPrefix)
+	if err := withinPrefix(a.URL, m.urlPrefix); err != nil {
+		return "", err
 	}
 	body, err := m.download(ctx, a.URL)
 	if err != nil {
@@ -74,6 +76,24 @@ func (m *Mirror) Sync(ctx context.Context) (string, error) {
 	}
 	m.current.Store(&snapshot{etag: etag, revision: a.Revision, body: body, fetched: time.Now()})
 	return a.Revision, nil
+}
+
+func withinPrefix(raw, prefix string) error {
+	outside := fmt.Errorf("artifact url %q is outside %q", raw, prefix)
+	p, err := url.Parse(prefix)
+	if err != nil || p.Scheme == "" || p.Host == "" || p.User != nil || !strings.HasSuffix(p.Path, "/") {
+		return fmt.Errorf("artifact url prefix %q must be scheme://host/path/", prefix)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != p.Scheme || u.Host != p.Host || u.User != nil || u.Opaque != "" ||
+		u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || path.Clean(u.Path) != u.Path {
+		return outside
+	}
+	name, ok := strings.CutPrefix(u.Path, p.Path)
+	if !ok || strings.Contains(name, "/") || !strings.HasSuffix(name, ".tar.gz") || name == ".tar.gz" {
+		return outside
+	}
+	return nil
 }
 
 func (m *Mirror) download(ctx context.Context, url string) ([]byte, error) {
