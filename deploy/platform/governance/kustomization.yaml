@@ -9,4 +9,4 @@ resources:
   - break-glass-rbac.yaml
   - operator-access.yaml
   - openbao-rbac.yaml
-  - blog-content-rbac.yaml
+  - blog-content-mirror-rbac.yaml

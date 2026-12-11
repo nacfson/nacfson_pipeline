@@ -91,6 +91,7 @@ flowchart LR
     ProjBoundH["2d. project-boundaries-health<br/>(./deploy/projects/health/boundary)"]
     ProjBoundB["2e. project-boundaries-blog<br/>(./deploy/projects/blog/boundary)"]
     Obs["2f. observability<br/>(./clusters/gke/observability or ./deploy/platform/observability)"]
+    Mirror["2g. blog-content-mirror<br/>(./deploy/platform/blog-content-mirror)"]
     VProxies["3a. vault-proxies<br/>(./deploy/platform/vault-proxies)"]
     DB["3b. database<br/>(./deploy/platform/database)"]
     Projects["3c. projects<br/>(./clusters/*/projects)"]
@@ -107,6 +108,7 @@ flowchart LR
     Gov --> ProjBoundH
     Gov --> ProjBoundB
     Gov --> Obs
+    Gov --> Mirror
     Vault --> VProxies
     Vault --> DB
     DB --> Identity
@@ -157,9 +159,10 @@ flowchart LR
 
 ### 3.4 Multi-Node Workload Isolation & $1/n$ Resource Budgeting (Constitution Principles II & IV, Spec 012)
 - **Restricted Pod Security**: Every project namespace enforces `pod-security.kubernetes.io/enforce: restricted`, `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `automountServiceAccountToken: false`, and `ClusterIP`-only Services.
+- **Zero Kubernetes API Access**: Project pods mount no projected `serviceAccountToken` volume (rejected by `platform-preflight` Rule 2), project ServiceAccounts hold no API RBAC, and `proj-*` has no `kube-apiserver` egress. `proj-blog/blog-web` syncs content from the platform-owned `flux-system/blog-content-mirror` (`GET :9090/latest.tar.gz`, ETag = artifact digest), which alone holds `get` on `gitrepositories/nacfson-blog-content` and re-serves the revision-named source-controller tarball at a stable URL.
 - **Multi-Node Per-Pool Placement & $1/n$ Slicing**:
   $$\text{Project Slice} = \frac{\sum_{\text{pools}} \text{Allocatable} - \text{Platform Reservation (incl. } N_{\text{nodes}} \times \text{DaemonSets)}}{n_{\text{projects}}}$$
-  On GKE Design 1 (`2870m / 7158Mi` across `2` nodes, `platformReservations = 1915m / 4808Mi` including the `oci-link` slot agent and `ops-relay`, after deleting GKE `error-detector` to reclaim `25m / 64Mi`), each of the $n = 3$ projects receives **`318m` CPU / `783Mi` RAM**. `scripts/ci/platform-preflight.py` validates per-pool CPU/memory fit, forbids `RWO` PVCs or `keycloak`/`proj-*` pods on `spot-controllers`, and enforces `>= 50m` CPU / `>= 192Mi` memory backup headroom on `ondemand-core`.
+  On GKE Design 1 (`2870m / 7158Mi` across `2` nodes, `platformReservations = 1925m / 4872Mi` including the `oci-link` slot agent, `ops-relay`, and `flux-system/blog-content-mirror` (`10m / 64Mi`), after deleting GKE `error-detector` to reclaim `25m / 64Mi`), each of the $n = 3$ projects receives **`315m` CPU / `762Mi` RAM**. `scripts/ci/platform-preflight.py` validates per-pool CPU/memory fit, forbids `RWO` PVCs or `keycloak`/`proj-*` pods on `spot-controllers`, and enforces `>= 50m` CPU / `>= 192Mi` memory backup headroom on `ondemand-core`.
 
 ### 3.5 Dependent Workload Probes & Browser CORS Contract (Constitution Principle VII & Spec 007)
 - **Three Probe Roles**: `startupProbe` (initial cluster hop to backend), `readinessProbe` (continuous cluster hop / disconnect signal), and `livenessProbe` (process-local only), with `restartPolicy: Always` and `PUBLIC_APP_URL` inside backend `ALLOWED_ORIGINS`.

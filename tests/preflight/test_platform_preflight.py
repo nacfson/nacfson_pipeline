@@ -945,6 +945,71 @@ spec:
         self.assertEqual(rc_tag, 1)
         self.assertIn("digest", data_tag.get("rejectionReason", "").lower())
 
+    PROJECTED_TOKEN_POD = """
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blog-web
+  namespace: NAMESPACE
+spec:
+  replicas: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/version: v1.2.3
+      annotations:
+        logs.nacfson.cloud/blog-web: v3/json
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: blog-web
+          image: ghcr.io/nacfson/blog-web@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 50m
+              memory: 128Mi
+          volumeMounts:
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      volumes:
+        - name: kube-api-access
+          projected:
+            sources:
+              - SOURCE
+              - configMap:
+                  name: kube-root-ca.crt
+"""
+
+    def test_31a_projected_service_account_token_rejected_on_project_pods(self):
+        with open(os.path.join(BASE_DIR, "clusters", "gke", "capacity.yaml"), encoding="utf-8") as fh:
+            gke_cap = fh.read()
+        token = "serviceAccountToken:\n                  path: token\n                  expirationSeconds: 3600"
+        config_only = "downwardAPI:\n                  items: []"
+
+        rc, data = self._run_with_custom_capacity(
+            self.PROJECTED_TOKEN_POD.replace("NAMESPACE", "proj-blog").replace("SOURCE", token), gke_cap
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(data.get("validationStatus"), "REJECTED_ISOLATION")
+        self.assertIn("projected serviceAccountToken volume 'kube-api-access'", data.get("rejectionReason", ""))
+
+        rc_ok, data_ok = self._run_with_custom_capacity(
+            self.PROJECTED_TOKEN_POD.replace("NAMESPACE", "proj-blog").replace("SOURCE", config_only), gke_cap
+        )
+        self.assertEqual(rc_ok, 0, data_ok.get("rejectionReason"))
+
+        rc_plat, data_plat = self._run_with_custom_capacity(
+            self.PROJECTED_TOKEN_POD.replace("NAMESPACE", "flux-system").replace("SOURCE", token), gke_cap
+        )
+        self.assertEqual(rc_plat, 0, data_plat.get("rejectionReason"))
+
     def test_postgres_poststart_waits_for_tcp_and_hba_before_reload(self):
         import yaml
 

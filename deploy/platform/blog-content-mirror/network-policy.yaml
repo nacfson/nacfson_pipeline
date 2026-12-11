@@ -1,0 +1,25 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: blog-content-mirror-ingress
+  namespace: flux-system
+  labels:
+    app.kubernetes.io/name: blog-content-mirror
+    app.kubernetes.io/part-of: platform
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: blog-content-mirror
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: proj-blog
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: blog-web
+      ports:
+        - protocol: TCP
+          port: 9090

@@ -55,37 +55,7 @@ spec:
               kubernetes.io/metadata.name: flux-system
           podSelector:
             matchLabels:
-              app: source-controller
+              app.kubernetes.io/name: blog-content-mirror
       ports:
-        - protocol: TCP
-          port: 80
         - protocol: TCP
           port: 9090
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: blog-web-apiserver-egress
-  namespace: proj-blog
-  labels:
-    app.kubernetes.io/name: project-blog
-    app.kubernetes.io/part-of: project-blog
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: blog-web
-  policyTypes:
-    - Egress
-  egress:
-    - to:
-        - ipBlock:
-            cidr: 10.0.0.0/8
-        - ipBlock:
-            cidr: 172.16.0.0/12
-        - ipBlock:
-            cidr: 192.168.0.0/16
-      ports:
-        - protocol: TCP
-          port: 443
-        - protocol: TCP
-          port: 6443

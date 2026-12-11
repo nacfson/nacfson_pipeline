@@ -65,7 +65,7 @@
             <span class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Specs 001–015</span>
             <span class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">Hook-Synced</span>
           </div>
-          <p class="text-xs text-slate-400 mt-0.5">Interactive topology across Zonal GKE Design 1 (<code class="text-cyan-300">clusters/gke/</code> in <code class="text-cyan-300">nacfson-pipeline</code> / <code class="text-cyan-300">asia-northeast3-a</code>: <code class="text-cyan-300">1 × e2-standard-2</code> On-Demand + <code class="text-cyan-300">1 × e2-small</code> Spot, Traefik <code class="text-cyan-300">v3.3.4</code> behind a single GKE L4 pass-through LoadBalancer on <code class="text-cyan-300">gke-ingress-ip</code>, Spec 015) and lockstep <code class="text-cyan-300">local-k3s</code>, portable <code class="text-cyan-300">networking.k8s.io/v1</code> NetworkPolicy simulator, Gateway allow-vs-block auth tester, 8 lifecycle flows, Flux 14-layer DAG, 1/n budget &amp; junior mental models. Log envelope v3 (OpenTelemetry JSON lines in <code class="text-cyan-300">contracts/CONTRACT_LOG_SCHEMA.md</code>) is tailed from <code class="text-cyan-300">proj-*</code> by Fluent Bit (<code class="text-cyan-300">fluent/fluent-bit:4.2.8</code>) with per-node crash-resilient state on <code class="text-cyan-300">/var/lib/fluent-bit-state</code> (<code class="text-cyan-300">256M</code> cap, Amendment 2.3.0), shipping to VictoriaLogs (<code class="text-cyan-300">v1.53.0</code>) on <code class="text-cyan-300">local-k3s</code> and OCI Kafka (<code class="text-cyan-300">10.200.0.11..13:9092</code>) → <code class="text-cyan-300">A1-2</code> Vector + Loki mTLS (<code class="text-cyan-300">0.0.0.0:3100</code>, restricted to loopback + <code class="text-cyan-300">A1-1</code>) + <code class="text-cyan-300">error-detector</code> → <code class="text-cyan-300">alerts.errors</code> → GKE <code class="text-cyan-300">ops-relay</code>, plus private <code class="text-cyan-300">A1-1</code> Grafana + DuckDB blog analytics (<code class="text-cyan-300">10.200.0.11:3000</code> over operator WireGuard) and single-version <code class="text-cyan-300">Constitution v4.0.0</code> (&lt;50 lines, delegating architecture definitions to <code class="text-cyan-300">docs/designs/</code> &amp; <code class="text-cyan-300">contracts/</code> and authorizing Keycloak-authenticated private LAN / WireGuard operator web dashboards).</p>
+          <p class="text-xs text-slate-400 mt-0.5">Interactive topology across Zonal GKE Design 1 (<code class="text-cyan-300">clusters/gke/</code> in <code class="text-cyan-300">nacfson-pipeline</code> / <code class="text-cyan-300">asia-northeast3-a</code>: <code class="text-cyan-300">1 × e2-standard-2</code> On-Demand + <code class="text-cyan-300">1 × e2-small</code> Spot, Traefik <code class="text-cyan-300">v3.3.4</code> behind a single GKE L4 pass-through LoadBalancer on <code class="text-cyan-300">gke-ingress-ip</code>, Spec 015) and lockstep <code class="text-cyan-300">local-k3s</code>, portable <code class="text-cyan-300">networking.k8s.io/v1</code> NetworkPolicy simulator, Gateway allow-vs-block auth tester, 8 lifecycle flows, Flux 15-layer DAG, 1/n budget &amp; junior mental models. Log envelope v3 (OpenTelemetry JSON lines in <code class="text-cyan-300">contracts/CONTRACT_LOG_SCHEMA.md</code>) is tailed from <code class="text-cyan-300">proj-*</code> by Fluent Bit (<code class="text-cyan-300">fluent/fluent-bit:4.2.8</code>) with per-node crash-resilient state on <code class="text-cyan-300">/var/lib/fluent-bit-state</code> (<code class="text-cyan-300">256M</code> cap, Amendment 2.3.0), shipping to VictoriaLogs (<code class="text-cyan-300">v1.53.0</code>) on <code class="text-cyan-300">local-k3s</code> and OCI Kafka (<code class="text-cyan-300">10.200.0.11..13:9092</code>) → <code class="text-cyan-300">A1-2</code> Vector + Loki mTLS (<code class="text-cyan-300">0.0.0.0:3100</code>, restricted to loopback + <code class="text-cyan-300">A1-1</code>) + <code class="text-cyan-300">error-detector</code> → <code class="text-cyan-300">alerts.errors</code> → GKE <code class="text-cyan-300">ops-relay</code>, plus private <code class="text-cyan-300">A1-1</code> Grafana + DuckDB blog analytics (<code class="text-cyan-300">10.200.0.11:3000</code> over operator WireGuard) and single-version <code class="text-cyan-300">Constitution v4.0.0</code> (&lt;50 lines, delegating architecture definitions to <code class="text-cyan-300">docs/designs/</code> &amp; <code class="text-cyan-300">contracts/</code> and authorizing Keycloak-authenticated private LAN / WireGuard operator web dashboards).</p>
         </div>
       </div>
 
@@ -870,6 +870,13 @@
               <text x="115" y="39" text-anchor="middle" fill="#fde68a" font-size="9" font-family="'JetBrains Mono'">dependsOn: cert-manager, ingress, boundary</text>
             </g>
 
+            <!-- Layer 2g: blog-content-mirror -->
+            <path d="M 590 46 L 712 46 L 712 415 L 697 415" stroke="#64748b" stroke-width="1.6" fill="none" marker-end="url(#dag-arrow)" />
+            <g class="node-box" onclick="selectDagLayer('blog-content-mirror')" transform="translate(545, 401)">
+              <rect class="main-rect" width="150" height="28" rx="8" fill="#1e293b" stroke="#38bdf8" stroke-width="1.6" />
+              <text x="75" y="18" text-anchor="middle" fill="#f8fafc" font-size="10" font-weight="700">2g. blog-content-mirror</text>
+            </g>
+
             <!-- Layer 2f: observability -->
             <g class="node-box" onclick="selectDagLayer('observability')" transform="translate(400, 432)">
               <rect class="main-rect" width="290" height="54" rx="10" fill="#042f2e" stroke="#14b8a6" stroke-width="2" />
@@ -1028,17 +1035,17 @@
             </div>
             <div class="flex justify-between text-slate-400">
               <span>Platform Reservation (sysReserved + Traefik/CNI + Flux + Vault + PG + KC + GW + Cert + Obs):</span>
-              <span id="calc-plat" class="text-amber-300">1915m CPU · 4808 MiB</span>
+              <span id="calc-plat" class="text-amber-300">1925m CPU · 4872 MiB</span>
             </div>
             <div class="flex justify-between text-slate-300 border-t border-slate-800 pt-2">
               <span>Available Application Pool:</span>
-              <span id="calc-pool" class="text-cyan-300 font-bold">955m CPU · 2350 MiB</span>
+              <span id="calc-pool" class="text-cyan-300 font-bold">945m CPU · 2286 MiB</span>
             </div>
             <div class="flex justify-between text-slate-200">
               <span>Per-Project 1/n Slice (<code class="text-cyan-300">Pool / n</code>):</span>
-              <span id="calc-slice" class="text-emerald-300 font-bold">318m CPU · 783 MiB</span>
+              <span id="calc-slice" class="text-emerald-300 font-bold">315m CPU · 762 MiB</span>
             </div>
-            <p class="text-[11px] text-amber-300/90 border-t border-slate-800 pt-2">ℹ Spec 012 GKE Design 1 (1 × e2-standard-2 On-Demand + 1 × e2-small Spot): platform reservation is 1915m / 4808 MiB (GKE system pods measured 2026-11-15, oci-link slot agent and key Job since 2026-11-21, ops-relay 10m / 64 MiB since 2026-11-25, and Spec 014 deletion of GKE error-detector reclaiming 25m / 64 MiB), yielding a 318m / 783 MiB slice at n=3 (proj-pn peak 250m / 384 MiB, quota 416Mi) with >= 50m / 192 MiB backup headroom on ondemand-core. On local-k3s / vps-k3s, retiring vault-registry-proxy (-25m / -64Mi) lowered platform reservation from 1395m / 5920 MiB to 1370m / 5856 MiB.</p>
+            <p class="text-[11px] text-amber-300/90 border-t border-slate-800 pt-2">ℹ Spec 012 GKE Design 1 (1 × e2-standard-2 On-Demand + 1 × e2-small Spot): platform reservation is 1925m / 4872 MiB (GKE system pods measured 2026-11-15, oci-link slot agent and key Job since 2026-11-21, ops-relay 10m / 64 MiB since 2026-11-25, Spec 014 deletion of GKE error-detector reclaiming 25m / 64 MiB, and flux-system/blog-content-mirror 10m / 64 MiB since 2026-12-11), yielding a 315m / 762 MiB slice at n=3 (proj-pn peak 250m / 384 MiB, quota 416Mi) with >= 50m / 192 MiB backup headroom on ondemand-core. On local-k3s / vps-k3s, retiring vault-registry-proxy (-25m / -64Mi) lowered platform reservation from 1395m / 5920 MiB to 1370m / 5856 MiB, and blog-content-mirror (+10m / +64Mi) brings it to 1380m / 5920 MiB.</p>
           </div>
 
           <!-- Preflight Gate Verdict -->
@@ -2092,8 +2099,8 @@
         deps: 'None (Root)',
         desc: 'Establishes core namespaces (identity, platform, governance), base NetworkPolicies, break-glass RBAC, operator access, and the ValidatingAdmissionPolicies that block manual kubectl changes while allowlisting GKE control-plane principals and CRD suffixes.',
         yaml: {
-          'gke': `dependsOn: [] (Root Layer)\nresources:\n  - namespaces.yaml, base-network-policy.yaml, openbao-rbac.yaml (system:auth-delegator -> vault/openbao)\n  - blog-content-rbac.yaml (Role flux-system/blog-content-reader: get gitrepositories/nacfson-blog-content -> proj-blog/blog-workload-sa)\n  - manual-change-policy.yaml (allowlists system:gke-common-webhooks,\n    system:gcp-controller-manager, system:addon-manager, system:cluster-autoscaler,\n    system:serviceaccount:gke-managed-*, system:l7-lb-controller-neg for\n    servicenetworkendpointgroups only, *.gke.io / *.cloud.google.com CRDs,\n    and serviceaccounts/token CREATE for governance/operator-readonly)`,
-          'vps-k3s': `resources:\n  - namespaces.yaml (identity, platform, governance)\n  - base-network-policy.yaml & manual-change-policy.yaml\n  - break-glass-rbac.yaml, operator-access.yaml, openbao-rbac.yaml & blog-content-rbac.yaml`,
+          'gke': `dependsOn: [] (Root Layer)\nresources:\n  - namespaces.yaml, base-network-policy.yaml, openbao-rbac.yaml (system:auth-delegator -> vault/openbao)\n  - blog-content-mirror-rbac.yaml (Role flux-system/blog-content-mirror: get gitrepositories/nacfson-blog-content -> flux-system/blog-content-mirror only)\n  - manual-change-policy.yaml (allowlists system:gke-common-webhooks,\n    system:gcp-controller-manager, system:addon-manager, system:cluster-autoscaler,\n    system:serviceaccount:gke-managed-*, system:l7-lb-controller-neg for\n    servicenetworkendpointgroups only, *.gke.io / *.cloud.google.com CRDs,\n    and serviceaccounts/token CREATE for governance/operator-readonly)`,
+          'vps-k3s': `resources:\n  - namespaces.yaml (identity, platform, governance)\n  - base-network-policy.yaml & manual-change-policy.yaml\n  - break-glass-rbac.yaml, operator-access.yaml, openbao-rbac.yaml & blog-content-mirror-rbac.yaml`,
           'local-k3s': `resources:\n  - Identical governance manifests shared with clusters/gke/`
         }
       },
@@ -2145,11 +2152,22 @@
         title: '2e. project-boundaries-blog (Tenant Sandbox — proj-blog)',
         path: './deploy/projects/blog/boundary',
         deps: 'governance (plus cni on K3s)',
-        desc: 'Creates namespace proj-blog with Pod Security Restricted labels, ResourceQuota (0 NodePorts/LBs), strict NetworkPolicy plus blog-web-apiserver-egress (RFC1918 :443/:6443 for kube-apiserver), blog-workload-sa (automount off; blog-web mounts a projected 1h token to read flux-system/GitRepository/nacfson-blog-content status.artifact.url via FLUX_GITREPOSITORY), and blog-reconciler RBAC.',
+        desc: 'Creates namespace proj-blog with Pod Security Restricted labels, ResourceQuota (0 NodePorts/LBs), strict NetworkPolicy (egress only to DNS and flux-system/blog-content-mirror :9090; no kube-apiserver or source-controller egress), blog-workload-sa (automount off, no projected token, no Kubernetes API RBAC), and blog-reconciler RBAC.',
         yaml: {
           'gke': `dependsOn: [governance]\npath: ./deploy/projects/blog/boundary`,
           'vps-k3s': `dependsOn: [cni, governance]\npath: ./deploy/projects/blog/boundary (ResourceQuota 600m / 512Mi)`,
           'local-k3s': `dependsOn: [cni, governance]\npath: ./deploy/projects/blog/boundary (identical isolation contract)`
+        }
+      },
+      'blog-content-mirror': {
+        title: '2g. blog-content-mirror (Platform Content Artifact URL — flux-system)',
+        path: './deploy/platform/blog-content-mirror',
+        deps: 'governance',
+        desc: 'Runs Deployment/blog-content-mirror (Go stdlib, 10m / 64Mi Guaranteed) in flux-system as ServiceAccount blog-content-mirror, the only identity with get on gitrepositories/nacfson-blog-content (Role in governance/blog-content-mirror-rbac.yaml). It re-serves the revision-named source-controller tarball at http://blog-content-mirror.flux-system.svc.cluster.local:9090/latest.tar.gz (ETag = digest, 304 on If-None-Match). NetworkPolicy/blog-content-mirror-ingress admits only proj-blog/blog-web on :9090, so proj-blog keeps zero Kubernetes API access.',
+        yaml: {
+          'gke': `dependsOn: [governance]\npath: ./deploy/platform/blog-content-mirror\nwait: true  # /readyz turns 200 after the first verified artifact`,
+          'vps-k3s': `dependsOn: [governance]\npath: ./deploy/platform/blog-content-mirror`,
+          'local-k3s': `dependsOn: [governance]\npath: ./deploy/platform/blog-content-mirror (identical on all clusters)`
         }
       },
       'vault-proxies': {
@@ -2178,9 +2196,9 @@
         title: '3c. projects (Tenant Workloads)',
         path: './clusters/<env>/projects',
         deps: 'project-boundaries, project-boundaries-health, project-boundaries-blog',
-        desc: 'Reconciles tenant project Kustomizations (proj-pn, proj-health, proj-blog) using per-project reconciler ServiceAccounts. Right-sizes GKE pods to fit the 318m / 783 MiB 1/3 slice on ondemand-core.',
+        desc: 'Reconciles tenant project Kustomizations (proj-pn, proj-health, proj-blog) using per-project reconciler ServiceAccounts. Right-sizes GKE pods to fit the 315m / 762 MiB 1/3 slice on ondemand-core.',
         yaml: {
-          'gke': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# clusters/gke/projects/{proj-pn,proj-health,proj-blog}.yaml:\n- pn-frontend 50m/128Mi + pn-backend 100m/256Mi (peak 250m/384Mi <= 318m/783Mi)\n- health-frontend 50m/128Mi + health-backend 100m/256Mi\n- blog-web 50m/128Mi (maxSurge: 0)`,
+          'gke': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# clusters/gke/projects/{proj-pn,proj-health,proj-blog}.yaml:\n- pn-frontend 50m/128Mi + pn-backend 100m/256Mi (peak 250m/384Mi <= 315m/762Mi)\n- health-frontend 50m/128Mi + health-backend 100m/256Mi\n- blog-web 50m/128Mi (maxSurge: 0)`,
           'vps-k3s': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# Host(*.nacfson.cloud), peak 200m/640Mi`,
           'local-k3s': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# Host(*.example.com), baseline 640Mi peak`
         }
@@ -2547,8 +2565,8 @@
 
       const allocCpu = env === 'gke' ? 2870 : (env === 'vps' ? 2000 : 4000);
       const allocMem = env === 'gke' ? 7158 : (env === 'vps' ? 10898 : 8192);
-      const platCpu = env === 'gke' ? 1915 : 1370;
-      const platMem = env === 'gke' ? 4808 : 5856;
+      const platCpu = env === 'gke' ? 1925 : 1380;
+      const platMem = env === 'gke' ? 4872 : 5920;
 
       const poolCpu = allocCpu - platCpu;
       const poolMem = allocMem - platMem;
@@ -2661,6 +2679,28 @@
         hubble: `TIMESTAMP             SOURCE                        DESTINATION                   TYPE            VERDICT   SUMMARY\nOct 17 09:42:33.901   proj-pn/pn-backend:55190      169.254.169.254:80            Policy denied   DROPPED   TCP SYN (Drop reason: Policy denied)`,
         yaml: `# PortableEgressPolicy mandatory except CIDRs on TCP :443:\n# except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.169.254/32, 100.64.0.0/10]\n# pn-frontend has ZERO external egress; pn-backend blocks metadata, RFC1918, CGNAT, and all non-443 ports.`,
         why: 'pn-frontend has zero internet egress, and pn-backend blocks cloud metadata (169.254.169.254/32), RFC1918 private networks, CGNAT (100.64.0.0/10), and every port except TCP :443.'
+      },
+      'blog-mirror': {
+        title: 'blog-web ➔ blog-content-mirror (:9090) [Content Sync]',
+        src: 'proj-blog/blog-web (app.kubernetes.io/name=blog-web)',
+        dst: 'flux-system/blog-content-mirror (:9090) GET /latest.tar.gz',
+        allowed: true,
+        policy: 'NetworkPolicy: project-blog-isolation (proj-blog egress) + blog-content-mirror-ingress (flux-system)',
+        kernelHook: 'eBPF tc egress hook on lxc_blog_web -> namespace flux-system + app.kubernetes.io/name=blog-content-mirror :9090 in egress map -> FORWARDED',
+        hubble: `TIMESTAMP             SOURCE                        DESTINATION                              TYPE            VERDICT     SUMMARY\nDec 11 10:00:00.100   proj-blog/blog-web:40122      flux-system/blog-content-mirror:9090     policy-verdict  FORWARDED   TCP HTTP GET /latest.tar.gz (If-None-Match -> 304)`,
+        yaml: `# deploy/projects/blog/boundary/network-policy.yaml (project-blog-isolation egress)\n- to:\n    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: flux-system } }\n      podSelector: { matchLabels: { app.kubernetes.io/name: blog-content-mirror } }\n  ports: [{ protocol: TCP, port: 9090 }]\n# deploy/platform/blog-content-mirror/network-policy.yaml admits only proj-blog/blog-web on :9090`,
+        why: 'Flux source-controller v1.9.5 serves only revision-named tarballs, so blog-web cannot poll a fixed source-controller URL. The platform-owned mirror in flux-system holds the only Kubernetes API grant (get gitrepositories/nacfson-blog-content) and re-serves the artifact at a stable URL with ETag = digest. blog-web keeps a plain FLUX_ARTIFACT_URL and no token.'
+      },
+      'blog-apiserver': {
+        title: 'blog-web ➔ kube-apiserver (:443/:6443) [Tenant API Attempt]',
+        src: 'proj-blog/blog-web (app.kubernetes.io/name=blog-web)',
+        dst: 'kube-apiserver (:443/:6443)',
+        allowed: false,
+        policy: 'NetworkPolicy: project-blog-isolation (Egress Default-Deny) + platform-preflight Rule 2',
+        kernelHook: 'eBPF tc egress hook -> no ipBlock or :443/:6443 rule for proj-blog -> EPERM DROP',
+        hubble: `TIMESTAMP             SOURCE                        DESTINATION                   TYPE            VERDICT   SUMMARY\nDec 11 10:00:05.300   proj-blog/blog-web:51800      kube-apiserver:443            Policy denied   DROPPED   TCP SYN (Drop reason: Policy denied by egress rule)`,
+        yaml: `# proj-blog has no kube-apiserver egress, and blog-web has no token:\n# automountServiceAccountToken: false (pod + ServiceAccount),\n# no projected serviceAccountToken volume (preflight Rule 2 -> REJECTED_ISOLATION),\n# and no RBAC subject proj-blog/blog-workload-sa anywhere.`,
+        why: 'Constitution rule 3 and SPEC ISOLATE-01 keep proj-* at zero Kubernetes API access. Even a compromised blog-web has no credential to present and no network path to the API server.'
       },
       'pn-translation': {
         title: 'pn-backend ➔ api.wiktapi.dev:443 & vault-ai-proxy ➔ generativelanguage.googleapis.com:443',

@@ -1664,6 +1664,13 @@ def main():
                 for vol in pod_spec.get("volumes", []):
                     if "hostPath" in vol:
                         violations.append({"rule": 2, "object": obj_name, "detail": f"hostPath volume '{vol.get('name')}' prohibited"})
+                    projected_sources = (vol.get("projected") or {}).get("sources") or []
+                    if any(isinstance(src, dict) and "serviceAccountToken" in src for src in projected_sources):
+                        violations.append({
+                            "rule": 2,
+                            "object": obj_name,
+                            "detail": f"projected serviceAccountToken volume '{vol.get('name')}' prohibited on project pods (SPEC ISOLATE-01: zero Kubernetes API access)",
+                        })
                 
                 all_c = pod_spec.get("containers", []) + pod_spec.get("initContainers", [])
                 for c in all_c:
