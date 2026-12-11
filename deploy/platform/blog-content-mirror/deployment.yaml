@@ -29,7 +29,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mirror
-          image: ghcr.io/nacfson/blog-content-mirror@sha256:a124eb2dc8c69a3973dc2b50a1b83b2bf003e28e4a83c1d35671efd46f7d9372
+          image: ghcr.io/nacfson/blog-content-mirror@sha256:dad7eb9532397125d915f362a74ae6ea35099cc38d2754b1d215d66531429bbf
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
