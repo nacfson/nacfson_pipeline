@@ -1,0 +1,32 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: blog-content-reader
+  namespace: flux-system
+  labels:
+    app.kubernetes.io/name: project-blog
+    app.kubernetes.io/part-of: platform
+    platform.nacfson.io/managed-by: platform
+rules:
+  - apiGroups: ["source.toolkit.fluxcd.io"]
+    resources: ["gitrepositories"]
+    resourceNames: ["nacfson-blog-content"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: blog-content-reader
+  namespace: flux-system
+  labels:
+    app.kubernetes.io/name: project-blog
+    app.kubernetes.io/part-of: platform
+    platform.nacfson.io/managed-by: platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: blog-content-reader
+subjects:
+  - kind: ServiceAccount
+    name: blog-workload-sa
+    namespace: proj-blog

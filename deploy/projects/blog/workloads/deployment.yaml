@@ -57,13 +57,16 @@ spec:
               cpu: "100m"
               memory: "128Mi"
           env:
-            - name: FLUX_ARTIFACT_URL
-              value: "http://source-controller.flux-system.svc.cluster.local:80/gitrepository/flux-system/nacfson-blog-content/latest.tar.gz"
+            - name: FLUX_GITREPOSITORY
+              value: "flux-system/nacfson-blog-content"
           volumeMounts:
             - name: blog-content
               mountPath: /var/run/blog-content
             - name: tmp
               mountPath: /tmp
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
           livenessProbe:
             httpGet:
               path: /healthz
@@ -84,3 +87,14 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        - name: kube-api-access
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt

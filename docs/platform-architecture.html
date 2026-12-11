@@ -2092,8 +2092,8 @@
         deps: 'None (Root)',
         desc: 'Establishes core namespaces (identity, platform, governance), base NetworkPolicies, break-glass RBAC, operator access, and the ValidatingAdmissionPolicies that block manual kubectl changes while allowlisting GKE control-plane principals and CRD suffixes.',
         yaml: {
-          'gke': `dependsOn: [] (Root Layer)\nresources:\n  - namespaces.yaml, base-network-policy.yaml, openbao-rbac.yaml (system:auth-delegator -> vault/openbao)\n  - manual-change-policy.yaml (allowlists system:gke-common-webhooks,\n    system:gcp-controller-manager, system:addon-manager, system:cluster-autoscaler,\n    system:serviceaccount:gke-managed-*, system:l7-lb-controller-neg for\n    servicenetworkendpointgroups only, *.gke.io / *.cloud.google.com CRDs,\n    and serviceaccounts/token CREATE for governance/operator-readonly)`,
-          'vps-k3s': `resources:\n  - namespaces.yaml (identity, platform, governance)\n  - base-network-policy.yaml & manual-change-policy.yaml\n  - break-glass-rbac.yaml, operator-access.yaml & openbao-rbac.yaml`,
+          'gke': `dependsOn: [] (Root Layer)\nresources:\n  - namespaces.yaml, base-network-policy.yaml, openbao-rbac.yaml (system:auth-delegator -> vault/openbao)\n  - blog-content-rbac.yaml (Role flux-system/blog-content-reader: get gitrepositories/nacfson-blog-content -> proj-blog/blog-workload-sa)\n  - manual-change-policy.yaml (allowlists system:gke-common-webhooks,\n    system:gcp-controller-manager, system:addon-manager, system:cluster-autoscaler,\n    system:serviceaccount:gke-managed-*, system:l7-lb-controller-neg for\n    servicenetworkendpointgroups only, *.gke.io / *.cloud.google.com CRDs,\n    and serviceaccounts/token CREATE for governance/operator-readonly)`,
+          'vps-k3s': `resources:\n  - namespaces.yaml (identity, platform, governance)\n  - base-network-policy.yaml & manual-change-policy.yaml\n  - break-glass-rbac.yaml, operator-access.yaml, openbao-rbac.yaml & blog-content-rbac.yaml`,
           'local-k3s': `resources:\n  - Identical governance manifests shared with clusters/gke/`
         }
       },
@@ -2145,7 +2145,7 @@
         title: '2e. project-boundaries-blog (Tenant Sandbox — proj-blog)',
         path: './deploy/projects/blog/boundary',
         deps: 'governance (plus cni on K3s)',
-        desc: 'Creates namespace proj-blog with Pod Security Restricted labels, ResourceQuota (0 NodePorts/LBs), strict NetworkPolicy, project-blog-sa (no token mount), and blog-reconciler RBAC.',
+        desc: 'Creates namespace proj-blog with Pod Security Restricted labels, ResourceQuota (0 NodePorts/LBs), strict NetworkPolicy plus blog-web-apiserver-egress (RFC1918 :443/:6443 for kube-apiserver), blog-workload-sa (automount off; blog-web mounts a projected 1h token to read flux-system/GitRepository/nacfson-blog-content status.artifact.url via FLUX_GITREPOSITORY), and blog-reconciler RBAC.',
         yaml: {
           'gke': `dependsOn: [governance]\npath: ./deploy/projects/blog/boundary`,
           'vps-k3s': `dependsOn: [cni, governance]\npath: ./deploy/projects/blog/boundary (ResourceQuota 600m / 512Mi)`,
