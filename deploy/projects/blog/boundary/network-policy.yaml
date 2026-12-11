@@ -55,9 +55,7 @@ spec:
               kubernetes.io/metadata.name: flux-system
           podSelector:
             matchLabels:
-              app: source-controller
+              app.kubernetes.io/name: blog-content-mirror
       ports:
-        - protocol: TCP
-          port: 80
         - protocol: TCP
           port: 9090

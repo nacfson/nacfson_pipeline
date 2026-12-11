@@ -7,9 +7,15 @@ on:
       - "services/vault-proxies/**"
       - "services/error-pipeline/**"
       - "services/wg-slot-agent/**"
+      - "services/blog-content-mirror/**"
       - "gateway/**"
       - ".github/workflows/build-images.yaml"
   workflow_dispatch:
+    inputs:
+      image:
+        description: "Build only this image_name (empty builds all)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -51,6 +57,10 @@ jobs:
             context: services/wg-slot-agent
             dockerfile: services/wg-slot-agent/Dockerfile
             image_name: wg-slot-agent
+          - name: blog-content-mirror
+            context: services/blog-content-mirror
+            dockerfile: services/blog-content-mirror/Dockerfile
+            image_name: blog-content-mirror
           - name: platform-auth-gateway
             context: gateway
             dockerfile: gateway/Dockerfile
@@ -82,6 +92,7 @@ jobs:
           echo "tags=${IMAGE}:latest,${IMAGE}:sha-${{ github.sha }}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push multi-arch image
+        if: inputs.image == '' || inputs.image == matrix.image_name
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}

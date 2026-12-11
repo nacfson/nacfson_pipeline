@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blog-content-mirror
+  namespace: flux-system
+  labels:
+    app.kubernetes.io/name: blog-content-mirror
+    app.kubernetes.io/part-of: platform
+    platform.nacfson.io/managed-by: platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: blog-content-mirror
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: blog-content-mirror
+        app.kubernetes.io/part-of: platform
+    spec:
+      restartPolicy: Always
+      serviceAccountName: blog-content-mirror
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mirror
+          image: ghcr.io/nacfson/blog-content-mirror@sha256:dad7eb9532397125d915f362a74ae6ea35099cc38d2754b1d215d66531429bbf
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 9090
+              protocol: TCP
+          env:
+            - name: GITREPOSITORY
+              value: "flux-system/nacfson-blog-content"
+            - name: ARTIFACT_URL_PREFIX
+              value: "http://source-controller.flux-system.svc.cluster.local./gitrepository/flux-system/nacfson-blog-content/"
+            - name: LISTEN_ADDR
+              value: ":9090"
+            - name: POLL_INTERVAL
+              value: "30s"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              cpu: 10m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3

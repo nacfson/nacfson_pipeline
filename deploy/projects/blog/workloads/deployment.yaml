@@ -58,7 +58,7 @@ spec:
               memory: "128Mi"
           env:
             - name: FLUX_ARTIFACT_URL
-              value: "http://source-controller.flux-system.svc.cluster.local:80/gitrepository/flux-system/nacfson-blog-content/latest.tar.gz"
+              value: "http://blog-content-mirror.flux-system.svc.cluster.local:9090/latest.tar.gz"
           volumeMounts:
             - name: blog-content
               mountPath: /var/run/blog-content
