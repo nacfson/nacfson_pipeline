@@ -22,7 +22,7 @@ spec:
       labels:
         app.kubernetes.io/name: pn-backend
         app.kubernetes.io/part-of: project-pn
-        app.kubernetes.io/version: "v0.0.0-340aa4d"
+        app.kubernetes.io/version: "v0.0.0-afc652a"
       annotations:
         logs.nacfson.cloud/backend: "v3/json"
         logs.nacfson.cloud/backend.data-paths: "/var/log/project-pn"
@@ -39,7 +39,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: backend
-          image: ghcr.io/nacfson/project-pn-backend@sha256:a0cc67be04fddb3f0dacb02ca026ff7100fd473b7bdac9ae73ebf832bfc22e35
+          image: ghcr.io/nacfson/project-pn-backend@sha256:ad8843f2ddc3849d3bee430bd1cbd0ce4f2ad4af1ead9f4f9eae99c8b66deaad
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
