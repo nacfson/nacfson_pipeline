@@ -2426,6 +2426,15 @@
         details: 'error-detector runs on OCI A1-2 (96M cap, ReadOnly=true, STATE_ENABLED=false, no GRAFANA_BASE_URL), consuming logs.proj.valid/quarantine with 10m bounded LRU deduplication and producing redacted alerts synchronously to alerts.errors (plus legacy VictoriaLogs mode on local-k3s/vps-k3s). GKE ops-relay relays ops.platform.* ([kafka]/[obs] isolated) and alerts.errors (#errors) to Discord via OpenBao vault-notify-proxy.'
       },
       {
+        cat: 'custom',
+        name: 'blog-content-mirror',
+        ver: 'Go 1.22 (0 external deps)',
+        license: 'First-Party (Pure Go Stdlib)',
+        role: 'Platform-Owned Stable URL for the Blog Content Artifact',
+        where: 'services/blog-content-mirror/cmd/blog-content-mirror/main.go',
+        details: 'Runs in flux-system as ServiceAccount blog-content-mirror (Role: get gitrepositories/nacfson-blog-content only). Every 30s it reads status.artifact {url, revision, digest} from the Kubernetes API, downloads the revision-named tarball from source-controller only when the digest changes (URL must start with ARTIFACT_URL_PREFIX, redirects refused, sha256 verified, 16 MiB cap), and serves it at GET /latest.tar.gz on :9090 with ETag = quoted digest, X-Artifact-Revision, and 304 on If-None-Match. proj-blog/blog-web polls this URL via FLUX_ARTIFACT_URL and holds no Kubernetes API token. Source-controller v1.9.5 names GitRepository artifacts <commit>.tar.gz and removes the deprecated latest.tar.gz symlink.'
+      },
+      {
         cat: 'oss',
         name: 'cURL (curlimages/curl)',
         ver: '8.10.1',
