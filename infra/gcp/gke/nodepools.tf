@@ -54,8 +54,8 @@ resource "google_container_node_pool" "pools" {
 
   upgrade_settings {
     strategy        = "SURGE"
-    max_surge       = 1
-    max_unavailable = 0
+    max_surge       = each.value.spot ? 1 : 0
+    max_unavailable = each.value.spot ? 0 : 1
   }
 
   depends_on = [google_project_iam_member.gke_nodes_default]
