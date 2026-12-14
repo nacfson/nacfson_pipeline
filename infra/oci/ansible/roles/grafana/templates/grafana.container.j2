@@ -3,6 +3,7 @@ Description=Private Grafana observability and blog analytics UI
 Wants=network-online.target
 After=network-online.target
 AssertPathExists={{ grafana_admin_password_file }}
+AssertFileNotEmpty={{ grafana_admin_password_file }}
 
 [Container]
 Image={{ grafana_image }}

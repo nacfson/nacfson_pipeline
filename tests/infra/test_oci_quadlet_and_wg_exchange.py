@@ -375,6 +375,7 @@ class OciQuadletTests(unittest.TestCase):
         graf_rendered = render_grafana_unit()
         graf_unit = dict(section_entries(graf_rendered, "Unit"))
         self.assertEqual(graf_unit.get("AssertPathExists"), "/etc/grafana/admin-password")
+        self.assertEqual(graf_unit.get("AssertFileNotEmpty"), "/etc/grafana/admin-password")
         graf_env, _ = parse_quadlet_env(container_entries(graf_rendered))
         self.assertEqual(graf_env["GF_SECURITY_ADMIN_PASSWORD__FILE"], "/run/secrets/admin_password")
         self.assertNotIn("GF_SECURITY_ADMIN_PASSWORD", graf_env)
@@ -579,6 +580,7 @@ class OciWireGuardAndSshExchangeTests(unittest.TestCase):
         self.assertIn("-ubuntu@sha256:", graf_defaults["grafana_image"])
 
         grafana_tasks_text = GRAFANA_TASKS.read_text(encoding="utf-8")
+        self.assertIn("(grafana_password_stat.stat.size | int) > 0", grafana_tasks_text)
         self.assertIn(".installed-version", grafana_tasks_text)
         self.assertIn("notify: Restart grafana", grafana_tasks_text)
         self.assertNotIn("creates: \"{{ grafana_plugins_dir }}/{{ grafana_duckdb_plugin_id }}/plugin.json\"", grafana_tasks_text)

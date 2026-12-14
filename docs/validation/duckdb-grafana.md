@@ -124,10 +124,10 @@ Permissions and configuration:
 
 Limits: the DuckDB datasource plugin exposes a SQL editor, not a visual query builder. "Web-level" means SQL typed in the browser, not the absence of SQL. Ad-hoc queries read the materialized DuckDB file, so they see the last successful refresh, not live Loki.
 
-This intent is documented and ready for operator deployment once approved: [`analytics/duckdb/mtls_forwarder.py`](../../analytics/duckdb/mtls_forwarder.py) and [`infra/oci/ansible/roles/grafana/`](../../infra/oci/ansible/roles/grafana/tasks/main.yml) are now implemented and verified offline (`site.yml` deploys `grafana` on `a1-1` alongside `loki`, `vector`, and `error_detector` on `a1-2`), though no live OCI Grafana instance or `Scratch` folder has been deployed yet.
+This intent is implemented and live on OCI `a1-1`: [`analytics/duckdb/mtls_forwarder.py`](../../analytics/duckdb/mtls_forwarder.py) and [`infra/oci/ansible/roles/grafana/`](../../infra/oci/ansible/roles/grafana/tasks/main.yml) are deployed alongside `loki`, `vector`, and `error_detector` on `a1-2`.
 
-## Remaining pre-production gates
+## Production verification status (2026-12-14)
 
-1. **Operator approval.** `DEPLOY REQUIRES NINUX'S EXPLICIT OK.`
-2. **A1-1 / OCI / WireGuard prerequisites.** Confirm `infra/oci/terraform/network.tf` (`10.200.0.11/32` -> TCP `3100`) is applied, seed `/etc/grafana/admin-password` (`0400`, `472:472`) on `a1-1`, and enroll operator WireGuard peer public keys via `scripts/ops/wg-sync.py operator enroll`.
-3. **Contract amendment.** Amend `nacfson_blog/docs/analytics-contract.md` in the `nacfson_blog` repository for the `256 MiB` retention cap.
+1. **OCI `a1-1` Grafana live.** Verified `GET http://10.200.0.11:3000/api/health` (`database: ok`, `version: 12.0.0`) and `admin` sign-in over the enrolled operator WireGuard tunnel (`10.201.1.1/32` -> `10.200.0.11:3000`).
+2. **Non-empty admin password enforced.** Seeded `/etc/grafana/admin-password` (`0400`, `472:472`) on `a1-1`, restarted `grafana.service`, and added both an Ansible `size > 0` assertion and systemd `AssertFileNotEmpty` guard so an empty file cannot silently fall back to Grafana defaults.
+3. **Remaining follow-up.** Amend `nacfson_blog/docs/analytics-contract.md` in the `nacfson_blog` repository for the `256 MiB` retention cap.
