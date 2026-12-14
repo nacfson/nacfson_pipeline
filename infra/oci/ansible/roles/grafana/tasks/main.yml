@@ -18,15 +18,16 @@
     path: "{{ grafana_admin_password_file }}"
   register: grafana_password_stat
 
-- name: Require host-local Grafana admin password file with 0400 mode owned by 472:472
+- name: Require non-empty host-local Grafana admin password file with 0400 mode owned by 472:472
   ansible.builtin.assert:
     that:
       - grafana_password_stat.stat.exists
       - grafana_password_stat.stat.isreg
+      - (grafana_password_stat.stat.size | int) > 0
       - (grafana_password_stat.stat.uid | int) == (grafana_uid | int)
       - (grafana_password_stat.stat.gid | int) == (grafana_uid | int)
       - grafana_password_stat.stat.mode == '0400'
-    fail_msg: "Seed {{ grafana_admin_password_file }} (0400, 472:472) on {{ inventory_hostname }} before running site.yml"
+    fail_msg: "Seed non-empty {{ grafana_admin_password_file }} (0400, 472:472) on {{ inventory_hostname }} before running site.yml"
 
 - name: Create Grafana config and plugin directories
   ansible.builtin.file:

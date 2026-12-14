@@ -368,7 +368,7 @@ If a key leaks, treat it as a compromise of all four Kafka VMs. The runner's OCI
 DEPLOY REQUIRES NINUX'S EXPLICIT OK. Before running `site.yml` to bring up `grafana.service` and `blog-analytics-refresh.timer` on `a1-1`:
 
 1. Confirm `infra/oci/terraform/network.tf` (`10.200.0.11/32` -> TCP `3100` on `oci_core_security_list.kafka`) has been applied via a reviewed `terraform plan` / `terraform apply`.
-2. Seed `/etc/grafana/admin-password` on `a1-1` (`sudo install -d -m 0755 /etc/grafana` if needed, write password to `/etc/grafana/admin-password`, `sudo chown 472:472 /etc/grafana/admin-password`, `sudo chmod 0400 /etc/grafana/admin-password`). `roles/grafana` fails loudly if that file or ownership/mode is missing.
+2. Seed a non-empty `/etc/grafana/admin-password` on `a1-1` (`sudo install -d -m 0755 /etc/grafana` if needed, write a random password to `/etc/grafana/admin-password`, `sudo chown 472:472 /etc/grafana/admin-password`, `sudo chmod 0400 /etc/grafana/admin-password`). `roles/grafana` and systemd (`AssertFileNotEmpty`) fail loudly if that file is missing, empty, or has wrong ownership/mode.
 3. Enroll at least one operator WireGuard public key in `infra/wireguard/peers.yaml` via `python3 scripts/ops/wg-sync.py operator enroll --name <device> ...` and merge before `site.yml` so `a1-1` `wg0` and `nftables` admit `10.201.1.0/28` to `10.200.0.11:3000` (while keeping `:9092`, `:9093`, and `:22` dropped).
 4. Note the separate `nacfson_blog/docs/analytics-contract.md` doc update (replacing the 30-day retention note with the `256 MiB` DuckDB storage cap described in `analytics/duckdb/README.md`).
 
