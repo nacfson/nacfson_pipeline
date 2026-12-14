@@ -18,5 +18,11 @@
   ],
   "kms": {"key_ring": "nacfson-vault", "crypto_key": "openbao-unseal", "gsa_account_id": "openbao-kms", "ksa": "vault/openbao"},
   "registry": {"repository_id": "nacfson-public", "cleanup_source": "deploy/gcp/gar-cleanup-policy.json"},
-  "ingress": {"address_name": "gke-ingress-ip"}
+  "ingress": {
+    "address_name": "gke-ingress-ip",
+    "label_key": "kubeip",
+    "label_value": "reserved",
+    "gsa_account_id": "kubeip-agent",
+    "ksa": "platform/kubeip"
+  }
 }
