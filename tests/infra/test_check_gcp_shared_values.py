@@ -18,6 +18,8 @@ SOURCES = [
     "deploy/gcp/cloudbuild.yaml",
     "deploy/gcp/gar-cleanup-policy.json",
     "deploy/platform/traefik/service.yaml",
+    "clusters/gke/kubeip/rbac.yaml",
+    "clusters/gke/kubeip/daemonset.yaml",
 ]
 
 
@@ -145,9 +147,25 @@ class CheckGcpSharedValuesTests(unittest.TestCase):
         self.edit("infra/gcp/gke/registry.tf", "local.shared.registry.cleanup_source", '"cleanup.json"')
         self.assert_fails(7)
 
-    def test_check_8_ingress_annotation(self):
-        self.edit("deploy/platform/traefik/service.yaml",
-                  "load-balancer-ip-addresses: gke-ingress-ip", "load-balancer-ip-addresses: other-ip")
+    def test_check_8_traefik_service_loadbalancer_rejected(self):
+        self.edit("deploy/platform/traefik/service.yaml", "type: ClusterIP", "type: LoadBalancer")
+        self.assert_fails(8)
+
+    def test_check_8_traefik_service_missing_force_annotation(self):
+        self.edit("deploy/platform/traefik/service.yaml", "    kustomize.toolkit.fluxcd.io/force: enabled\n", "")
+        self.assert_fails(8)
+
+    def test_check_8_kubeip_filter_mismatch(self):
+        self.edit("clusters/gke/kubeip/daemonset.yaml", "labels.kubeip=reserved", "labels.kubeip=other")
+        self.assert_fails(8)
+
+    def test_check_8_kubeip_gsa_mismatch(self):
+        self.edit("clusters/gke/kubeip/rbac.yaml", "kubeip-agent@nacfson-pipeline", "kubeip-other@nacfson-pipeline")
+        self.assert_fails(8)
+
+    def test_check_8_kubeip_non_gar_image_rejected(self):
+        self.edit("clusters/gke/kubeip/daemonset.yaml",
+                  "asia-northeast3-docker.pkg.dev/nacfson-pipeline/nacfson-public/", "docker.io/doitintl/")
         self.assert_fails(8)
 
     def test_check_9_literal_in_tf(self):

@@ -46,9 +46,11 @@ spec:
           ports:
             - name: web
               containerPort: 8000
+              hostPort: 80
               protocol: TCP
             - name: websecure
               containerPort: 8443
+              hostPort: 443
               protocol: TCP
             - name: ping
               containerPort: 8082

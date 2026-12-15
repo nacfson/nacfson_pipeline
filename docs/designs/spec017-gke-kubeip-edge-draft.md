@@ -8,7 +8,7 @@ Status: **Draft Lite (Decisions Locked)** — operator expanded Spec 017 to comb
 
 Spec 017 couples two GKE infrastructure simplifications to cut idle spend while keeping the 3 hosted tenant projects unchanged:
 
-1. **Eliminate the L4 Network Load Balancer (~`18.25 USD/mo` plus data-processing fees)**: replace `Service/platform/traefik` `type: LoadBalancer` by assigning the existing reserved static IP address `gke-ingress-ip` directly to the `ondemand-core` VM via `doitintl/kubeip-agent:2.4.0@sha256:d63ee27122d07a70830f43a631857203d801e6256c0dc5111e790ab0630a152b` and binding Traefik on `hostPort: 80/443` (`Service/platform/traefik` `type: ClusterIP`).
+1. **Eliminate the L4 Network Load Balancer (~`18.25 USD/mo` plus data-processing fees)**: replace `Service/platform/traefik` `type: LoadBalancer` by assigning the existing reserved static IP address `gke-ingress-ip` directly to the `ondemand-core` VM via GAR-mirrored `asia-northeast3-docker.pkg.dev/nacfson-pipeline/nacfson-public/kubeip-agent:2.4.0@sha256:d63ee27122d07a70830f43a631857203d801e6256c0dc5111e790ab0630a152b` and binding Traefik on `hostPort: 80/443` (`Service/platform/traefik` `type: ClusterIP`).
 
 2. **Consolidate to 1 On-Demand Node (~`11.6–14.3 USD/mo`)**: retire the `spot-controllers` pool (`1 x e2-small` Spot VM + `30 GB pd-balanced` boot disk + Spot external IPv4) by scheduling `flux-system` (`source-controller`, `kustomize-controller`) and `cert-manager` (`cert-manager`, `cert-manager-cainjector`, `cert-manager-webhook`) onto `ondemand-core` (`1 x e2-standard-2`) and dropping duplicate Spot-node DaemonSet pods (`fluent-bit`, `wg-slot-agent`).
 
@@ -60,7 +60,7 @@ Estimated gross GKE spend in `asia-northeast3` drops by approx. `29.9–32.6 USD
    - Zero static GCP service-account keys or Kubernetes `Secret` tokens ([CONSTITUTION.md](../../CONSTITUTION.md) Rule 6).
 
 2. **Verified `kubeip-agent:2.4.0` Runtime Contract**:
-   - Pin exact multi-arch manifest digest `doitintl/kubeip-agent:2.4.0@sha256:d63ee27122d07a70830f43a631857203d801e6256c0dc5111e790ab0630a152b` (`FROM scratch`, static binary `/kubeip-agent`, `USER 1001`, `runAsNonRoot: true`, `runAsUser: 1001`, `runAsGroup: 1001`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`).
+   - Mirror and pin exact multi-arch manifest digest `asia-northeast3-docker.pkg.dev/nacfson-pipeline/nacfson-public/kubeip-agent:2.4.0@sha256:d63ee27122d07a70830f43a631857203d801e6256c0dc5111e790ab0630a152b` (copied from upstream `doitintl/kubeip-agent:2.4.0` so nodes without Cloud NAT always pull cleanly over `private_ip_google_access = true`; `FROM scratch`, static binary `/kubeip-agent`, `USER 1001`, `runAsNonRoot: true`, `runAsUser: 1001`, `runAsGroup: 1001`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`).
 
    - Required configuration flags and environment variables:
      - `LEASE_NAMESPACE` from `fieldRef: metadata.namespace` (`platform`), overriding upstream's `"default"` default (`cmd/main.go:638`) which `manual-change-policy.yaml` blocks.
@@ -70,10 +70,12 @@ Estimated gross GKE spend in `asia-northeast3` drops by approx. `29.9–32.6 USD
      - `LABEL_ASSIGNED_ADDRESS: "false"` so Kubernetes `ClusterRole/kubeip-agent` needs `nodes: ["get"]` only (no cluster-wide `nodes: ["patch"]` privilege).
      - `WAIT_FOR_NODE_ADDRESS: "true"`, `RETRY_INTERVAL: "5s"`, `RETRY_ATTEMPTS: "120"`, `METRICS_ADDRESS: ":8080"` (`/healthz` liveness and `/readyz` readiness), `LOG_JSON: "true"`, and `terminationGracePeriodSeconds: 330`.
 
-3. **Scoped `NetworkPolicy` (`platform/kubeip-egress`)**:
+3. **Scoped `NetworkPolicy` (`platform/kubeip-egress` & `traefik` `podSelector` Hardening)**:
    - Selects only `podSelector: {matchLabels: {app.kubernetes.io/name: kubeip}}` in `platform` with `policyTypes: [Ingress, Egress]` and `ingress: []` (blocks pod ingress, including `:8080` metrics, from cluster/external traffic while allowing kubelet probes).
 
-   - Egress permits strictly: `kube-system` DNS (`k8s-app In [kube-dns, node-local-dns]` UDP/TCP `53`), `kube-apiserver` (RFC1918 `:443/:6443`), GKE Workload Identity metadata (`169.254.169.254/32:80,988`), and TCP `443` for GCP Compute/IAM APIs (either `0.0.0.0/0` minus RFC1918/CGNAT/metadata or `199.36.153.8/30:443` via Private Google Access `hostAliases`).
+   - Egress permits strictly: `kube-system` DNS (`k8s-app In [kube-dns, node-local-dns]` UDP/TCP `53`), `kube-apiserver` (RFC1918 `:443/:6443`), GKE Workload Identity metadata (`169.254.169.254/32:80,988`), and TCP `443` on `0.0.0.0/0` minus RFC1918/CGNAT/link-local (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16`) so `kubeip` reaches both GCP Compute/IAM APIs and GKE's public `kube-apiserver` endpoint while blocking all internal lateral egress.
+
+   - Existing `platform` ingress policies in `deploy/projects/{pn,health,blog}/boundary/network-policy.yaml` and `deploy/platform/vault/network-policy.yaml` (`openbao-ingress-policy`) narrow `namespaceSelector: {name: platform}` with `podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}` so `DaemonSet/platform/kubeip` receives zero ingress access to tenant pods or OpenBao.
 
 4. **Single-Termination Platform Edge TLS & Host-Port Confinement**:
    - Preserves [CONTRACT_TLS_INGRESS.md](../../contracts/CONTRACT_TLS_INGRESS.md) (`TLSStore/default` and HTTP-01 Let's Encrypt certificates managed by `cert-manager`).
@@ -169,7 +171,9 @@ No [CONSTITUTION.md](../../CONSTITUTION.md) amendment is needed: this design ret
 2. **PR 2 (Stage B — L4 Load Balancer Removal & `kubeip` Edge Cutover)**:
    - Keep `spot-controllers` running throughout Stage B to isolate ingress cutover risk. Add `clusters/gke/kubeip/` wired in `clusters/gke/layers.yaml` with `dependsOn: [governance, traefik]`, `deletionPolicy: WaitForTermination`, `wait: false`, and `healthChecks: [DaemonSet/platform/kubeip]`. Switch `deploy/platform/traefik/deployment.yaml` to `hostPort: 80/443`, update `deploy/platform/traefik/service.yaml` to `type: ClusterIP` with `kustomize.toolkit.fluxcd.io/force: enabled`, and set `wait: false` on `Kustomization/traefik` in `clusters/gke/layers.yaml`.
 
-   - Update all edge CI, contract, test, and handbook gates in PR 2: `scripts/ci/platform-preflight.py` (remove `gke_edge.is_allowed_edge_lb` LoadBalancer allow-rule so zero `LoadBalancer` Services are permitted on `gke`), `scripts/ci/gke_edge.py`, `scripts/ci/render-invariants.py`, `scripts/ci/check-gcp-shared-values.py`, `tests/preflight/test_platform_preflight.py` (`test_30a..30e`), `tests/preflight/test_render_invariants_gke_edge.py`, `tests/infra/test_check_gcp_shared_values.py` (`test_check_8_ingress_annotation` and `SOURCES`), [CONTRACT_ISOLATION_BUDGET.md](../../contracts/CONTRACT_ISOLATION_BUDGET.md) (§1.4), [docs/platform-architecture.html](../platform-architecture.html), and edge runbooks/docs.
+   - Update all edge CI, contract, test, and handbook gates in PR 2: `scripts/ci/platform-preflight.py` (remove `gke_edge.is_allowed_edge_lb` LoadBalancer allow-rule so zero `LoadBalancer` Services are permitted on `gke`), `scripts/ci/gke_edge.py`, `scripts/ci/render-invariants.py`, `scripts/ci/check-gcp-shared-values.py`, `tests/preflight/test_platform_preflight.py` (`test_30a..30e`), `tests/preflight/test_render_invariants_gke_edge.py`, `tests/infra/test_check_gcp_shared_values.py`, `deploy/projects/{pn,health,blog}/boundary/network-policy.yaml` & `deploy/platform/vault/network-policy.yaml` (`traefik` `podSelector` hardening), [CONTRACT_ISOLATION_BUDGET.md](../../contracts/CONTRACT_ISOLATION_BUDGET.md) (§1.4, §2), [docs/platform-architecture.html](../platform-architecture.html), and edge runbooks/docs.
+
+   - **Operator prerequisites before merging PR 2**: (a) apply Stage A Terraform in `infra/gcp/gke/`, and (b) mirror `doitintl/kubeip-agent:2.4.0@sha256:d63ee27122d07a70830f43a631857203d801e6256c0dc5111e790ab0630a152b` into `asia-northeast3-docker.pkg.dev/nacfson-pipeline/nacfson-public/kubeip-agent:2.4.0`.
 
    - After merge and Flux reconciliation (~`1–3 min` ingress transition while `gke-ingress-ip` moves from L4 NLB forwarding rule to `ondemand-core` VM NAT), verify: `gcloud compute forwarding-rules list --filter="region:asia-northeast3"` is empty, `gcloud compute addresses describe gke-ingress-ip --region asia-northeast3` reports `IN_USE` on `ondemand-core`, all 4 HTTPS hosts return Let's Encrypt TLS + valid HTTP status, and `./scripts/verify/smoke-auth-chain.sh --env gke` passes.
 

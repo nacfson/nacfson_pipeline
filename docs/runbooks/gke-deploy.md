@@ -90,7 +90,7 @@ terraform -chdir=infra/gcp/bootstrap apply bootstrap.tfplan
 Turns on the Google services the cluster needs and adds a **budget alert**. The budget is **not a
 spending limit**: Google emails you at $55, $99 and $110 of spending in a month, and charges keep going
 past $110. Charges go to the card on the billing account linked to the project, once a month. Expected
-cost is about **$96/month** (servers ~$70, load balancer ~$18, disks and traffic ~$8), starting at 4c.
+cost is about **$78/month** (servers ~$70, disks, static IP and traffic ~$8; no load balancer under Spec 017 Stage B), starting at 4c.
 Current spending: console → Billing → Reports.
 
 ```bash
@@ -160,6 +160,8 @@ Do **not** use `flux bootstrap github`. It would store a GitHub key inside the c
 flux get kustomizations
 kubectl -n vault exec openbao-0 -- env VAULT_ADDR=http://127.0.0.1:8200 bao status -format=json | grep -E '"initialized"|"type"'
 kubectl get svc -n platform traefik
+kubectl -n platform rollout status daemonset/kubeip --timeout=180s
+gcloud compute addresses describe gke-ingress-ip --region asia-northeast3 --format='value(status,users[0])'
 kubectl get pods -A | grep -E 'ImagePull|ErrImage'
 IP=$(terraform -chdir=infra/gcp/gke output -raw ingress_ip)
 curl -sk --resolve auth.nacfson.cloud:443:$IP https://auth.nacfson.cloud/ -o /dev/null -w '%{http_code}\n'
@@ -167,10 +169,10 @@ curl -sk --resolve auth.nacfson.cloud:443:$IP https://auth.nacfson.cloud/ -o /de
 
 ✅ **Check** (may take up to 30 minutes):
 
-- `Ready True` for governance, cert-manager, traefik, project-boundaries*, projects and observability.
+- `Ready True` for governance, cert-manager, traefik, kubeip, project-boundaries*, projects and observability.
   vault and the layers that depend on it (database, vault-proxies, identity, ingress, tls) wait until the restore: OpenBao is empty, so its readiness check fails (HTTP 501) until the restore fills and unseals it.
 - OpenBao shows `"type": "gcpckms"` and `"initialized": false`. It is empty and waiting for the restore.
-- the Traefik `EXTERNAL-IP` equals `$IP`
+- `Service/traefik` is `ClusterIP` and `gke-ingress-ip` reports `IN_USE` on `ondemand-core` (`DaemonSet/kubeip` `1/1` ready)
 - the `ImagePull` line prints nothing (every image was downloaded)
 - `curl` prints any HTTP code
 
@@ -257,7 +259,7 @@ Optional. It makes downloads faster (same region) and removes the dependency on 
 | `billing account permission denied` (4b) | Your account needs *Billing Account Costs Manager* on the billing account. |
 | `gke-gcloud-auth-plugin not found` (step 5) | Step 1. |
 | A pod shows `ImagePullBackOff` | `kubectl describe pod -n <namespace> <pod>` and read Events. Usually a wrong image name or digest in `deploy/`. |
-| Traefik `EXTERNAL-IP` stays `<pending>` | `kubectl describe svc -n platform traefik` and read Events. |
+| `kubeip` fails to assign `gke-ingress-ip` | `kubectl -n platform logs ds/kubeip` and verify Stage A Terraform + `kubeip-agent` GAR mirror image exist. |
 | OpenBao crash-loops with a KMS error | The OpenBao ServiceAccount annotation in `clusters/gke/layers.yaml` must equal `terraform -chdir=infra/gcp/gke output openbao_gsa_email`. |
 
 **Never commit** `*.tfstate`, `*.tfplan`, `.terraform/` or your billing account ID. They are already in `.gitignore`.

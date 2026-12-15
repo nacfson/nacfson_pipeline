@@ -1585,18 +1585,54 @@ def main():
 
         if args.environment == "gke" or pools is not None:
             for doc in candidate_docs:
-                if doc.get("kind") == "Service":
+                kind = doc.get("kind", "")
+                meta = doc.get("metadata") or {}
+                ns = meta.get("namespace", "") or (meta.get("labels") or {}).get("kustomize.toolkit.fluxcd.io/namespace", "")
+                name = meta.get("name", "")
+                if kind == "Service":
                     svc_type = (doc.get("spec") or {}).get("type", "ClusterIP")
-                    if svc_type == "LoadBalancer" and not gke_edge.is_allowed_edge_lb(doc):
-                        svc_ns = (doc.get("metadata") or {}).get("namespace", "")
-                        svc_name = (doc.get("metadata") or {}).get("name", "")
+                    if svc_type == "LoadBalancer":
                         violations.append({
                             "rule": 2,
-                            "object": f"{svc_ns}/Service/{svc_name}",
+                            "object": f"{ns}/Service/{name}",
                             "detail": (
-                                f"Service type LoadBalancer prohibited in {args.environment}: only platform/traefik with "
-                                f"loadBalancerClass {gke_edge.LB_CLASS}, externalTrafficPolicy Local and a non-empty "
-                                f"{gke_edge.LB_ADDRESS_ANNOTATION} annotation is allowed (single L4 edge contract)"
+                                f"Service type LoadBalancer prohibited in {args.environment}: "
+                                f"gke uses kubeip + platform/Deployment/traefik hostPort [80, 443] with ClusterIP Service"
+                            ),
+                        })
+                    elif svc_type == "NodePort":
+                        violations.append({
+                            "rule": 2,
+                            "object": f"{ns}/Service/{name}",
+                            "detail": f"Service type NodePort prohibited in {args.environment}",
+                        })
+                    elif gke_edge.is_edge_service(doc):
+                        for problem in gke_edge.edge_service_problems(doc):
+                            violations.append({
+                                "rule": 2,
+                                "object": f"{ns}/Service/{name}",
+                                "detail": f"Service platform/traefik {problem}",
+                            })
+                pod_spec, _ = get_pod_spec_and_meta(doc)
+                if pod_spec:
+                    host_ports = gke_edge.host_ports_of(pod_spec)
+                    if gke_edge.is_edge_deployment(doc):
+                        if host_ports != list(gke_edge.EDGE_HOST_PORTS):
+                            violations.append({
+                                "rule": 2,
+                                "object": f"{ns}/{kind}/{name}",
+                                "detail": (
+                                    f"Deployment platform/traefik hostPort must be "
+                                    f"{list(gke_edge.EDGE_HOST_PORTS)}, got {host_ports}"
+                                ),
+                            })
+                    elif host_ports:
+                        violations.append({
+                            "rule": 2,
+                            "object": f"{ns}/{kind}/{name}",
+                            "detail": (
+                                f"hostPort is admitted only on platform/Deployment/traefik in "
+                                f"{args.environment}, got {host_ports}"
                             ),
                         })
 

@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubeip
+  namespace: platform
+  labels:
+    app.kubernetes.io/name: kubeip
+    app.kubernetes.io/part-of: platform
+  annotations:
+    iam.gke.io/gcp-service-account: kubeip-agent@nacfson-pipeline.iam.gserviceaccount.com
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubeip-lease
+  namespace: platform
+  labels:
+    app.kubernetes.io/name: kubeip
+    app.kubernetes.io/part-of: platform
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["kubeip-lock"]
+    verbs: ["get", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubeip-lease
+  namespace: platform
+  labels:
+    app.kubernetes.io/name: kubeip
+    app.kubernetes.io/part-of: platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubeip-lease
+subjects:
+  - kind: ServiceAccount
+    name: kubeip
+    namespace: platform
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubeip-agent
+  labels:
+    app.kubernetes.io/name: kubeip
+    app.kubernetes.io/part-of: platform
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubeip-agent
+  labels:
+    app.kubernetes.io/name: kubeip
+    app.kubernetes.io/part-of: platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubeip-agent
+subjects:
+  - kind: ServiceAccount
+    name: kubeip
+    namespace: platform

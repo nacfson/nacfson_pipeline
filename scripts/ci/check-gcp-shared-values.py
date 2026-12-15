@@ -18,6 +18,8 @@ LAYERS = "clusters/gke/layers.yaml"
 SERVICE_ACCOUNTS = "deploy/platform/vault/service-accounts.yaml"
 CLOUDBUILD = "deploy/gcp/cloudbuild.yaml"
 TRAEFIK_SERVICE = "deploy/platform/traefik/service.yaml"
+KUBEIP_RBAC = "clusters/gke/kubeip/rbac.yaml"
+KUBEIP_DAEMONSET = "clusters/gke/kubeip/daemonset.yaml"
 REGISTRY_TF = "infra/gcp/gke/registry.tf"
 INFRA_DIR = "infra/gcp"
 
@@ -185,14 +187,57 @@ class Checker:
     def check_traefik(self, s) -> None:
         svc = next((d for d in self.yaml_docs(TRAEFIK_SERVICE) if gke_edge.is_edge_service(d)), None)
         if svc is None:
-            self.fail(8, "ingress.address_name", s["ingress"]["address_name"], "no Service traefik", TRAEFIK_SERVICE)
+            self.fail(8, "traefik.service", "ClusterIP with force annotation and no LB fields", "no Service traefik", TRAEFIK_SERVICE)
+        else:
+            problems = gke_edge.edge_service_problems(svc)
+            if problems:
+                self.fail(8, "traefik.service", "ClusterIP with force annotation and no LB fields", "; ".join(problems), TRAEFIK_SERVICE)
+
+        ksa = s["ingress"]["ksa"]
+        ksa_ns, _, ksa_name = ksa.partition("/")
+        want_gsa = f'{s["ingress"]["gsa_account_id"]}@{s["project_id"]}.iam.gserviceaccount.com'
+        sa = next(
+            (
+                d for d in self.yaml_docs(KUBEIP_RBAC)
+                if d.get("kind") == "ServiceAccount"
+                and (d.get("metadata") or {}).get("name") == ksa_name
+                and (d.get("metadata") or {}).get("namespace") == ksa_ns
+            ),
+            None,
+        )
+        if sa is None:
+            self.fail(8, "ingress.ksa", ksa, None, KUBEIP_RBAC)
+        else:
+            got_gsa = ((sa.get("metadata") or {}).get("annotations") or {}).get("iam.gke.io/gcp-service-account")
+            if got_gsa != want_gsa:
+                self.fail(8, "ingress.gsa_account_id", want_gsa, got_gsa, KUBEIP_RBAC)
+
+        ds = next(
+            (
+                d for d in self.yaml_docs(KUBEIP_DAEMONSET)
+                if d.get("kind") == "DaemonSet"
+                and (d.get("metadata") or {}).get("name") == gke_edge.KUBEIP_NAME
+                and (d.get("metadata") or {}).get("namespace") == ksa_ns
+            ),
+            None,
+        )
+        if ds is None:
+            self.fail(8, "ingress.daemonset", f"{ksa_ns}/{gke_edge.KUBEIP_NAME}", None, KUBEIP_DAEMONSET)
             return
-        got = ((svc.get("metadata") or {}).get("annotations") or {}).get(gke_edge.LB_ADDRESS_ANNOTATION)
-        if got != s["ingress"]["address_name"]:
-            self.fail(8, "ingress.address_name", s["ingress"]["address_name"], got, TRAEFIK_SERVICE)
-        got_class = (svc.get("spec") or {}).get("loadBalancerClass")
-        if got_class != gke_edge.LB_CLASS:
-            self.fail(8, "loadBalancerClass", gke_edge.LB_CLASS, got_class, TRAEFIK_SERVICE)
+        pod_spec = (((ds.get("spec") or {}).get("template") or {}).get("spec") or {})
+        got_sa = pod_spec.get("serviceAccountName")
+        if got_sa != ksa_name:
+            self.fail(8, "ingress.ksa", ksa_name, got_sa, KUBEIP_DAEMONSET)
+        containers = pod_spec.get("containers") or []
+        c = containers[0] if containers and isinstance(containers[0], dict) else {}
+        env_map = {e.get("name"): e.get("value") for e in (c.get("env") or []) if isinstance(e, dict)}
+        want_filter = f'labels.{s["ingress"]["label_key"]}={s["ingress"]["label_value"]}'
+        if env_map.get("FILTER") != want_filter:
+            self.fail(8, "ingress.filter", want_filter, env_map.get("FILTER"), KUBEIP_DAEMONSET)
+        gar_prefix = f'{s["region"]}-docker.pkg.dev/{s["project_id"]}/{s["registry"]["repository_id"]}/'
+        img = str(c.get("image") or "")
+        if not img.startswith(gar_prefix) or "@sha256:" not in img:
+            self.fail(8, "ingress.image", f"{gar_prefix}<name>@sha256:<digest>", img, KUBEIP_DAEMONSET)
 
     def check_literals(self, s) -> None:
         values = set(_string_leaves(s))

@@ -35,10 +35,23 @@ def load_yaml_docs(file_path):
 
 
 
+def _pod_spec_of(doc):
+    kind = doc.get("kind", "")
+    spec = doc.get("spec") or {}
+    if kind == "CronJob":
+        return (((spec.get("jobTemplate") or {}).get("spec") or {}).get("template") or {}).get("spec")
+    if kind in ("Deployment", "StatefulSet", "DaemonSet", "Job"):
+        return (spec.get("template") or {}).get("spec")
+    if kind == "Pod":
+        return spec
+    return None
+
+
 def check_gke_edge(rendered_docs):
     errors = []
     found_traefik_svc = False
     found_traefik_dep = False
+    found_kubeip_ds = False
     for doc in rendered_docs:
         kind = doc.get("kind", "")
         meta = doc.get("metadata") or {}
@@ -48,31 +61,40 @@ def check_gke_edge(rendered_docs):
             svc_type = (doc.get("spec") or {}).get("type", "ClusterIP")
             if svc_type == "NodePort":
                 errors.append(f"Invariant 10 violation: Service {ns}/{name} uses forbidden type: NodePort on gke")
+            if svc_type == "LoadBalancer":
+                errors.append(f"Invariant 10 violation: Service {ns}/{name} uses forbidden type: LoadBalancer on gke")
             if gke_edge.is_edge_service(doc):
                 found_traefik_svc = True
                 for problem in gke_edge.edge_service_problems(doc):
                     errors.append(f"Invariant 10 violation: Service platform/traefik {problem}")
-            elif svc_type == "LoadBalancer":
-                errors.append(
-                    f"Invariant 10 violation: Service {ns}/{name} is a LoadBalancer; only platform/traefik may be on gke"
-                )
-        elif kind == "Deployment" and ns == gke_edge.EDGE_NAMESPACE and name == gke_edge.EDGE_NAME:
+            continue
+        pod_spec = _pod_spec_of(doc)
+        if pod_spec is None:
+            continue
+        host_ports = gke_edge.host_ports_of(pod_spec)
+        if gke_edge.is_edge_deployment(doc):
             found_traefik_dep = True
-            pod_spec = (((doc.get("spec") or {}).get("template") or {}).get("spec") or {})
-            host_ports = sorted(
-                p.get("hostPort")
-                for c in (pod_spec.get("containers") or [])
-                for p in (c.get("ports") or [])
-                if isinstance(p, dict) and p.get("hostPort") is not None
-            )
-            if host_ports:
-                errors.append(f"Invariant 10 violation: Deployment platform/traefik must not declare hostPort, got {host_ports}")
+            if host_ports != list(gke_edge.EDGE_HOST_PORTS):
+                errors.append(
+                    f"Invariant 10 violation: Deployment platform/traefik hostPort must be "
+                    f"{list(gke_edge.EDGE_HOST_PORTS)}, got {host_ports}"
+                )
             if pod_spec.get("hostNetwork"):
                 errors.append("Invariant 10 violation: Deployment platform/traefik must not use hostNetwork")
+        else:
+            if host_ports:
+                errors.append(
+                    f"Invariant 10 violation: {kind} {ns}/{name} must not declare hostPort "
+                    f"(only platform/Deployment/traefik may), got {host_ports}"
+                )
+            if gke_edge.is_kubeip_daemonset(doc):
+                found_kubeip_ds = True
     if not found_traefik_svc:
         errors.append("Invariant 10 violation: Missing Service platform/traefik in gke render")
     if not found_traefik_dep:
         errors.append("Invariant 10 violation: Missing Deployment platform/traefik in gke render")
+    if not found_kubeip_ds:
+        errors.append("Invariant 10 violation: Missing DaemonSet platform/kubeip in gke render")
     return errors
 
 

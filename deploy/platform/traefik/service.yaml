@@ -7,11 +7,9 @@ metadata:
     app.kubernetes.io/name: traefik
     app.kubernetes.io/part-of: platform
   annotations:
-    networking.gke.io/load-balancer-ip-addresses: gke-ingress-ip
+    kustomize.toolkit.fluxcd.io/force: enabled
 spec:
-  type: LoadBalancer
-  loadBalancerClass: networking.gke.io/l4-regional-external
-  externalTrafficPolicy: Local
+  type: ClusterIP
   ports:
     - name: web
       port: 80

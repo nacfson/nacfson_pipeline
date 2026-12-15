@@ -16,6 +16,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               name: platform
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
       ports:
         - protocol: TCP
           port: 8080

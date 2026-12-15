@@ -1,0 +1,98 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kubeip
+  namespace: platform
+  labels:
+    app.kubernetes.io/name: kubeip
+    app.kubernetes.io/part-of: platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kubeip
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kubeip
+        app.kubernetes.io/part-of: platform
+    spec:
+      serviceAccountName: kubeip
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 330
+      nodeSelector:
+        cloud.google.com/gke-provisioning: "standard"
+      tolerations: []
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kubeip-agent
+          image: asia-northeast3-docker.pkg.dev/nacfson-pipeline/nacfson-public/kubeip-agent:2.4.0@sha256:d63ee27122d07a70830f43a631857203d801e6256c0dc5111e790ab0630a152b
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: metrics
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: LEASE_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: FILTER
+              value: "labels.kubeip=reserved"
+            - name: RELEASE_ON_EXIT
+              value: "true"
+            - name: RECONCILE_INTERVAL
+              value: "0s"
+            - name: LABEL_ASSIGNED_ADDRESS
+              value: "false"
+            - name: WAIT_FOR_NODE_ADDRESS
+              value: "true"
+            - name: RETRY_INTERVAL
+              value: "5s"
+            - name: RETRY_ATTEMPTS
+              value: "120"
+            - name: METRICS_ADDRESS
+              value: ":8080"
+            - name: LOG_JSON
+              value: "true"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi

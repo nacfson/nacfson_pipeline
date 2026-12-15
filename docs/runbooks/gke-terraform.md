@@ -230,9 +230,7 @@ kubectl -n flux-system rollout status deployment/source-controller --timeout=300
 kubectl -n flux-system rollout status deployment/kustomize-controller --timeout=300s
 ```
 
-From here Flux creates everything inside the cluster, including `Service/platform/traefik` of type
-`LoadBalancer`. GKE sees that Service and builds the web load balancer on the reserved address
-`gke-ingress-ip` (contract: [`spec015-gke-terraform-infra.md`](../designs/spec015-gke-terraform-infra.md)).
+From here Flux creates everything inside the cluster, including `Service/platform/traefik` (`ClusterIP`, binding `hostPort: 80/443` on `ondemand-core`) and `DaemonSet/platform/kubeip`, which assigns the reserved static address `gke-ingress-ip` to `ondemand-core` (see [`spec017-gke-kubeip-edge-draft.md`](../designs/spec017-gke-kubeip-edge-draft.md)).
 
 ### 3.2 Checkpoint "ready for restore"
 
@@ -241,6 +239,8 @@ flux get kustomizations
 kubectl -n vault exec openbao-0 -- env VAULT_ADDR=http://127.0.0.1:8200 bao status -format=json | grep -E '"initialized"|"type"'
 kubectl get pods -A -o wide | grep -E 'openbao-0|postgres-0|keycloak'
 kubectl get svc -n platform traefik
+kubectl -n platform rollout status daemonset/kubeip --timeout=180s
+gcloud compute addresses describe gke-ingress-ip --region asia-northeast3 --format='value(status,users[0])'
 IP=$(terraform -chdir=infra/gcp/gke output -raw ingress_ip)
 curl -sk --resolve auth.nacfson.cloud:443:$IP https://auth.nacfson.cloud/ -o /dev/null -w '%{http_code}\n'
 ```
@@ -251,17 +251,16 @@ curl -sk --resolve auth.nacfson.cloud:443:$IP https://auth.nacfson.cloud/ -o /de
 - OpenBao seal type `gcpckms` and `"initialized": false` (empty, waiting for the restore), not crash-looping
 - the database and identity layers are not applied yet: they depend on vault, so `postgres-0` and
   `keycloak` start only after the restore unseals OpenBao
-- `traefik` `EXTERNAL-IP` equals `ingress_ip`
-- `curl` prints an HTTP status code (any code). That proves internet → load balancer → Traefik before
+- `Service/traefik` is `ClusterIP` and `gke-ingress-ip` reports `IN_USE` on `ondemand-core`
+- `curl` prints an HTTP status code (any code). That proves internet → `gke-ingress-ip` (1:1 VM NAT) → Traefik (`hostPort: 80/443`) before
   DNS moves. Traefik answers with its default certificate until the restore brings up the tls layer.
 
 The restore (`scripts/ops/cutover-bundle.sh restore --target gke`, run from the control center) restores and
 migrates OpenBao first, then lets Flux start Postgres, loads the databases, and only then starts Keycloak
 ([Spec 012 cutover restore](../designs/spec012-gke-platform-migration.md)).
 
-**If `EXTERNAL-IP` is set but `curl` times out:** the web firewall rule is Terraform's, not GKE's. Check it with `gcloud compute firewall-rules describe nacfson-gke-allow-web` (TCP 80/443 to `ingress_ip`) and run `terraform -chdir=infra/gcp/gke plan` for drift.
-**If `EXTERNAL-IP` stays `<pending>`:** `kubectl describe svc -n platform traefik` shows the reason in
-Events. The usual one is an address name mismatch: the annotation must equal `ingress_address_name`.
+**If `gke-ingress-ip` is attached to `ondemand-core` but `curl` times out:** the web firewall rule is Terraform's, not GKE's. Check it with `gcloud compute firewall-rules describe nacfson-gke-allow-web` (TCP 80/443 to `gke-nodes` with no `destination_ranges`) and run `terraform -chdir=infra/gcp/gke plan` for drift.
+**If `DaemonSet/kubeip` stays `0/1 Ready`:** `kubectl -n platform logs ds/kubeip` shows the reason. Verify Stage A Terraform (`kubeip=reserved` label and `kubeip-agent` Workload Identity) ran and `kubeip-agent:2.4.0` is mirrored in `nacfson-public`.
 **If OpenBao crash-loops with a KMS permission error:** check that the ServiceAccount annotation in
 `clusters/gke/layers.yaml` equals `terraform output openbao_gsa_email`.
 
@@ -340,12 +339,13 @@ Use this to tear down a rehearsal. After DNS points at GKE, removal is an outage
    `deletion_protection = false` and delete the `lifecycle { prevent_destroy = true }` block.
    Merge, `git pull`, then `plan -out=unprotect.tfplan` (expect `1 to change`) and `apply unprotect.tfplan`.
 
-3. **Remove the web load balancer first,** so GKE deletes its forwarding rule, health check and health-check firewall rule:
+3. **Detach `gke-ingress-ip` from `ondemand-core` first (break-glass),** so `kubeip` completes `RELEASE_ON_EXIT` and returns the static external IP to `RESERVED` cleanly before destroying the node pool:
 
    ```bash
-   flux suspend kustomization --all
-   kubectl delete svc -n platform traefik
-   gcloud compute forwarding-rules list --filter="region:asia-northeast3"     # must become empty
+   flux suspend kustomization --all --as=break-glass:<operator-id> --as-group=platform:break-glass
+   kubectl --as=break-glass:<operator-id> --as-group=platform:break-glass -n platform delete ds kubeip --wait=true
+   kubectl -n platform wait --for=delete pod -l app.kubernetes.io/name=kubeip --timeout=330s
+   gcloud compute addresses describe gke-ingress-ip --region asia-northeast3 --format='value(status)'     # must print RESERVED
    ```
 
 4. **Destroy the compute and network resources** (only these addresses):
@@ -389,8 +389,7 @@ Use this to tear down a rehearsal. After DNS points at GKE, removal is an outage
 
 ## Cost
 
-Expected steady state: about $96/month (two nodes about $70, load balancer about $18, disks, address and
-traffic about $8). The budget alerts at $55, $99 and $110.
+Expected steady state: about $78/month (two nodes about $70, disks, static IP and traffic about $8; no load balancer under Spec 017 Stage B). The budget alerts at $55, $99 and $110.
 *To be recorded after one month of running (Spec 015 T045).*
 
 ## Offline check (no credentials, any machine)

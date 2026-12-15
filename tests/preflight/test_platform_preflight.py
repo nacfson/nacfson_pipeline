@@ -853,46 +853,159 @@ spec:
     app.kubernetes.io/name: traefik
 """
 
-    def _traefik_svc(self, name="traefik", policy="Local",
-                     class_line="  loadBalancerClass: networking.gke.io/l4-regional-external",
-                     annotations="    networking.gke.io/load-balancer-ip-addresses: gke-ingress-ip"):
-        return self.TRAEFIK_L4_SVC.format(name=name, policy=policy, class_line=class_line,
-                                          annotations=annotations or "    example.com/none: \"\"")
-
     @staticmethod
     def _lb_violations(data):
         return [v for v in data.get("violations", []) if "LoadBalancer" in v.get("detail", "")]
+
+    @staticmethod
+    def _nodeport_violations(data):
+        return [v for v in data.get("violations", []) if "NodePort" in v.get("detail", "")]
+
+    @staticmethod
+    def _hostport_violations(data):
+        return [v for v in data.get("violations", []) if "hostPort" in v.get("detail", "")]
 
     def _gke_cap(self):
         with open(os.path.join(BASE_DIR, "clusters", "gke", "capacity.yaml"), encoding="utf-8") as fh:
             return fh.read()
 
-    def test_30a_traefik_l4_loadbalancer_allowed_on_gke(self):
-        _, data = self._run_with_custom_capacity(self._traefik_svc(), self._gke_cap())
-        self.assertEqual(self._lb_violations(data), [], data)
+    @staticmethod
+    def _traefik_dep(ports_yaml):
+        return f"""
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traefik
+  namespace: platform
+spec:
+  replicas: 1
+  template:
+    spec:
+      nodeSelector:
+        cloud.google.com/gke-provisioning: "standard"
+      containers:
+        - name: traefik
+          image: traefik:v3.3.4
+          ports:
+{ports_yaml}
+          resources:
+            requests:
+              cpu: 30m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 96Mi
+"""
 
-    def test_30b_second_platform_loadbalancer_rejected(self):
-        both = self._traefik_svc() + "---" + self._traefik_svc(name="traefik-extra")
-        rc, data = self._run_with_custom_capacity(both, self._gke_cap())
+    def test_30a_traefik_loadbalancer_rejected_on_gke(self):
+        svc = self.TRAEFIK_L4_SVC.format(
+            name="traefik",
+            policy="Local",
+            class_line="  loadBalancerClass: networking.gke.io/l4-regional-external",
+            annotations="    networking.gke.io/load-balancer-ip-addresses: gke-ingress-ip",
+        )
+        rc, data = self._run_with_custom_capacity(svc, self._gke_cap())
         self.assertEqual(rc, 1)
-        self.assertEqual([v["object"] for v in self._lb_violations(data)], ["platform/Service/traefik-extra"])
+        self.assertEqual([v["object"] for v in self._lb_violations(data)], ["platform/Service/traefik"])
 
-    def test_30c_traefik_wrong_or_missing_class_rejected(self):
-        for class_line in ("", "  loadBalancerClass: networking.gke.io/l4-regional-internal"):
-            with self.subTest(class_line=class_line):
-                rc, data = self._run_with_custom_capacity(self._traefik_svc(class_line=class_line), self._gke_cap())
+    def test_30b_nodeport_rejected_on_gke(self):
+        np_svc = """
+apiVersion: v1
+kind: Service
+metadata:
+  name: metrics-np
+  namespace: platform
+spec:
+  type: NodePort
+  ports:
+    - port: 8080
+      targetPort: 8080
+"""
+        rc, data = self._run_with_custom_capacity(np_svc, self._gke_cap())
+        self.assertEqual(rc, 1)
+        self.assertEqual([v["object"] for v in self._nodeport_violations(data)], ["platform/Service/metrics-np"])
+
+    def test_30c_traefik_hostport_allowed_on_gke(self):
+        dep = self._traefik_dep(
+            "            - {name: web, containerPort: 8000, hostPort: 80}\n"
+            "            - {name: websecure, containerPort: 8443, hostPort: 443}"
+        )
+        rc, data = self._run_with_custom_capacity(dep, self._gke_cap())
+        self.assertEqual(rc, 0, data)
+        self.assertEqual(self._hostport_violations(data), [], data)
+
+    def test_30d_traefik_wrong_or_missing_hostport_rejected_on_gke(self):
+        for ports_yaml in (
+            "            - {name: web, containerPort: 8000, hostPort: 80}\n"
+            "            - {name: websecure, containerPort: 8443, hostPort: 8080}",
+            "            - {name: web, containerPort: 8000}\n"
+            "            - {name: websecure, containerPort: 8443}",
+        ):
+            with self.subTest(ports_yaml=ports_yaml):
+                rc, data = self._run_with_custom_capacity(self._traefik_dep(ports_yaml), self._gke_cap())
                 self.assertEqual(rc, 1)
-                self.assertTrue(self._lb_violations(data), data)
+                self.assertTrue(self._hostport_violations(data), data)
 
-    def test_30d_traefik_cluster_traffic_policy_rejected(self):
-        rc, data = self._run_with_custom_capacity(self._traefik_svc(policy="Cluster"), self._gke_cap())
+    def test_30e_non_traefik_hostport_rejected_on_gke(self):
+        kubeip_hp = """
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kubeip
+  namespace: platform
+spec:
+  template:
+    spec:
+      nodeSelector:
+        cloud.google.com/gke-provisioning: "standard"
+      containers:
+        - name: kubeip-agent
+          image: asia-northeast3-docker.pkg.dev/nacfson-pipeline/nacfson-public/kubeip-agent:2.4.0@sha256:d63ee27122d07a70830f43a631857203d801e6256c0dc5111e790ab0630a152b
+          ports:
+            - {name: metrics, containerPort: 8080, hostPort: 8080}
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+"""
+        rc, data = self._run_with_custom_capacity(kubeip_hp, self._gke_cap())
         self.assertEqual(rc, 1)
-        self.assertTrue(self._lb_violations(data), data)
+        self.assertEqual([v["object"] for v in self._hostport_violations(data)], ["platform/DaemonSet/kubeip"])
 
-    def test_30e_traefik_without_address_annotation_rejected(self):
-        rc, data = self._run_with_custom_capacity(self._traefik_svc(annotations=None), self._gke_cap())
-        self.assertEqual(rc, 1)
-        self.assertTrue(self._lb_violations(data), data)
+    def test_30f_traefik_clusterip_edge_contract_enforced_on_gke(self):
+        bad_svc = """
+apiVersion: v1
+kind: Service
+metadata:
+  name: traefik
+  namespace: platform
+spec:
+  type: ClusterIP
+  ports:
+    - {name: web, port: 80, targetPort: 8000, protocol: TCP}
+"""
+        rc_bad, data_bad = self._run_with_custom_capacity(bad_svc, self._gke_cap())
+        self.assertEqual(rc_bad, 1)
+        self.assertTrue(any("platform/Service/traefik" == v.get("object") for v in data_bad.get("violations", [])), data_bad)
+
+        good_svc = """
+apiVersion: v1
+kind: Service
+metadata:
+  name: traefik
+  namespace: platform
+  annotations:
+    kustomize.toolkit.fluxcd.io/force: enabled
+spec:
+  type: ClusterIP
+  ports:
+    - {name: web, port: 80, targetPort: 8000, protocol: TCP}
+"""
+        rc_good, data_good = self._run_with_custom_capacity(good_svc, self._gke_cap())
+        self.assertEqual(rc_good, 0, data_good)
 
     def test_31_gar_digest_accepted_and_mutable_project_tag_rejected(self):
         with open(os.path.join(BASE_DIR, "clusters", "gke", "capacity.yaml"), encoding="utf-8") as fh:

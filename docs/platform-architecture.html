@@ -65,7 +65,7 @@
             <span class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Specs 001–015</span>
             <span class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">Hook-Synced</span>
           </div>
-          <p class="text-xs text-slate-400 mt-0.5">Interactive topology across Zonal GKE Design 1 (<code class="text-cyan-300">clusters/gke/</code> in <code class="text-cyan-300">nacfson-pipeline</code> / <code class="text-cyan-300">asia-northeast3-a</code>: <code class="text-cyan-300">1 × e2-standard-2</code> On-Demand + <code class="text-cyan-300">1 × e2-small</code> Spot, Traefik <code class="text-cyan-300">v3.3.4</code> behind a single GKE L4 pass-through LoadBalancer on <code class="text-cyan-300">gke-ingress-ip</code>, Spec 015) and lockstep <code class="text-cyan-300">local-k3s</code>, portable <code class="text-cyan-300">networking.k8s.io/v1</code> NetworkPolicy simulator, Gateway allow-vs-block auth tester, 8 lifecycle flows, Flux 15-layer DAG, 1/n budget &amp; junior mental models. Log envelope v3 (OpenTelemetry JSON lines in <code class="text-cyan-300">contracts/CONTRACT_LOG_SCHEMA.md</code>) is tailed from <code class="text-cyan-300">proj-*</code> by Fluent Bit (<code class="text-cyan-300">fluent/fluent-bit:4.2.8</code>) with per-node crash-resilient state on <code class="text-cyan-300">/var/lib/fluent-bit-state</code> (<code class="text-cyan-300">256M</code> cap, Amendment 2.3.0), shipping to VictoriaLogs (<code class="text-cyan-300">v1.53.0</code>) on <code class="text-cyan-300">local-k3s</code> and OCI Kafka (<code class="text-cyan-300">10.200.0.11..13:9092</code>) → <code class="text-cyan-300">A1-2</code> Vector + Loki mTLS (<code class="text-cyan-300">0.0.0.0:3100</code>, restricted to loopback + <code class="text-cyan-300">A1-1</code>) + <code class="text-cyan-300">error-detector</code> → <code class="text-cyan-300">alerts.errors</code> → GKE <code class="text-cyan-300">ops-relay</code>, plus private <code class="text-cyan-300">A1-1</code> Grafana + DuckDB blog analytics (<code class="text-cyan-300">10.200.0.11:3000</code> over operator WireGuard) and single-version <code class="text-cyan-300">Constitution v4.0.0</code> (&lt;50 lines, delegating architecture definitions to <code class="text-cyan-300">docs/designs/</code> &amp; <code class="text-cyan-300">contracts/</code> and authorizing Keycloak-authenticated private LAN / WireGuard operator web dashboards).</p>
+          <p class="text-xs text-slate-400 mt-0.5">Interactive topology across Zonal GKE Design 1 (<code class="text-cyan-300">clusters/gke/</code> in <code class="text-cyan-300">nacfson-pipeline</code> / <code class="text-cyan-300">asia-northeast3-a</code>: <code class="text-cyan-300">1 × e2-standard-2</code> On-Demand + <code class="text-cyan-300">1 × e2-small</code> Spot, Traefik <code class="text-cyan-300">v3.3.4</code> with <code class="text-cyan-300">hostPort: 80/443</code> + <code class="text-cyan-300">ClusterIP</code> Service and <code class="text-cyan-300">kubeip</code> assigning <code class="text-cyan-300">gke-ingress-ip</code> directly to <code class="text-cyan-300">ondemand-core</code>, Spec 017 Stage B) and lockstep <code class="text-cyan-300">local-k3s</code>, portable <code class="text-cyan-300">networking.k8s.io/v1</code> NetworkPolicy simulator, Gateway allow-vs-block auth tester, 8 lifecycle flows, Flux 15-layer DAG, 1/n budget &amp; junior mental models. Log envelope v3 (OpenTelemetry JSON lines in <code class="text-cyan-300">contracts/CONTRACT_LOG_SCHEMA.md</code>) is tailed from <code class="text-cyan-300">proj-*</code> by Fluent Bit (<code class="text-cyan-300">fluent/fluent-bit:4.2.8</code>) with per-node crash-resilient state on <code class="text-cyan-300">/var/lib/fluent-bit-state</code> (<code class="text-cyan-300">256M</code> cap, Amendment 2.3.0), shipping to VictoriaLogs (<code class="text-cyan-300">v1.53.0</code>) on <code class="text-cyan-300">local-k3s</code> and OCI Kafka (<code class="text-cyan-300">10.200.0.11..13:9092</code>) → <code class="text-cyan-300">A1-2</code> Vector + Loki mTLS (<code class="text-cyan-300">0.0.0.0:3100</code>, restricted to loopback + <code class="text-cyan-300">A1-1</code>) + <code class="text-cyan-300">error-detector</code> → <code class="text-cyan-300">alerts.errors</code> → GKE <code class="text-cyan-300">ops-relay</code>, plus private <code class="text-cyan-300">A1-1</code> Grafana + DuckDB blog analytics (<code class="text-cyan-300">10.200.0.11:3000</code> over operator WireGuard) and single-version <code class="text-cyan-300">Constitution v4.0.0</code> (&lt;50 lines, delegating architecture definitions to <code class="text-cyan-300">docs/designs/</code> &amp; <code class="text-cyan-300">contracts/</code> and authorizing Keycloak-authenticated private LAN / WireGuard operator web dashboards).</p>
         </div>
       </div>
 
@@ -286,7 +286,7 @@
               <rect class="main-rect" width="225" height="62" rx="10" fill="#0c192c" stroke="#38bdf8" stroke-width="2" />
               <text x="14" y="23" font-size="14">🚦</text>
               <text x="36" y="23" fill="#f8fafc" font-size="11.5" font-weight="700">Traefik v3.3.4 (:80/:443)</text>
-              <text x="14" y="40" fill="#7dd3fc" font-size="9.5" font-family="'JetBrains Mono'">GKE L4 LB → Traefik :443</text>
+              <text x="14" y="40" fill="#7dd3fc" font-size="9.5" font-family="'JetBrains Mono'">kubeip NAT → hostPort :80/:443</text>
               <text x="14" y="53" fill="#94a3b8" font-size="9" font-family="'JetBrains Mono'">TLS at Traefik · SNI · Strip Headers</text>
             </g>
 
@@ -742,7 +742,7 @@
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <!-- SVG DAG Diagram -->
         <div class="lg:col-span-7 bg-slate-900/40 border border-slate-800 rounded-2xl p-4 overflow-x-auto">
-          <svg viewBox="0 0 720 500" class="w-full h-auto min-w-[560px] select-none" xmlns="http://www.w3.org/2000/svg">
+          <svg viewBox="0 0 740 545" class="w-full h-auto min-w-[560px] select-none" xmlns="http://www.w3.org/2000/svg">
             <defs>
               <marker id="dag-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
@@ -853,7 +853,15 @@
             <g class="node-box" onclick="selectDagLayer('traefik')" transform="translate(570, 342)">
               <rect class="main-rect" width="135" height="54" rx="10" fill="#0c192c" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="4 2" />
               <text x="67" y="22" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="700">4b. traefik (GKE)</text>
-              <text x="67" y="39" text-anchor="middle" fill="#7dd3fc" font-size="8.5" font-family="'JetBrains Mono'">L4 LB 80/443</text>
+              <text x="67" y="39" text-anchor="middle" fill="#7dd3fc" font-size="8.5" font-family="'JetBrains Mono'">hostPort 80/443</text>
+            </g>
+
+            <!-- Layer 4c: kubeip (GKE) -->
+            <path d="M 705 369 L 724 369 L 724 515 L 705 515" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="4 2" fill="none" marker-end="url(#dag-arrow)" />
+            <g class="node-box" onclick="selectDagLayer('kubeip')" transform="translate(530, 494)">
+              <rect class="main-rect" width="175" height="42" rx="10" fill="#0c192c" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="4 2" />
+              <text x="87" y="18" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="700">4c. kubeip (GKE)</text>
+              <text x="87" y="33" text-anchor="middle" fill="#7dd3fc" font-size="8.5" font-family="'JetBrains Mono'">gke-ingress-ip NAT</text>
             </g>
 
             <!-- Layer 5: ingress -->
@@ -1034,18 +1042,18 @@
               <span id="calc-alloc" class="text-white">2870m CPU · 7158 MiB</span>
             </div>
             <div class="flex justify-between text-slate-400">
-              <span>Platform Reservation (sysReserved + Traefik/CNI + Flux + Vault + PG + KC + GW + Cert + Obs):</span>
-              <span id="calc-plat" class="text-amber-300">1925m CPU · 4872 MiB</span>
+              <span>Platform Reservation (sysReserved + Traefik/kubeip/CNI + Flux + Vault + PG + KC + GW + Cert + Obs):</span>
+              <span id="calc-plat" class="text-amber-300">1950m CPU · 4936 MiB</span>
             </div>
             <div class="flex justify-between text-slate-300 border-t border-slate-800 pt-2">
               <span>Available Application Pool:</span>
-              <span id="calc-pool" class="text-cyan-300 font-bold">945m CPU · 2286 MiB</span>
+              <span id="calc-pool" class="text-cyan-300 font-bold">920m CPU · 2222 MiB</span>
             </div>
             <div class="flex justify-between text-slate-200">
               <span>Per-Project 1/n Slice (<code class="text-cyan-300">Pool / n</code>):</span>
-              <span id="calc-slice" class="text-emerald-300 font-bold">315m CPU · 762 MiB</span>
+              <span id="calc-slice" class="text-emerald-300 font-bold">306m CPU · 740 MiB</span>
             </div>
-            <p class="text-[11px] text-amber-300/90 border-t border-slate-800 pt-2">ℹ Spec 012 GKE Design 1 (1 × e2-standard-2 On-Demand + 1 × e2-small Spot): platform reservation is 1925m / 4872 MiB (GKE system pods measured 2026-11-15, oci-link slot agent and key Job since 2026-11-21, ops-relay 10m / 64 MiB since 2026-11-25, Spec 014 deletion of GKE error-detector reclaiming 25m / 64 MiB, and flux-system/blog-content-mirror 10m / 64 MiB since 2026-12-11), yielding a 315m / 762 MiB slice at n=3 (proj-pn peak 250m / 384 MiB, quota 416Mi) with >= 50m / 192 MiB backup headroom on ondemand-core. On local-k3s / vps-k3s, retiring vault-registry-proxy (-25m / -64Mi) lowered platform reservation from 1395m / 5920 MiB to 1370m / 5856 MiB, and blog-content-mirror (+10m / +64Mi) brings it to 1380m / 5920 MiB.</p>
+            <p class="text-[11px] text-amber-300/90 border-t border-slate-800 pt-2">ℹ Spec 017 Stage B (2-node GKE Design 1: 1 × e2-standard-2 On-Demand + 1 × e2-small Spot + DaemonSet/platform/kubeip 25m / 32Mi req / 64Mi lim): platform reservation is 1950m / 4936 MiB, yielding a 306m / 740 MiB slice at n=3 (proj-pn peak 250m / 384 MiB, quota 416Mi) with &gt;= 50m / 192 MiB backup headroom on ondemand-core. On local-k3s / vps-k3s, retiring vault-registry-proxy (-25m / -64Mi) lowered platform reservation from 1395m / 5920 MiB to 1370m / 5856 MiB, and blog-content-mirror (+10m / +64Mi) brings it to 1380m / 5920 MiB.</p>
           </div>
 
           <!-- Preflight Gate Verdict -->
@@ -1159,7 +1167,7 @@
                 <span class="font-mono text-xs font-bold text-teal-300">Spec 015 — GKE Infrastructure as Code (Terraform) · Implemented</span>
                 <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">docs/designs/spec015-gke-terraform-infra.md</span>
               </div>
-              <p class="text-xs text-slate-400 mt-1">Replaces the one-off creation commands in Spec 012 Gate 4 step 2 with reviewed Terraform definitions under <code class="text-teal-300">infra/gcp/</code>. They create the zonal cluster, the <code class="text-teal-300">ondemand-core</code> and <code class="text-teal-300">spot-controllers</code> pools (Spot taint matching <code class="text-teal-300">clusters/gke/capacity.yaml</code>), the static ingress IPv4 held by a regional pass-through (L4) GCP load balancer that forwards TCP 80/443 to Traefik on <code class="text-teal-300">ondemand-core</code> (TLS still terminates at Traefik; this reverses Spec 012's zero-LoadBalancer design for GKE, about $18/mo) and the Terraform-owned web firewall rule (GKE's own load balancer rule is turned off), the <code class="text-teal-300">nacfson-vault/openbao-unseal</code> KMS key with the <code class="text-teal-300">openbao-kms</code> Workload Identity binding for <code class="text-teal-300">vault/openbao</code>, and the public <code class="text-teal-300">nacfson-public</code> registry. State is kept in a private GCS bucket, and the operator runs apply from Cloud Shell or their own PC (<code class="text-teal-300">docs/runbooks/gke-deploy.md</code>). The project step turns on 9 Google APIs, including Cloud Resource Manager, which a new project needs enabled once by hand because Terraform reads the project number while planning. CI only validates, with no cloud credentials. Terraform stops at an empty cluster, and FluxCD owns everything inside it (Principle I). A "ready for restore" checkpoint then hands over to the Spec 012 bundle restore, which runs from the control center. An offline check fails the build if names shared with <code class="text-teal-300">clusters/gke/</code> drift. Later Terraform changes are applied by hand; automating apply (a GitHub Actions pipeline or Flux&#39;s Tofu Controller) is deferred (research R14, Clarification <code class="text-teal-300">2.4.1</code>). No cloud resources are created until Spec 012 Gates 1–3 pass. (Specs 013 and 014 implement the OCI Kafka cluster and A1-1/A1-2 observability pipeline.) Stage A zero-downtime prep (Spec 017 draft) labels <code class="text-teal-300">gke-ingress-ip</code> with <code class="text-teal-300">kubeip=reserved</code>, removes <code class="text-teal-300">destination_ranges</code> from <code class="text-teal-300">nacfson-gke-allow-web</code> (ready for 1:1 VM NAT while still serving the L4 NLB until Stage B), provisions the keyless Workload Identity GSA <code class="text-teal-300">kubeip-agent</code> plus custom IAM role <code class="text-teal-300">kubeipAgent</code> for <code class="text-teal-300">platform/kubeip</code>, and sets <code class="text-teal-300">ondemand-core</code> <code class="text-teal-300">upgrade_settings</code> to <code class="text-teal-300">max_surge=0, max_unavailable=1</code> in-place (preserving <code class="text-teal-300">spot-controllers</code> at <code class="text-teal-300">1/0</code> and <code class="text-teal-300">30 GB pd-balanced</code> disks).</p>
+              <p class="text-xs text-slate-400 mt-1">Replaces the one-off creation commands in Spec 012 Gate 4 step 2 with reviewed Terraform definitions under <code class="text-teal-300">infra/gcp/</code>. They create the zonal cluster, the <code class="text-teal-300">ondemand-core</code> and <code class="text-teal-300">spot-controllers</code> pools (Spot taint matching <code class="text-teal-300">clusters/gke/capacity.yaml</code>), the static ingress IPv4 <code class="text-teal-300">gke-ingress-ip</code> and Terraform-owned web firewall rule (<code class="text-teal-300">nacfson-gke-allow-web</code>, targeting <code class="text-teal-300">gke-nodes</code> on TCP 80/443 with no <code class="text-teal-300">destination_ranges</code> for 1:1 VM NAT; Stage A labeled <code class="text-teal-300">kubeip=reserved</code> and Stage B replaces the L4 NLB with <code class="text-teal-300">DaemonSet/platform/kubeip</code> + Traefik <code class="text-teal-300">hostPort: 80/443</code> + <code class="text-teal-300">ClusterIP</code>), the <code class="text-teal-300">nacfson-vault/openbao-unseal</code> KMS key with <code class="text-teal-300">openbao-kms</code> Workload Identity, and the public <code class="text-teal-300">nacfson-public</code> GAR repository. State is kept in a private GCS bucket, and the operator runs apply from Cloud Shell or their own PC (<code class="text-teal-300">docs/runbooks/gke-deploy.md</code>). The project step turns on 9 Google APIs, including Cloud Resource Manager, and CI runs offline validation only with zero cloud credentials. Terraform stops at an empty cluster while FluxCD owns all in-cluster state (Principle I).</p>
             </div>
           </div>
         </div>
@@ -1292,13 +1300,13 @@
         path: 'deploy/gcp/cloudbuild.yaml'
       },
       'traefik': {
-        badge: 'Edge Ingress Controller (Spec 008 & 012)',
-        title: 'Traefik v3.3.4 (GKE L4 LoadBalancer :80/:443 | K3s Bundled)',
+        badge: 'Edge Ingress Controller (Spec 008, 012 & 017)',
+        title: 'Traefik v3.3.4 (GKE hostPort :80/:443 + kubeip | K3s Bundled)',
         ns: 'platform (GKE) / kube-system (K3s)',
         image: 'traefik:v3.3.4 (non-root UID 65532)',
-        oss: 'Traefik Proxy (MIT License)',
-        res: 'GKE: 30m/64Mi req -> 200m/96Mi lim (ondemand-core)',
-        desc: 'Single cluster entry point. On GKE, Service platform/traefik is the only LoadBalancer: a GKE regional L4 pass-through load balancer on the reserved address gke-ingress-ip (externalTrafficPolicy Local, about $18/month). Traefik runs on ondemand-core without hostPort. Terminates TLS via TLSStore platform/default and strips forged headers.',
+        oss: 'Traefik Proxy (MIT License) + kubeip-agent 2.4.0 (GAR)',
+        res: 'GKE: 30m/64Mi -> 200m/96Mi (traefik) + 25m/32Mi -> 100m/64Mi (kubeip)',
+        desc: 'Single cluster entry point. On GKE Stage B, DaemonSet/platform/kubeip attaches the reserved address gke-ingress-ip directly to ondemand-core via 1:1 VM NAT (no L4 LoadBalancer), while Service/platform/traefik stays ClusterIP (force: enabled) and Deployment/platform/traefik binds hostPort 80/443 with TLSStore platform/default.',
         bullets: [
           '➔ Port 80 (:8000 containerPort) redirects HTTP to HTTPS except ACME HTTP-01 solver paths.',
           '➔ Blocks /admin, /realms/master, and port 9000 on Keycloak by omission (returns 404).',
@@ -1788,7 +1796,7 @@
           to: 'K3s Service | GKE Zonal Standard (asia-northeast3-a)',
           proto: '--flannel-backend=none (K3s) | --enable-dataplane-v2 --logging=NONE --monitoring=NONE (GKE)',
           desc: 'Local dev installs K3s v1.35.9+k3s1 with Flannel/kube-router disabled so Cilium owns CNI. Production GKE runs 1 × e2-standard-2 On-Demand (ondemand-core) + 1 × e2-small Spot (spot-controllers) in nacfson-pipeline with Dataplane V2 and Workload Identity.',
-          code: `# GKE Design 1 (Spec 012) + Spec 015 edge: zero control-plane fee, one L4 LoadBalancer\nondemand-core:    1 × e2-standard-2 (1930m / 5800Mi allocatable, runs Traefik behind the L4 LB)\nspot-controllers: 1 × e2-small  (940m / 1358Mi allocatable, tainted gke-spot)`,
+          code: `# GKE Design 1 (Stage B kubeip edge): zero control-plane fee, zero L4 LoadBalancer\nondemand-core:    1 × e2-standard-2 (1930m / 5800Mi allocatable, runs Traefik hostPort :80/:443 + kubeip)\nspot-controllers: 1 × e2-small  (940m / 1358Mi allocatable, tainted gke-spot)`,
           guard: 'Both local-k3s and gke enforce identical standard networking.k8s.io/v1 NetworkPolicy manifests.'
         },
         {
@@ -1819,7 +1827,7 @@
           from: 'Developer / PR',
           to: 'GitHub Actions (gitops.yaml)',
           proto: 'scripts/ci/render-validate.sh {local-k3s,gke,vps-k3s} & scripts/ci/render-invariants.py',
-          desc: 'Every pull request renders the Kustomize layers across local-k3s, gke, and vps-k3s, validates schemas with kubeconform, and enforces structural invariants (postBuild restricted to ingress AUTH_HOST, no NodePort, exactly one LoadBalancer = platform/traefik L4 pass-through, no Traefik hostPort).',
+          desc: 'Every pull request renders the Kustomize layers across local-k3s, gke, and vps-k3s, validates schemas with kubeconform, and enforces structural invariants (postBuild restricted to ingress AUTH_HOST, zero LoadBalancer and zero NodePort Services on gke, hostPort 80/443 allowed only on platform/Deployment/traefik, DaemonSet/platform/kubeip present).',
           code: `./scripts/ci/render-validate.sh local-k3s\n./scripts/ci/render-validate.sh gke\n./scripts/ci/render-validate.sh vps-k3s`,
           guard: 'Prevents Flux variable substitution leaks and blocks paid cloud LoadBalancers offline before merge.'
         },
@@ -1839,7 +1847,7 @@
           from: 'FluxCD (flux-system)',
           to: 'Kubernetes API Server',
           proto: 'GitRepository -> Ordered Kustomizations (interval: 5m)',
-          desc: 'Once merged to main, source-controller fetches the revision and kustomize-controller applies all layers in dependency order (governance -> cert-manager / vault / project-boundaries / observability -> vault-proxies / database / projects -> identity -> traefik -> ingress -> tls) with prune: true.',
+          desc: 'Once merged to main, source-controller fetches the revision and kustomize-controller applies all layers in dependency order (governance -> cert-manager / vault / project-boundaries / observability -> vault-proxies / database / projects -> identity -> traefik -> kubeip -> ingress -> tls) with prune: true.',
           code: `spec:\n  interval: 5m\n  prune: true\n  wait: true\n  sourceRef:\n    kind: GitRepository\n    name: flux-system`,
           guard: 'prune: true ensures deleted manifests in Git are garbage-collected in the cluster.'
         },
@@ -2196,9 +2204,9 @@
         title: '3c. projects (Tenant Workloads)',
         path: './clusters/<env>/projects',
         deps: 'project-boundaries, project-boundaries-health, project-boundaries-blog',
-        desc: 'Reconciles tenant project Kustomizations (proj-pn, proj-health, proj-blog) using per-project reconciler ServiceAccounts. Right-sizes GKE pods to fit the 315m / 762 MiB 1/3 slice on ondemand-core.',
+        desc: 'Reconciles tenant project Kustomizations (proj-pn, proj-health, proj-blog) using per-project reconciler ServiceAccounts. Right-sizes GKE pods to fit the 306m / 740 MiB 1/3 slice on ondemand-core.',
         yaml: {
-          'gke': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# clusters/gke/projects/{proj-pn,proj-health,proj-blog}.yaml:\n- pn-frontend 50m/128Mi + pn-backend 100m/256Mi (peak 250m/384Mi <= 315m/762Mi)\n- health-frontend 50m/128Mi + health-backend 100m/256Mi\n- blog-web 50m/128Mi (maxSurge: 0)`,
+          'gke': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# clusters/gke/projects/{proj-pn,proj-health,proj-blog}.yaml:\n- pn-frontend 50m/128Mi + pn-backend 100m/256Mi (peak 250m/384Mi <= 306m/740Mi)\n- health-frontend 50m/128Mi + health-backend 100m/256Mi\n- blog-web 50m/128Mi (maxSurge: 0)`,
           'vps-k3s': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# Host(*.nacfson.cloud), peak 200m/640Mi`,
           'local-k3s': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# Host(*.example.com), baseline 640Mi peak`
         }
@@ -2215,14 +2223,25 @@
         }
       },
       'traefik': {
-        title: '4b. traefik (GKE Non-Root Edge Ingress behind L4 LoadBalancer)',
+        title: '4b. traefik (GKE Non-Root Edge Ingress — hostPort 80/443 + ClusterIP)',
         path: './deploy/platform/traefik',
         deps: 'governance (GKE only; bundled in K3s)',
-        desc: 'Deploys Traefik v3.3.4 CRDs, RBAC, ClusterIP Service, and non-root Deployment (UID 65532, drop ALL, Recreate strategy) on GKE ondemand-core, exposed by a single regional L4 pass-through LoadBalancer Service on the reserved address gke-ingress-ip (Spec 015).',
+        desc: 'Deploys Traefik v3.3.4 CRDs, RBAC, ClusterIP Service (kustomize.toolkit.fluxcd.io/force: enabled, zero LB fields), and non-root Deployment (UID 65532, drop ALL, Recreate strategy, hostPort 80/443) on GKE ondemand-core with wait: false + healthChecks [Deployment/traefik].',
         yaml: {
-          'gke': `dependsOn: [governance]\npath: ./deploy/platform/traefik\nresources: crds.yaml, rbac.yaml, deployment.yaml (30m/64Mi -> 200m/96Mi, no hostPort), service.yaml (LoadBalancer, l4-regional-external, ETP Local)`,
+          'gke': `dependsOn: [governance]\nwait: false\nhealthChecks: [Deployment/platform/traefik]\npath: ./deploy/platform/traefik\nresources: crds.yaml, rbac.yaml, deployment.yaml (30m/64Mi -> 200m/96Mi, hostPort 80/443), service.yaml (ClusterIP, force: enabled)`,
           'vps-k3s': `# Omitted on vps-k3s: K3s bundles Traefik in kube-system.`,
           'local-k3s': `# Omitted on local-k3s: K3s bundles Traefik in kube-system.`
+        }
+      },
+      'kubeip': {
+        title: '4c. kubeip (GKE Static Ingress IP DaemonSet)',
+        path: './clusters/gke/kubeip',
+        deps: 'governance, traefik (GKE only)',
+        desc: 'Runs GAR-mirrored kubeip-agent 2.4.0 on ondemand-core (25m/32Mi req -> 100m/64Mi lim) with Workload Identity, scoped platform/kubeip-lock lease RBAC, WaitForTermination teardown ordering, and strict kubeip-egress NetworkPolicy.',
+        yaml: {
+          'gke': `dependsOn: [governance, traefik]\ndeletionPolicy: WaitForTermination\nwait: false\nhealthChecks: [DaemonSet/platform/kubeip]\npath: ./clusters/gke/kubeip\nresources: rbac.yaml, network-policy.yaml, daemonset.yaml (GAR kubeip-agent:2.4.0@sha256:...)`,
+          'vps-k3s': `# Omitted on vps-k3s.`,
+          'local-k3s': `# Omitted on local-k3s.`
         }
       },
       'ingress': {
@@ -2360,7 +2379,7 @@
         license: 'MIT License',
         role: 'Edge Ingress Controller & SNI Termination',
         where: 'deploy/platform/traefik/* & deploy/platform/ingress/*',
-        details: 'On GKE, a regional L4 pass-through LoadBalancer (80->:8000, 443->:8443) forwards to non-root Traefik v3.3.4 on ondemand-core, which terminates TLS (about $18/month, Spec 015); K3s uses bundled Traefik.'
+        details: 'On GKE Stage B, kubeip attaches gke-ingress-ip directly to ondemand-core (1:1 VM NAT) and non-root Traefik v3.3.4 binds hostPort 80/443 with Service ClusterIP, terminating TLS cleanly without an L4 LoadBalancer; K3s uses bundled Traefik.'
       },
       {
         cat: 'oss',
@@ -2565,8 +2584,8 @@
 
       const allocCpu = env === 'gke' ? 2870 : (env === 'vps' ? 2000 : 4000);
       const allocMem = env === 'gke' ? 7158 : (env === 'vps' ? 10898 : 8192);
-      const platCpu = env === 'gke' ? 1925 : 1380;
-      const platMem = env === 'gke' ? 4872 : 5920;
+      const platCpu = env === 'gke' ? 1950 : 1380;
+      const platMem = env === 'gke' ? 4936 : 5920;
 
       const poolCpu = allocCpu - platCpu;
       const poolMem = allocMem - platMem;
@@ -2965,10 +2984,10 @@
       },
       {
         icon: '🚦',
-        name: 'Traefik v3.3.4 (behind L4 LoadBalancer) + TLSStore',
+        name: 'Traefik v3.3.4 (hostPort 80/443 + kubeip) + TLSStore',
         analogy: 'Front Desk Receptionist & SSL Notary',
-        plain: 'On GKE, one Google L4 load balancer passes encrypted traffic straight to Traefik on the On-Demand node; Google never decrypts it. cert-manager renews Let\'s Encrypt certs in namespace platform behind TLSStore default.',
-        file: 'deploy/platform/traefik/ & deploy/platform/tls/'
+        plain: 'On GKE, DaemonSet/kubeip assigns gke-ingress-ip straight to the On-Demand node and Traefik listens on host ports 80/443 without a Google L4 load balancer. cert-manager renews Let\'s Encrypt certs in namespace platform behind TLSStore default.',
+        file: 'deploy/platform/traefik/, clusters/gke/kubeip/ & deploy/platform/tls/'
       },
       {
         icon: '🛂',
