@@ -10,6 +10,7 @@ on:
       - "services/blog-content-mirror/**"
       - "gateway/**"
       - ".github/workflows/build-images.yaml"
+      - "scripts/ci/select-build-images.py"
   workflow_dispatch:
     inputs:
       image:
@@ -19,52 +20,48 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
+  detect:
+    name: Select Changed Images
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      has_images: ${{ steps.select.outputs.has_images }}
+      selected: ${{ steps.select.outputs.selected }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select images to build
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          INPUT_IMAGE: ${{ inputs.image }}
+        run: |
+          python3 scripts/ci/select-build-images.py \
+            --event "${EVENT_NAME}" \
+            --before "${BEFORE_SHA}" \
+            --after "${AFTER_SHA}" \
+            --image "${INPUT_IMAGE}" \
+            --github-output "${GITHUB_OUTPUT}"
+
   build-and-push:
-    name: Build & Push Multi-Arch Images
+    name: Build & Push Multi-Arch Images (${{ matrix.name }})
+    needs: detect
+    if: needs.detect.outputs.has_images == 'true'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: vault-db-proxy
-            context: services/vault-proxies
-            dockerfile: services/vault-proxies/Dockerfile.db-proxy
-            image_name: vault-db-proxy
-          - name: vault-ai-proxy
-            context: services/vault-proxies
-            dockerfile: services/vault-proxies/Dockerfile.ai-proxy
-            image_name: vault-ai-proxy
-          - name: vault-notify-proxy
-            context: services/vault-proxies
-            dockerfile: services/vault-proxies/Dockerfile.notify-proxy
-            image_name: vault-notify-proxy
-          - name: error-detector
-            context: services/error-pipeline
-            dockerfile: services/error-pipeline/Dockerfile.error-detector
-            image_name: error-detector
-          - name: ops-relay
-            context: services/error-pipeline
-            dockerfile: services/error-pipeline/Dockerfile.ops-relay
-            image_name: ops-relay
-          - name: logcheck
-            context: services/error-pipeline
-            dockerfile: services/error-pipeline/Dockerfile.logcheck
-            image_name: logcheck
-          - name: wg-slot-agent
-            context: services/wg-slot-agent
-            dockerfile: services/wg-slot-agent/Dockerfile
-            image_name: wg-slot-agent
-          - name: blog-content-mirror
-            context: services/blog-content-mirror
-            dockerfile: services/blog-content-mirror/Dockerfile
-            image_name: blog-content-mirror
-          - name: platform-auth-gateway
-            context: gateway
-            dockerfile: gateway/Dockerfile
-            image_name: platform-auth-gateway
+      matrix: ${{ fromJson(needs.detect.outputs.matrix) }}
 
     steps:
       - name: Checkout repository
@@ -92,7 +89,6 @@ jobs:
           echo "tags=${IMAGE}:latest,${IMAGE}:sha-${{ github.sha }}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push multi-arch image
-        if: inputs.image == '' || inputs.image == matrix.image_name
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
