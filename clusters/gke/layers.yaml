@@ -45,13 +45,6 @@ spec:
         spec:
           template:
             spec:
-              nodeSelector:
-                cloud.google.com/gke-spot: "true"
-              tolerations:
-                - key: cloud.google.com/gke-spot
-                  operator: Equal
-                  value: "true"
-                  effect: NoSchedule
               containers:
                 - name: cert-manager-controller
                   resources:
@@ -74,13 +67,6 @@ spec:
         spec:
           template:
             spec:
-              nodeSelector:
-                cloud.google.com/gke-spot: "true"
-              tolerations:
-                - key: cloud.google.com/gke-spot
-                  operator: Equal
-                  value: "true"
-                  effect: NoSchedule
               containers:
                 - name: cert-manager-cainjector
                   resources:
@@ -103,13 +89,6 @@ spec:
         spec:
           template:
             spec:
-              nodeSelector:
-                cloud.google.com/gke-spot: "true"
-              tolerations:
-                - key: cloud.google.com/gke-spot
-                  operator: Equal
-                  value: "true"
-                  effect: NoSchedule
               containers:
                 - name: cert-manager-webhook
                   resources:

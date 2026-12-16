@@ -17,11 +17,6 @@ spec:
     spec:
       serviceAccountName: fluent-bit
       automountServiceAccountToken: false
-      tolerations:
-        - key: cloud.google.com/gke-spot
-          operator: Equal
-          value: "true"
-          effect: NoSchedule
       containers:
         - name: fluent-bit
           image: fluent/fluent-bit:4.2.8

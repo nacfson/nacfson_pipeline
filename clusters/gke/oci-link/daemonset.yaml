@@ -24,11 +24,6 @@ spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       terminationGracePeriodSeconds: 30
-      tolerations:
-        - key: cloud.google.com/gke-spot
-          operator: Equal
-          value: "true"
-          effect: NoSchedule
       containers:
         - name: wg-slot-agent
           image: ghcr.io/nacfson/wg-slot-agent

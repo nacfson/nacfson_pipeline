@@ -1787,8 +1787,10 @@ def main():
                 pod_spec, _ = get_pod_spec_and_meta(doc)
                 if pod_spec:
                     if pools is not None:
-                        eff_req_cpu, _, eff_lim_mem = _effective_pod_resources(pod_spec)
                         kind = doc.get("kind", "")
+                        if kind in ("Job", "CronJob"):
+                            continue
+                        eff_req_cpu, _, eff_lim_mem = _effective_pod_resources(pod_spec)
                         spec = doc.get("spec") or {}
                         if kind == "DaemonSet":
                             multiplier = sum(
