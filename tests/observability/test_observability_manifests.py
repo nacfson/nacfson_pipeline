@@ -234,15 +234,7 @@ class TestFluentBitCollector(unittest.TestCase):
         self.assertEqual(len(pvc_docs), 0)
 
         tolerations = pod.get("tolerations") or []
-        self.assertIn(
-            {
-                "key": "cloud.google.com/gke-spot",
-                "operator": "Equal",
-                "value": "true",
-                "effect": "NoSchedule",
-            },
-            tolerations,
-        )
+        self.assertFalse(any(t.get("key") == "cloud.google.com/gke-spot" for t in tolerations))
 
         for vol in volumes:
             if "hostPath" in vol:

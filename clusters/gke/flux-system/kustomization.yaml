@@ -16,13 +16,6 @@ patches:
         replicas: 1
         template:
           spec:
-            nodeSelector:
-              cloud.google.com/gke-spot: "true"
-            tolerations:
-              - key: cloud.google.com/gke-spot
-                operator: Equal
-                value: "true"
-                effect: NoSchedule
             containers:
               - name: manager
                 resources:
@@ -44,15 +37,13 @@ patches:
         namespace: flux-system
       spec:
         replicas: 1
+        strategy:
+          type: RollingUpdate
+          rollingUpdate:
+            maxSurge: 0
+            maxUnavailable: 1
         template:
           spec:
-            nodeSelector:
-              cloud.google.com/gke-spot: "true"
-            tolerations:
-              - key: cloud.google.com/gke-spot
-                operator: Equal
-                value: "true"
-                effect: NoSchedule
             containers:
               - name: manager
                 resources:

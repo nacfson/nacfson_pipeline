@@ -1176,6 +1176,141 @@ spec:
             with self.subTest(case=case):
                 self.assert_isolation_rejected(text, "outside platform namespace")
 
+    def test_34_multipool_excludes_jobs_and_cronjobs_from_steady_state_but_single_node_keeps_them(self):
+        multipool_cap = """
+environment: gke
+nodeName: gke-zonal-standard
+observedAt: "2026-12-16T00:00:00Z"
+nodeCount: 2
+allocatable:
+  cpuMillicores: 1880
+  memoryMib: 4408
+systemReserved:
+  cpuMillicores: 350
+  memoryMib: 576
+pools:
+  - name: ondemand-core
+    machineType: e2-standard-2
+    nodeCount: 1
+    provisioning: standard
+    allocatable:
+      cpuMillicores: 940
+      memoryMib: 2972
+    systemReserved:
+      cpuMillicores: 200
+      memoryMib: 320
+    labels:
+      cloud.google.com/gke-provisioning: "standard"
+    taints: []
+  - name: spot-controllers
+    machineType: e2-small
+    nodeCount: 1
+    provisioning: spot
+    allocatable:
+      cpuMillicores: 940
+      memoryMib: 1436
+    systemReserved:
+      cpuMillicores: 150
+      memoryMib: 256
+    labels:
+      cloud.google.com/gke-spot: "true"
+      cloud.google.com/gke-provisioning: "spot"
+    taints:
+      - "cloud.google.com/gke-spot=true:NoSchedule"
+"""
+        legacy_cap = """
+environment: gke
+nodeName: k3s-single
+observedAt: "2026-12-16T00:00:00Z"
+nodeCount: 1
+allocatable:
+  cpuMillicores: 1880
+  memoryMib: 4408
+systemReserved:
+  cpuMillicores: 350
+  memoryMib: 576
+"""
+        manifests = """
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: identity
+spec:
+  replicas: 1
+  template:
+    spec:
+      containers:
+        - name: gateway
+          image: ghcr.io/nacfson/gateway:v1.0.0
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: openbao-daily-snapshot
+  namespace: vault
+spec:
+  schedule: "15 0 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: snapshot
+              image: openbao/openbao:2.0.0
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 200m
+                  memory: 192Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: oci-link-wg-keygen
+  namespace: oci-link
+spec:
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: keygen
+          image: ghcr.io/nacfson/wg-slot-agent:v1.0.0
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 50m
+              memory: 64Mi
+"""
+        rc_multi, data_multi = self._run_with_custom_capacity(manifests, multipool_cap)
+        self.assertEqual(rc_multi, 0, data_multi.get("rejectionReason"))
+        self.assertEqual(data_multi["platformReservations"]["cpuMillicores"], 450)
+        self.assertEqual(data_multi["platformReservations"]["memoryMib"], 832)
+
+        rc_legacy, data_legacy = self._run_with_custom_capacity(manifests, legacy_cap)
+        self.assertEqual(rc_legacy, 0, data_legacy.get("rejectionReason"))
+        self.assertEqual(data_legacy["platformReservations"]["cpuMillicores"], 525)
+        self.assertEqual(data_legacy["platformReservations"]["memoryMib"], 1088)
+
+        tight_cap = multipool_cap.replace(
+            "systemReserved:\n  cpuMillicores: 350", "systemReserved:\n  cpuMillicores: 950"
+        ).replace("cpuMillicores: 200\n      memoryMib: 320", "cpuMillicores: 800\n      memoryMib: 320")
+        rc_headroom, data_headroom = self._run_with_custom_capacity(manifests, tight_cap)
+        self.assertEqual(rc_headroom, 1)
+        self.assertIn("headroom", data_headroom.get("rejectionReason", "").lower())
+
 
 if __name__ == "__main__":
     unittest.main()

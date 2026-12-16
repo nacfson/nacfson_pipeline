@@ -304,7 +304,7 @@
               <rect class="main-rect" width="225" height="60" rx="10" fill="#172033" stroke="#fbbf24" stroke-width="1.8" />
               <text x="14" y="22" font-size="13">📜</text>
               <text x="34" y="22" fill="#f8fafc" font-size="11" font-weight="700">cert-manager v1.21.2</text>
-              <text x="14" y="38" fill="#fde68a" font-size="9.5" font-family="'JetBrains Mono'">GKE: spot-controllers pool</text>
+              <text x="14" y="38" fill="#fde68a" font-size="9.5" font-family="'JetBrains Mono'">GKE: drained onto ondemand-core</text>
               <text x="14" y="51" fill="#94a3b8" font-size="9" font-family="'JetBrains Mono'">HTTP-01 solver: ClusterIP only</text>
             </g>
 
@@ -322,7 +322,7 @@
               <rect class="main-rect" width="270" height="55" rx="10" fill="#1c1917" stroke="#f59e0b" stroke-width="2" />
               <text x="14" y="22" font-size="13">🔄</text>
               <text x="34" y="22" fill="#fef3c7" font-size="11" font-weight="700">FluxCD v1.9.5 (GitOps Engine)</text>
-              <text x="14" y="39" fill="#fcd34d" font-size="9.5" font-family="'JetBrains Mono'">source + kustomize (GKE Spot pool)</text>
+              <text x="14" y="39" fill="#fcd34d" font-size="9.5" font-family="'JetBrains Mono'">source + kustomize (ondemand-core)</text>
             </g>
 
             <!-- 10. ValidatingAdmissionPolicy -->
@@ -1035,17 +1035,17 @@
             </div>
             <div class="flex justify-between text-slate-400">
               <span>Platform Reservation (sysReserved + Traefik/CNI + Flux + Vault + PG + KC + GW + Cert + Obs):</span>
-              <span id="calc-plat" class="text-amber-300">1925m CPU · 4872 MiB</span>
+              <span id="calc-plat" class="text-amber-300">1805m CPU · 4360 MiB</span>
             </div>
             <div class="flex justify-between text-slate-300 border-t border-slate-800 pt-2">
               <span>Available Application Pool:</span>
-              <span id="calc-pool" class="text-cyan-300 font-bold">945m CPU · 2286 MiB</span>
+              <span id="calc-pool" class="text-cyan-300 font-bold">1065m CPU · 2798 MiB</span>
             </div>
             <div class="flex justify-between text-slate-200">
               <span>Per-Project 1/n Slice (<code class="text-cyan-300">Pool / n</code>):</span>
-              <span id="calc-slice" class="text-emerald-300 font-bold">315m CPU · 762 MiB</span>
+              <span id="calc-slice" class="text-emerald-300 font-bold">355m CPU · 932 MiB</span>
             </div>
-            <p class="text-[11px] text-amber-300/90 border-t border-slate-800 pt-2">ℹ Spec 012 GKE Design 1 (1 × e2-standard-2 On-Demand + 1 × e2-small Spot): platform reservation is 1925m / 4872 MiB (GKE system pods measured 2026-11-15, oci-link slot agent and key Job since 2026-11-21, ops-relay 10m / 64 MiB since 2026-11-25, Spec 014 deletion of GKE error-detector reclaiming 25m / 64 MiB, and flux-system/blog-content-mirror 10m / 64 MiB since 2026-12-11), yielding a 315m / 762 MiB slice at n=3 (proj-pn peak 250m / 384 MiB, quota 416Mi) with >= 50m / 192 MiB backup headroom on ondemand-core. On local-k3s / vps-k3s, retiring vault-registry-proxy (-25m / -64Mi) lowered platform reservation from 1395m / 5920 MiB to 1370m / 5856 MiB, and blog-content-mirror (+10m / +64Mi) brings it to 1380m / 5920 MiB.</p>
+            <p class="text-[11px] text-amber-300/90 border-t border-slate-800 pt-2">ℹ Spec 017 Stage 1 GKE (2-node transition: 1 × e2-standard-2 On-Demand + drained 1 × e2-small Spot pending Stage 2 retirement): platform reservation is 1805m / 4360 MiB (controllers, fluent-bit, and wg-slot-agent drained onto ondemand-core, kustomize-controller maxSurge=0, openbao-daily-snapshot staggered to 00:15 UTC, and ephemeral Jobs/CronJobs excluded in multi-pool accounting while enforcing >= 50m / 192 MiB backup headroom on ondemand-core), yielding a 355m / 932 MiB slice at n=3 (proj-pn peak 250m / 384 MiB, quota 416Mi). On local-k3s / vps-k3s, retiring vault-registry-proxy (-25m / -64Mi) lowered platform reservation from 1395m / 5920 MiB to 1370m / 5856 MiB, and blog-content-mirror (+10m / +64Mi) brings it to 1380m / 5920 MiB.</p>
           </div>
 
           <!-- Preflight Gate Verdict -->
@@ -1329,11 +1329,11 @@
         ns: 'cert-manager',
         image: 'quay.io/jetstack/cert-manager-*:v1.21.2',
         oss: 'CNCF cert-manager (Apache-2.0)',
-        res: 'GKE spot-controllers: 55m/240Mi total req',
-        desc: 'Watches Certificate objects in namespace platform and reconciles ACME HTTP-01 orders with Let\'s Encrypt (gke / vps-k3s) or local-rehearsal-ca (local-k3s). Scheduled onto spot-controllers in GKE.',
+        res: 'GKE ondemand-core (Stage 1 drain): 45m/192Mi req',
+        desc: 'Watches Certificate objects in namespace platform and reconciles ACME HTTP-01 orders with Let\'s Encrypt (gke / vps-k3s) or local-rehearsal-ca (local-k3s). Drained onto ondemand-core in GKE Spec 017 Stage 1.',
         bullets: [
           '➔ Configured with serviceType: ClusterIP on HTTP-01 solver to obey Principle II.',
-          '➔ Transient Spot preemption never drops live HTTPS traffic (TLSStore secrets live in etcd).'
+          '➔ Drained onto ondemand-core in Spec 017 Stage 1 (eliminates Spot preemptions; TLSStore secrets live in etcd).'
         ],
         path: 'deploy/platform/cert-manager/upstream/cert-manager.yaml'
       },
@@ -1358,8 +1358,8 @@
         ns: 'flux-system',
         image: 'ghcr.io/fluxcd/*-controller:v1.9.5',
         oss: 'CNCF FluxCD (Apache-2.0)',
-        res: 'GKE spot-controllers: 150m/128Mi req -> 1000m/256Mi lim',
-        desc: 'Continuously pulls git repository main branch and reconciles ordered Kustomization layers across gke, local-k3s, and vps-k3s with prune: true. Offloaded to spot-controllers on GKE.',
+        res: 'GKE ondemand-core (Stage 1 drain): 150m/128Mi req -> 1000m/256Mi lim',
+        desc: 'Continuously pulls git repository main branch and reconciles ordered Kustomization layers across gke, local-k3s, and vps-k3s with prune: true. Drained onto ondemand-core on GKE (kustomize-controller uses maxSurge: 0, maxUnavailable: 1).',
         bullets: [
           '➔ Automatically reverts any manual cluster drift.',
           '➔ Uses postBuild.substitute.AUTH_HOST exclusively on the ingress layer (Spec 004 R3).'
@@ -1537,8 +1537,8 @@
         ns: 'observability',
         image: 'fluent/fluent-bit:4.2.8',
         oss: 'Fluent Bit (Apache-2.0)',
-        res: 'GKE: 25m/64Mi × 2 nodes · K3s: 50m/64Mi',
-        desc: 'Platform collector DaemonSet mounting /var/log/pods (read-only) and per-node /var/lib/fluent-bit-state (DirectoryOrCreate, SQLite WAL tail.db + 256 MiB filesystem chunk cap). Tolerates Spot taint on GKE.',
+        res: 'GKE: 25m/64Mi × 1 node (ondemand-core) · K3s: 50m/64Mi',
+        desc: 'Platform collector DaemonSet mounting /var/log/pods (read-only) and per-node /var/lib/fluent-bit-state (DirectoryOrCreate, SQLite WAL tail.db + 256 MiB filesystem chunk cap). Spot toleration removed on GKE in Spec 017 Stage 1.',
         bullets: [
           '➔ Path glob is /var/log/pods/proj-* only; platform and kube-system logs are never collected.',
           '➔ Replaces single-node RWO PVC with per-node /var/lib/fluent-bit-state for multi-node crash/outage safety.',
@@ -1797,7 +1797,7 @@
           from: 'Bootstrap / Operator CLI',
           to: 'Namespace flux-system',
           proto: 'kubectl apply -k clusters/<env>/flux-system',
-          desc: 'Verifies Kubernetes API readiness, applies FluxCD v1.9.5 controllers (scheduled onto spot-controllers on GKE), and registers the GitRepository and root Kustomization.',
+          desc: 'Verifies Kubernetes API readiness, applies FluxCD v1.9.5 controllers (drained onto ondemand-core in Spec 017 Stage 1 with kustomize-controller maxSurge: 0), and registers the GitRepository and root Kustomization.',
           code: `# Flux immediately begins reconciling clusters/gke or clusters/local-k3s\nkubectl get kustomizations -n flux-system`,
           guard: 'Once Flux is running, all cluster state is 100% pull-based from Git.'
         },
@@ -1829,7 +1829,7 @@
           from: 'GitHub Actions',
           to: 'scripts/ci/platform-preflight.py',
           proto: 'Python Preflight Check against clusters/*/capacity.yaml',
-          desc: 'platform-preflight.py multiplies DaemonSets across nodeCount, checks On-Demand vs. Spot node-pool CPU/RAM fit (forbidding RWO PVCs, keycloak, and proj-* on Spot), reserves >= 50m / 192 MiB backup headroom on ondemand-core, and verifies every project fits its 1/n slice.',
+          desc: 'platform-preflight.py multiplies DaemonSets across tolerated nodes (1 on GKE after Stage 1 removes Spot tolerations), excludes ephemeral Jobs/CronJobs in multi-pool reservations while enforcing >= 50m / 192 MiB backup headroom on ondemand-core, checks per-pool fit, and verifies every project fits its 1/n slice.',
           code: `Application Capacity = Node Allocatable - Shared Platform Allocation\nPer-Project Budget   = Application Capacity / Deployed Project Count (n)`,
           guard: 'Fails closed if any pool overflows, if Spot hosts stateful/auth pods, or if project requests != limits.'
         },
@@ -1987,7 +1987,7 @@
           from: 'Fluent Bit 4.2.8 DaemonSet (observability)',
           to: 'hostPath /var/log/pods (ro) + /var/lib/fluent-bit-state (rw)',
           proto: 'SQLite WAL /state/tail.db + filesystem /state/chunks (256M cap)',
-          desc: 'Spec 012 replaces the single-node RWO PVC with per-node hostPath /var/lib/fluent-bit-state (DirectoryOrCreate) so every GKE node (including spot-controllers) tracks its own inode offsets and buffers up to 256 MiB of chunks across restarts and sink outages.',
+          desc: 'Spec 012 replaces the single-node RWO PVC with per-node hostPath /var/lib/fluent-bit-state (DirectoryOrCreate) so every GKE node tracks its own inode offsets and buffers up to 256 MiB of chunks across restarts and sink outages (Spec 017 Stage 1 drops Spot tolerations on fluent-bit and wg-slot-agent ahead of Spot retirement).',
           code: `image: fluent/fluent-bit:4.2.8\nDB /state/tail.db (DB.sync normal, WAL)\nstorage.path /state/chunks (storage.total_limit_size 256M)`,
           guard: 'Project manifests still cannot declare hostPath. Preflight restricts these two hostPaths to DaemonSet/fluent-bit in observability; under Amendment 2.5.0 the only other host rights are on DaemonSet/wg-slot-agent in oci-link (hostNetwork, NET_ADMIN, read-only /var/lib/fluent-bit-state).'
         },
@@ -2108,9 +2108,9 @@
         title: '2a. cert-manager',
         path: './deploy/platform/cert-manager',
         deps: 'governance',
-        desc: 'Deploys upstream cert-manager v1.21.2 (controller, webhook, cainjector) and CRDs with Restricted Pod Security compliance. Scheduled onto spot-controllers (e2-small) in GKE.',
+        desc: 'Deploys upstream cert-manager v1.21.2 (controller, webhook, cainjector) and CRDs with Restricted Pod Security compliance. Drained onto ondemand-core in GKE Spec 017 Stage 1.',
         yaml: {
-          'gke': `dependsOn: [governance]\npatches (spot-controllers e2-small placement + right-sized limits):\n  - cert-manager:            20m/128Mi req -> 100m/128Mi lim\n  - cert-manager-cainjector: 20m/64Mi  req -> 100m/64Mi  lim\n  - cert-manager-webhook:    15m/48Mi  req -> 100m/48Mi  lim`,
+          'gke': `dependsOn: [governance]\npatches (ondemand-core right-sized requests/limits after Spot drain):\n  - cert-manager:            25m/96Mi  req -> 200m/128Mi lim\n  - cert-manager-cainjector: 10m/64Mi  req -> 100m/64Mi  lim\n  - cert-manager-webhook:    10m/32Mi  req -> 100m/48Mi  lim`,
           'vps-k3s': `dependsOn: [governance]\nimages: quay.io/jetstack/cert-manager-{controller,webhook,cainjector}:v1.21.2`,
           'local-k3s': `dependsOn: [governance]\nimages: Same pinned v1.21.2 upstream manifest`
         }
@@ -2196,9 +2196,9 @@
         title: '3c. projects (Tenant Workloads)',
         path: './clusters/<env>/projects',
         deps: 'project-boundaries, project-boundaries-health, project-boundaries-blog',
-        desc: 'Reconciles tenant project Kustomizations (proj-pn, proj-health, proj-blog) using per-project reconciler ServiceAccounts. Right-sizes GKE pods to fit the 315m / 762 MiB 1/3 slice on ondemand-core.',
+        desc: 'Reconciles tenant project Kustomizations (proj-pn, proj-health, proj-blog) using per-project reconciler ServiceAccounts. Right-sizes GKE pods to fit the 355m / 932 MiB 1/3 slice on ondemand-core.',
         yaml: {
-          'gke': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# clusters/gke/projects/{proj-pn,proj-health,proj-blog}.yaml:\n- pn-frontend 50m/128Mi + pn-backend 100m/256Mi (peak 250m/384Mi <= 315m/762Mi)\n- health-frontend 50m/128Mi + health-backend 100m/256Mi\n- blog-web 50m/128Mi (maxSurge: 0)`,
+          'gke': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# clusters/gke/projects/{proj-pn,proj-health,proj-blog}.yaml:\n- pn-frontend 50m/128Mi + pn-backend 100m/256Mi (peak 250m/384Mi <= 355m/932Mi)\n- health-frontend 50m/128Mi + health-backend 100m/256Mi\n- blog-web 50m/128Mi (maxSurge: 0)`,
           'vps-k3s': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# Host(*.nacfson.cloud), peak 200m/640Mi`,
           'local-k3s': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# Host(*.example.com), baseline 640Mi peak`
         }
@@ -2306,7 +2306,7 @@
         license: 'Apache-2.0 (CNCF)',
         role: 'source-controller & kustomize-controller',
         where: 'clusters/*/flux-system/gotk-components.yaml',
-        details: 'Continuously reconciles Git state from main branch every 5 minutes across ordered Kustomization layers with prune: true across gke, local-k3s, and vps-k3s (scheduled on spot-controllers in GKE).'
+        details: 'Continuously reconciles Git state from main branch every 5 minutes across ordered Kustomization layers with prune: true across gke, local-k3s, and vps-k3s (drained onto ondemand-core in GKE Spec 017 Stage 1; kustomize-controller sets maxSurge: 0, maxUnavailable: 1).'
       },
       {
         cat: 'oss',
@@ -2369,7 +2369,7 @@
         license: 'Apache-2.0 (CNCF)',
         role: 'Automated X.509 Certificate Controller',
         where: 'deploy/platform/cert-manager/upstream/cert-manager.yaml',
-        details: 'Automates Let\'s Encrypt ACME v2 HTTP-01 challenges (ClusterIP solver) and local rehearsal certificates; scheduled on spot-controllers in GKE.'
+        details: 'Automates Let\'s Encrypt ACME v2 HTTP-01 challenges (ClusterIP solver) and local rehearsal certificates; drained onto ondemand-core in GKE Spec 017 Stage 1.'
       },
       {
         cat: 'custom',
@@ -2477,7 +2477,7 @@
         license: 'MIT License',
         role: 'CI Multi-Pool Preflight & Render Invariant Engine',
         where: 'scripts/ci/platform-preflight.py & scripts/ci/render-invariants.py',
-        details: 'Computes 1/n resource slices and per-pool (ondemand-core vs spot-controllers) fit from capacity.yaml, multiplies DaemonSets across nodeCount, validates PortableEgressPolicy, and enforces GAR/GHCR @sha256 pins.'
+        details: 'Computes 1/n resource slices and per-pool fit from capacity.yaml (excluding ephemeral Job/CronJob in multi-pool mode while keeping >= 50m/192Mi backup headroom on ondemand-core; backups staggered 00:00/00:15 UTC), multiplies DaemonSets across tolerated nodes, validates PortableEgressPolicy, and enforces GAR/GHCR @sha256 pins.'
       },
       {
         cat: 'ci',
@@ -2565,8 +2565,8 @@
 
       const allocCpu = env === 'gke' ? 2870 : (env === 'vps' ? 2000 : 4000);
       const allocMem = env === 'gke' ? 7158 : (env === 'vps' ? 10898 : 8192);
-      const platCpu = env === 'gke' ? 1925 : 1380;
-      const platMem = env === 'gke' ? 4872 : 5920;
+      const platCpu = env === 'gke' ? 1805 : 1380;
+      const platMem = env === 'gke' ? 4360 : 5920;
 
       const poolCpu = allocCpu - platCpu;
       const poolMem = allocMem - platMem;
@@ -2946,7 +2946,7 @@
         icon: '🏢',
         name: 'GKE Standard (2 Pools) & K3s (v1.35.9+k3s1)',
         analogy: 'The Apartment Building Foundation',
-        plain: 'GKE runs 1 On-Demand e2-standard-2 node (24/7 core + tenant workloads + PVCs) and 1 Spot e2-small node (stateless cert-manager + Flux controllers). Local dev uses single-node K3s with identical portable manifests.',
+        plain: 'GKE runs 1 On-Demand e2-standard-2 node (24/7 core, tenant workloads, PVCs, plus cert-manager + Flux controllers drained in Spec 017 Stage 1) alongside 1 drained Spot e2-small node pending Stage 2 retirement. Local dev uses single-node K3s with identical portable manifests.',
         file: 'clusters/gke/capacity.yaml & bootstrap/'
       },
       {
