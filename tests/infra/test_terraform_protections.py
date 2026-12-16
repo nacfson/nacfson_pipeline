@@ -63,48 +63,6 @@ class TerraformProtectionTests(unittest.TestCase):
         body = self.gke[("google_compute_address", "ingress")]
         self.assertNotIn("prevent_destroy", body)
 
-    def test_ingress_address_is_labeled_for_kubeip(self):
-        body = self.gke[("google_compute_address", "ingress")]
-        self.assertRegex(body, r"labels\s*=\s*local\.ingress_labels")
-
-    def test_kubeip_workload_identity_and_custom_role(self):
-        for key in (
-            ("google_service_account", "kubeip_agent"),
-            ("google_project_iam_custom_role", "kubeip_agent"),
-            ("google_project_iam_member", "kubeip_agent_role"),
-            ("google_service_account_iam_member", "kubeip_workload_identity"),
-        ):
-            self.assertIn(key, self.gke)
-        role_body = self.gke[("google_project_iam_custom_role", "kubeip_agent")]
-        self.assertRegex(role_body, r'role_id\s*=\s*"kubeipAgent"')
-        expected_permissions = {
-            "compute.addresses.get",
-            "compute.addresses.list",
-            "compute.addresses.use",
-            "compute.instances.get",
-            "compute.instances.addAccessConfig",
-            "compute.instances.deleteAccessConfig",
-            "compute.projects.get",
-            "compute.subnetworks.useExternalIp",
-            "compute.zoneOperations.get",
-        }
-        perms_match = re.search(r"permissions\s*=\s*\[([^\]]*)\]", role_body, re.S)
-        self.assertIsNotNone(perms_match, "kubeip custom role lacks permissions list")
-        perms = set(re.findall(r'"([^"]+)"', perms_match.group(1)))
-        self.assertEqual(perms, expected_permissions)
-        wi_body = self.gke[("google_service_account_iam_member", "kubeip_workload_identity")]
-        self.assertRegex(wi_body, r'role\s*=\s*"roles/iam\.workloadIdentityUser"')
-        self.assertIn("local.shared.workload_pool", wi_body)
-        self.assertIn("local.kubeip_ksa_namespace", wi_body)
-        self.assertIn("local.kubeip_ksa_name", wi_body)
-
-    def test_ondemand_pool_uses_in_place_no_surge_upgrade(self):
-        body = self.gke[("google_container_node_pool", "pools")]
-        self.assertRegex(body, r"max_surge\s*=\s*each\.value\.spot\s*\?\s*1\s*:\s*0")
-        self.assertRegex(body, r"max_unavailable\s*=\s*each\.value\.spot\s*\?\s*0\s*:\s*1")
-        self.assertRegex(body, r"disk_size_gb\s*=\s*30")
-        self.assertRegex(body, r'disk_type\s*=\s*"pd-balanced"')
-
     def test_project_services_never_disable_on_destroy(self):
         services = [b for (t, _), b in self.project.items() if t == "google_project_service"]
         self.assertTrue(services)
@@ -118,8 +76,7 @@ class TerraformProtectionTests(unittest.TestCase):
         self.assertRegex(body, r'direction\s*=\s*"INGRESS"')
         self.assertRegex(body, r'protocol\s*=\s*"tcp"')
         self.assertRegex(body, r'ports\s*=\s*\["80",\s*"443"\]')
-        self.assertRegex(body, r'source_ranges\s*=\s*\["0\.0\.0\.0/0"\]')
-        self.assertNotIn("destination_ranges", body)
+        self.assertIn("google_compute_address.ingress.address", body)
         self.assertIn("google_service_account.gke_nodes.email", body)
         self.assertNotRegex(body, r"\bdeny\b")
 

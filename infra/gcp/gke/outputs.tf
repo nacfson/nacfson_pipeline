@@ -43,8 +43,3 @@ output "openbao_gsa_email" {
   description = "Google service account OpenBao uses through Workload Identity."
   value       = google_service_account.openbao_kms.email
 }
-
-output "kubeip_gsa_email" {
-  description = "Google service account kubeIP uses through Workload Identity."
-  value       = google_service_account.kubeip_agent.email
-}

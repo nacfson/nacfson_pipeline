@@ -42,12 +42,6 @@ spec:
           request.namespace == 'oci-link' &&
           ((request.resource.group == 'coordination.k8s.io' && request.resource.resource == 'leases' && request.operation in ['CREATE', 'UPDATE']) ||
            (request.resource.group in ['', 'events.k8s.io'] && request.resource.resource == 'events' && request.operation == 'CREATE'))) ||
-        (request.userInfo.username == 'system:serviceaccount:platform:kubeip' &&
-          request.namespace == 'platform' &&
-          request.resource.group == 'coordination.k8s.io' &&
-          request.resource.resource == 'leases' &&
-          request.name == 'kubeip-lock' &&
-          request.operation in ['CREATE', 'UPDATE', 'DELETE']) ||
         (request.userInfo.username == 'system:serviceaccount:oci-link:wg-slot-keygen' &&
           request.namespace == 'oci-link' &&
           request.operation in ['CREATE', 'UPDATE'] &&
