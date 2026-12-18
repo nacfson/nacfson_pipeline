@@ -167,6 +167,25 @@ class SelectBuildImagesTests(unittest.TestCase):
             ["blog-content-mirror"],
         )
 
+    def test_status_page_only_and_embedded_template(self):
+        self.assertEqual(
+            _selected_names(
+                [
+                    "services/status-page/internal/web/templates/index.html",
+                    "services/status-page/internal/status/evaluator_test.go",
+                ]
+            ),
+            ["status-page"],
+        )
+        self.assertEqual(
+            _selected_names(
+                [
+                    "services/status-page/internal/status/evaluator_test.go",
+                ]
+            ),
+            [],
+        )
+
     def test_pr_184_error_detector_and_ops_relay_only(self):
         self.assertEqual(
             _selected_names(
@@ -223,6 +242,15 @@ class SelectBuildImagesTests(unittest.TestCase):
                 )
             ],
             ["blog-content-mirror"],
+        )
+        self.assertEqual(
+            [
+                e["image_name"]
+                for e in selector.select_images(
+                    "workflow_dispatch", None, "status-page"
+                )
+            ],
+            ["status-page"],
         )
         with self.assertRaises(ValueError):
             selector.select_images("workflow_dispatch", None, "unknown-img")
