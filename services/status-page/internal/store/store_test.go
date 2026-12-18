@@ -370,10 +370,22 @@ func TestStore_IncidentRetentionPrunesResolvedKeepsOpenAndCaps1000(t *testing.T)
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	projects := testProjects()
 	now := time.Now().UTC()
+	todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	day5Start := todayMidnight.AddDate(0, 0, -5).Add(12 * time.Hour)
+	day5End := day5Start.Add(5 * time.Minute)
 	oldEnd := now.AddDate(0, 0, -95)
 	oldOpenStart := now.AddDate(0, 0, -120)
 
 	if err := os.MkdirAll(filepath.Join(dir, "days"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicWriteJSON(filepath.Join(dir, "days", day5Start.Format("2006-01-02")+".json"), dayFile{
+		SchemaVersion: 1,
+		Date:          day5Start.Format("2006-01-02"),
+		Projects: map[string]status.DayCounters{
+			"proj-health": {OperationalSamples: 100, MajorOutageSamples: 2},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	var incs []status.Incident
@@ -383,8 +395,14 @@ func TestStore_IncidentRetentionPrunesResolvedKeepsOpenAndCaps1000(t *testing.T)
 	incs = append(incs, status.Incident{
 		ID: "inc-resolved-expired", ProjectID: "proj-health", ProjectName: "Health", Status: status.IncidentResolved, Severity: status.StatePartialOutage, PeakSeverity: status.StatePartialOutage, StartedAt: oldEnd.Add(-time.Hour), EndedAt: &oldEnd,
 	})
+	incs = append(incs, status.Incident{
+		ID: "inc-resolved-day5-bar", ProjectID: "proj-health", ProjectName: "Health", Status: status.IncidentResolved, Severity: status.StateMajorOutage, PeakSeverity: status.StateMajorOutage, StartedAt: day5Start, EndedAt: &day5End, DurationSeconds: 300,
+	})
 	for i := 0; i < 1005; i++ {
 		endAt := now.Add(-time.Duration(i+1) * time.Minute)
+		if i >= 999 {
+			endAt = day5Start.Add(-time.Duration(i-998) * time.Hour)
+		}
 		incs = append(incs, status.Incident{
 			ID: fmt.Sprintf("inc-res-%04d", i), ProjectID: "proj-blog", ProjectName: "Blog", Status: status.IncidentResolved, Severity: status.StateMajorOutage, PeakSeverity: status.StateMajorOutage, StartedAt: endAt.Add(-time.Minute), EndedAt: &endAt, DurationSeconds: 60,
 		})
@@ -397,25 +415,85 @@ func TestStore_IncidentRetentionPrunesResolvedKeepsOpenAndCaps1000(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	internalOpen := 0
+	internalResolved := 0
+	hasHealthDay5Internal := false
+	for _, inc := range st.incidents {
+		if inc.ID == "inc-resolved-expired" {
+			t.Fatal("expected resolved incident older than 90d pruned from internal store")
+		}
+		if inc.ID == "inc-resolved-day5-bar" {
+			hasHealthDay5Internal = true
+		}
+		if inc.Status == status.IncidentOpen {
+			internalOpen++
+		} else {
+			internalResolved++
+		}
+	}
+	if internalOpen != 1 || internalResolved != maxResolvedIncidents || !hasHealthDay5Internal {
+		t.Fatalf("expected internal store 1 open + %d resolved (incl. day5 health), got open=%d resolved=%d day5=%v", maxResolvedIncidents, internalOpen, internalResolved, hasHealthDay5Internal)
+	}
+
 	snap := st.Snapshot(now)
+	if snap.HistoryETag == "" {
+		t.Fatal("expected non-empty HistoryETag")
+	}
 	hasOpenAncient := false
-	resolvedCount := 0
+	publicResolvedCount := 0
 	for _, inc := range snap.Incidents {
 		if inc.ID == "inc-open-ancient" {
 			hasOpenAncient = true
 		}
-		if inc.ID == "inc-resolved-expired" {
-			t.Fatal("expected resolved incident older than 90d to be pruned")
+		if inc.ID == "inc-resolved-day5-bar" {
+			t.Fatal("expected older resolved incident past latest 20 omitted from public Incidents slice")
 		}
 		if inc.Status == status.IncidentResolved {
-			resolvedCount++
+			publicResolvedCount++
 		}
 	}
 	if !hasOpenAncient {
 		t.Fatal("expected open incident older than 90d to never be pruned")
 	}
-	if resolvedCount != maxResolvedIncidents {
-		t.Fatalf("expected resolved incidents capped at %d, got %d", maxResolvedIncidents, resolvedCount)
+	if publicResolvedCount != maxPublicResolvedIncidents {
+		t.Fatalf("expected public resolved incidents capped at %d, got %d", maxPublicResolvedIncidents, publicResolvedCount)
+	}
+	if gotBar := snap.Projects[1].Days[84].Status; gotBar != status.DayStatusMajorOutage {
+		t.Fatalf("expected day -5 bar for proj-health to still render major_outage from retained PVC history, got %s", gotBar)
+	}
+}
+
+func TestStore_OnUpdateCallbackInvokedUnlocked(t *testing.T) {
+	dir := t.TempDir()
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	projects := testProjects()
+	st, err := Open(dir, projects, logger, Options{StaleAfter: 75 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.StaleAfter() != 75*time.Second {
+		t.Fatalf("expected StaleAfter=75s, got %v", st.StaleAfter())
+	}
+
+	callbackCalls := 0
+	var seenTag string
+	st.SetOnUpdate(func(ts time.Time) {
+		callbackCalls++
+		snap := st.Snapshot(ts)
+		seenTag = snap.HistoryETag
+	})
+
+	t0 := time.Now().UTC()
+	if err := st.RecordPoll([]ProjectSample{
+		{ProjectID: "proj-pn", LiveState: status.StateOperational},
+		{ProjectID: "proj-health", LiveState: status.StateOperational},
+		{ProjectID: "proj-blog", LiveState: status.StateOperational},
+	}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if callbackCalls != 1 || seenTag == "" {
+		t.Fatalf("expected SetOnUpdate invoked once without deadlock and valid HistoryETag, calls=%d tag=%q", callbackCalls, seenTag)
 	}
 }
 
@@ -462,4 +540,53 @@ func TestStore_ConcurrentRecordPollSnapshotAndFlush(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestStore_RecordPollInvokesOnUpdateEvenWhenDiskFlushFails(t *testing.T) {
+	dir := t.TempDir()
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	projects := testProjects()
+	st, err := Open(dir, projects, logger, Options{ConfirmSamples: 2, ResolveSamples: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var cbCount int
+	var lastProjStatus string
+	var lastIncSeverity string
+	st.SetOnUpdate(func(ts time.Time) {
+		cbCount++
+		snap := st.Snapshot(ts)
+		lastProjStatus = snap.Projects[0].Status
+		if len(snap.Incidents) > 0 {
+			lastIncSeverity = snap.Incidents[0].Severity
+		}
+	})
+
+	t0 := time.Now().UTC()
+	if err := st.RecordPoll([]ProjectSample{
+		{ProjectID: "proj-pn", LiveState: status.StatePartialOutage},
+		{ProjectID: "proj-health", LiveState: status.StateOperational},
+		{ProjectID: "proj-blog", LiveState: status.StateOperational},
+	}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if cbCount != 1 {
+		t.Fatalf("expected callback count 1, got %d", cbCount)
+	}
+
+	if err := os.Mkdir(filepath.Join(dir, "incidents.json.tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err2 := st.RecordPoll([]ProjectSample{
+		{ProjectID: "proj-pn", LiveState: status.StateMajorOutage},
+		{ProjectID: "proj-health", LiveState: status.StateOperational},
+		{ProjectID: "proj-blog", LiveState: status.StateOperational},
+	}, t0.Add(30*time.Second))
+	if err2 == nil {
+		t.Fatal("expected RecordPoll to return disk flush error when incidents.json.tmp is a directory")
+	}
+	if cbCount != 2 || lastProjStatus != status.StateMajorOutage || lastIncSeverity != status.StateMajorOutage {
+		t.Fatalf("expected onUpdate callback to fire with live RAM major_outage despite flush error: cbCount=%d proj=%s inc=%s", cbCount, lastProjStatus, lastIncSeverity)
+	}
 }

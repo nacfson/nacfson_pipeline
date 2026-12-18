@@ -1,10 +1,12 @@
 package web
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -168,12 +171,24 @@ func TestServer_EndpointsHeadersAndMethodDiscipline(t *testing.T) {
 		t.Fatalf("expected Allow header with GET and HEAD on 405, got %q", rec405.Header().Get("Allow"))
 	}
 
-	for _, path := range []string{"/", "/api/status", "/healthz", "/readyz"} {
+	for _, path := range []string{"/", "/api/status", "/api/status?view=live", "/healthz", "/readyz"} {
 		recHead := httptest.NewRecorder()
 		h.ServeHTTP(recHead, httptest.NewRequest(http.MethodHead, path, nil))
 		if recHead.Code != http.StatusOK {
 			t.Fatalf("expected 200 on HEAD %s, got %d", path, recHead.Code)
 		}
+		if recHead.Body.Len() != 0 {
+			t.Fatalf("expected 0 body bytes on HEAD %s, got %d", path, recHead.Body.Len())
+		}
+	}
+
+	recInvalidView := httptest.NewRecorder()
+	h.ServeHTTP(recInvalidView, httptest.NewRequest(http.MethodGet, "/api/status?view=invalid", nil))
+	if recInvalidView.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid view, got %d", recInvalidView.Code)
+	}
+	if got := recInvalidView.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("expected no-store on invalid view 400, got %q", got)
 	}
 
 	recIndex := httptest.NewRecorder()
@@ -193,8 +208,14 @@ func TestServer_EndpointsHeadersAndMethodDiscipline(t *testing.T) {
 	if got := recIndex.Header().Get("X-Frame-Options"); got != "DENY" {
 		t.Fatalf("unexpected X-Frame-Options: %q", got)
 	}
-	if got := recIndex.Header().Get("Cache-Control"); got != "no-store" {
-		t.Fatalf("unexpected Cache-Control: %q", got)
+	if got := recIndex.Header().Get("Cache-Control"); got != "public, no-cache" {
+		t.Fatalf("unexpected Cache-Control on /: %q", got)
+	}
+	if got := recIndex.Header().Get("Vary"); got != "Accept-Encoding" {
+		t.Fatalf("unexpected Vary on /: %q", got)
+	}
+	if got := recIndex.Header().Get("ETag"); !strings.HasPrefix(got, `"w-`) {
+		t.Fatalf("expected strong ETag on /, got %q", got)
 	}
 
 	recAPI := httptest.NewRecorder()
@@ -208,8 +229,20 @@ func TestServer_EndpointsHeadersAndMethodDiscipline(t *testing.T) {
 	if got := recAPI.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("unexpected X-Content-Type-Options on /api/status: %q", got)
 	}
-	if got := recAPI.Header().Get("Cache-Control"); got != "no-store" {
+	if got := recAPI.Header().Get("Cache-Control"); got != "public, no-cache" {
 		t.Fatalf("unexpected API Cache-Control: %q", got)
+	}
+	if got := recAPI.Header().Get("Vary"); got != "Accept-Encoding" {
+		t.Fatalf("unexpected Vary on /api/status: %q", got)
+	}
+	if got := recAPI.Header().Get("ETag"); !strings.HasPrefix(got, `"f-`) {
+		t.Fatalf("expected strong ETag on /api/status, got %q", got)
+	}
+	if got := recHealth.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("expected /healthz Cache-Control no-store, got %q", got)
+	}
+	if got := recReady200.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("expected /readyz Cache-Control no-store, got %q", got)
 	}
 
 	var decoded status.PublicSnapshot
@@ -339,21 +372,338 @@ func TestEndToEnd_RedactsPodMetadataRestartsAndKubeErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ep := range []string{"/", "/api/status"} {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, ep, nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("unexpected code on %s: %d", ep, rec.Code)
-		}
-		body := strings.ToLower(rec.Body.String())
-		for _, forbidden := range []string{
-			"secretpod", "secretbe", "uid-secret", "secret-container", "secret-api",
-			"10.42.99.88", "10.0.0.77", "gke-ondemand-core-xyz", "secret kubelet err",
-			"deadbeef123456", "restart", "pn-frontend", "pn-backend", "secret-sa-token",
-		} {
-			if strings.Contains(body, strings.ToLower(forbidden)) {
-				t.Fatalf("sensitive string %q leaked in %s response", forbidden, ep)
+	for _, ep := range []string{"/", "/api/status", "/api/status?view=live"} {
+		for _, useGzip := range []bool{false, true} {
+			req := httptest.NewRequest(http.MethodGet, ep, nil)
+			if useGzip {
+				req.Header.Set("Accept-Encoding", "gzip")
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("unexpected code on %s (gzip=%v): %d", ep, useGzip, rec.Code)
+			}
+			rawBody := rec.Body.Bytes()
+			if useGzip {
+				gr, gzErr := gzip.NewReader(rec.Body)
+				if gzErr != nil {
+					t.Fatalf("gzip reader %s: %v", ep, gzErr)
+				}
+				var readErr error
+				rawBody, readErr = io.ReadAll(gr)
+				_ = gr.Close()
+				if readErr != nil {
+					t.Fatalf("gzip read %s: %v", ep, readErr)
+				}
+			}
+			body := strings.ToLower(string(rawBody))
+			for _, forbidden := range []string{
+				"secretpod", "secretbe", "uid-secret", "secret-container", "secret-api",
+				"10.42.99.88", "10.0.0.77", "gke-ondemand-core-xyz", "secret kubelet err",
+				"deadbeef123456", "restart", "pn-frontend", "pn-backend", "secret-sa-token",
+			} {
+				if strings.Contains(body, strings.ToLower(forbidden)) {
+					t.Fatalf("sensitive string %q leaked in %s (gzip=%v) response", forbidden, ep, useGzip)
+				}
 			}
 		}
+	}
+}
+
+func TestServer_LiveViewETag304GzipAndHostIsolation(t *testing.T) {
+	prov := &fakeProvider{ready: true, snapshot: sampleSnapshot()}
+	srv, err := NewServer(prov)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	recFull := httptest.NewRecorder()
+	srv.ServeHTTP(recFull, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	recLive := httptest.NewRecorder()
+	srv.ServeHTTP(recLive, httptest.NewRequest(http.MethodGet, "/api/status?view=live", nil))
+
+	if recFull.Code != http.StatusOK || recLive.Code != http.StatusOK {
+		t.Fatalf("unexpected codes full=%d live=%d", recFull.Code, recLive.Code)
+	}
+	if recLive.Body.Len() >= recFull.Body.Len() {
+		t.Fatalf("expected live JSON (%d B) smaller than full JSON (%d B)", recLive.Body.Len(), recFull.Body.Len())
+	}
+
+	var rawMap map[string]any
+	if err := json.Unmarshal(recLive.Body.Bytes(), &rawMap); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rawMap["history_etag"]; !ok {
+		t.Fatal("expected history_etag in live JSON")
+	}
+	var liveDecoded status.PublicLiveSnapshot
+	if err := json.Unmarshal(recLive.Body.Bytes(), &liveDecoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(liveDecoded.Projects) != 3 || liveDecoded.Projects[0].Today.Date == "" {
+		t.Fatalf("expected 3 projects with today in live JSON: %+v", liveDecoded.Projects)
+	}
+	if strings.Contains(recLive.Body.String(), `"days"`) {
+		t.Fatal("expected days array omitted from ?view=live response")
+	}
+
+	for _, ep := range []string{"/", "/api/status", "/api/status?view=live"} {
+		recBase := httptest.NewRecorder()
+		srv.ServeHTTP(recBase, httptest.NewRequest(http.MethodGet, ep, nil))
+		etag := recBase.Header().Get("ETag")
+
+		for _, headerVal := range []string{etag, "W/" + etag, `"other", ` + etag, "*"} {
+			req304 := httptest.NewRequest(http.MethodGet, ep, nil)
+			req304.Header.Set("If-None-Match", headerVal)
+			rec304 := httptest.NewRecorder()
+			srv.ServeHTTP(rec304, req304)
+			if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
+				t.Fatalf("expected 304 empty body for %s If-None-Match=%q, got %d len=%d", ep, headerVal, rec304.Code, rec304.Body.Len())
+			}
+		}
+
+		reqHead304 := httptest.NewRequest(http.MethodHead, ep, nil)
+		reqHead304.Header.Set("If-None-Match", etag)
+		recHead304 := httptest.NewRecorder()
+		srv.ServeHTTP(recHead304, reqHead304)
+		if recHead304.Code != http.StatusNotModified || recHead304.Body.Len() != 0 {
+			t.Fatalf("expected HEAD 304 empty body on %s, got %d", ep, recHead304.Code)
+		}
+	}
+
+	reqGz := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	reqGz.Header.Set("Accept-Encoding", "br, gzip;q=0.8")
+	recGz := httptest.NewRecorder()
+	srv.ServeHTTP(recGz, reqGz)
+	gzLen := recGz.Body.Len()
+	if recGz.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected Content-Encoding gzip, got %q", recGz.Header().Get("Content-Encoding"))
+	}
+	if !strings.HasSuffix(recGz.Header().Get("ETag"), `-gz"`) {
+		t.Fatalf("expected distinct gzip ETag, got %q", recGz.Header().Get("ETag"))
+	}
+	gr, err := gzip.NewReader(recGz.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uncompressed, err := io.ReadAll(gr)
+	_ = gr.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(uncompressed) != recFull.Body.String() {
+		t.Fatal("expected gunzipped body identical to raw full JSON")
+	}
+	t.Logf("payload bytes (3x90d + 1 open incident): live=%d full_raw=%d full_gz=%d", recLive.Body.Len(), recFull.Body.Len(), gzLen)
+
+	reqGzZero := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	reqGzZero.Header.Set("Accept-Encoding", "gzip;q=0")
+	recGzZero := httptest.NewRecorder()
+	srv.ServeHTTP(recGzZero, reqGzZero)
+	if recGzZero.Header().Get("Content-Encoding") != "" || recGzZero.Header().Get("ETag") != recFull.Header().Get("ETag") {
+		t.Fatalf("expected raw response when gzip;q=0, got encoding=%q etag=%q", recGzZero.Header().Get("Content-Encoding"), recGzZero.Header().Get("ETag"))
+	}
+
+	reqHostA := httptest.NewRequest(http.MethodGet, "http://evil.attacker.invalid/", nil)
+	reqHostB := httptest.NewRequest(http.MethodGet, "http://status.nacfson.cloud/", nil)
+	recHostA := httptest.NewRecorder()
+	recHostB := httptest.NewRecorder()
+	srv.ServeHTTP(recHostA, reqHostA)
+	srv.ServeHTTP(recHostB, reqHostB)
+	if recHostA.Body.String() != recHostB.Body.String() || recHostA.Header().Get("ETag") != recHostB.Header().Get("ETag") {
+		t.Fatal("expected cached response completely isolated from request Host header")
+	}
+}
+
+func TestServer_ConcurrentRebuildAndReadsAndAutoStaleExpiry(t *testing.T) {
+	prov := &fakeProvider{ready: true, snapshot: sampleSnapshot()}
+	srv, err := NewServer(prov)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 30; i++ {
+			srv.Rebuild(time.Now().UTC())
+		}
+	}()
+	for r := 0; r < 2; r++ {
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 60; i++ {
+				req := httptest.NewRequest(http.MethodGet, "/api/status?view=live", nil)
+				rec := httptest.NewRecorder()
+				srv.ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Errorf("unexpected status under concurrent rebuild: %d", rec.Code)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	expiredSample := time.Now().UTC().Add(-2 * time.Minute)
+	prov.mu.Lock()
+	prov.snapshot.LastSampleAt = &expiredSample
+	prov.snapshot.Stale = false
+	prov.mu.Unlock()
+	srv.Rebuild(expiredSample.Add(time.Second))
+
+	vExpired := &CachedViews{
+		HTML:        []byte("old"),
+		LiveJSON:    []byte("{}"),
+		FullJSON:    []byte("{}"),
+		HTMLETag:    `"w-old"`,
+		LiveETag:    `"l-old"`,
+		FullETag:    `"f-old"`,
+		Stale:       false,
+		StaleAt:     time.Now().UTC().Add(-time.Second),
+	}
+	srv.views.Store(vExpired)
+	prov.mu.Lock()
+	prov.snapshot.Stale = true
+	prov.mu.Unlock()
+
+	recAuto := httptest.NewRecorder()
+	srv.ServeHTTP(recAuto, httptest.NewRequest(http.MethodGet, "/api/status?view=live", nil))
+	var live status.PublicLiveSnapshot
+	if err := json.Unmarshal(recAuto.Body.Bytes(), &live); err != nil {
+		t.Fatal(err)
+	}
+	if !live.Stale {
+		t.Fatal("expected HTTP reader to rebuild automatically once StaleAt expires")
+	}
+}
+
+type countingStaleProvider struct {
+	calls        atomic.Int32
+	delay        time.Duration
+	lastSampleAt time.Time
+	staleAfter   time.Duration
+}
+
+func (c *countingStaleProvider) Snapshot(now time.Time) status.PublicSnapshot {
+	c.calls.Add(1)
+	if c.delay > 0 {
+		time.Sleep(c.delay)
+	}
+	snap := sampleSnapshot()
+	t := c.lastSampleAt.UTC()
+	snap.LastSampleAt = &t
+	snap.GeneratedAt = now.UTC()
+	snap.Stale = now.UTC().Sub(t) > c.staleAfter
+	return snap
+}
+
+func (c *countingStaleProvider) Ready() bool { return true }
+
+func (c *countingStaleProvider) StaleAfter() time.Duration { return c.staleAfter }
+
+func TestServer_DoubleCheckedExpirySingleRebuildAndMonotonicTimestamp(t *testing.T) {
+	tBase := time.Now().UTC().Add(-2 * time.Minute)
+	prov := &countingStaleProvider{
+		delay:        15 * time.Millisecond,
+		lastSampleAt: tBase,
+		staleAfter:   90 * time.Second,
+	}
+	srv, err := NewServer(prov)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov.calls.Store(0)
+
+	srv.views.Store(&CachedViews{
+		HTML:        []byte("stale"),
+		LiveJSON:    []byte("{}"),
+		FullJSON:    []byte("{}"),
+		HTMLETag:    `"w-old"`,
+		LiveETag:    `"l-old"`,
+		FullETag:    `"f-old"`,
+		BuiltAt:     tBase.Add(10 * time.Second),
+		Stale:       false,
+		StaleAt:     time.Now().UTC().Add(-time.Second),
+	})
+
+	const callers = 20
+	startCh := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(callers)
+	for i := 0; i < callers; i++ {
+		go func() {
+			defer wg.Done()
+			<-startCh
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/status?view=live", nil))
+			if rec.Code != http.StatusOK {
+				t.Errorf("unexpected status %d", rec.Code)
+			}
+		}()
+	}
+	close(startCh)
+	wg.Wait()
+
+	if got := prov.calls.Load(); got != 1 {
+		t.Fatalf("expected double-checked expiry to run strictly 1 rebuild across %d concurrent requests, got %d", callers, got)
+	}
+
+	curViews := srv.views.Load()
+	if curViews == nil || !curViews.Stale {
+		t.Fatalf("expected rebuilt CachedViews marked stale")
+	}
+
+	srv.Rebuild(tBase.Add(15 * time.Second))
+	afterOlder := srv.views.Load()
+	if !afterOlder.Stale || afterOlder.BuiltAt.Before(curViews.BuiltAt) {
+		t.Fatalf("expected monotonic timestamp guard to prevent older rebuild from regressing Stale=true or BuiltAt")
+	}
+}
+
+func TestServer_MultiLineHeadersAndZeroAllocAdversarialParsing(t *testing.T) {
+	prov := &fakeProvider{ready: true, snapshot: sampleSnapshot()}
+	srv, err := NewServer(prov)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reqGz := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	reqGz.Header.Add("Accept-Encoding", "br")
+	reqGz.Header.Add("Accept-Encoding", "deflate, gzip;q=0.9")
+	recGz := httptest.NewRecorder()
+	srv.ServeHTTP(recGz, reqGz)
+	if recGz.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected multi-line Accept-Encoding to negotiate gzip, got %q", recGz.Header().Get("Content-Encoding"))
+	}
+	gzETag := recGz.Header().Get("ETag")
+
+	req304 := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	req304.Header.Add("Accept-Encoding", "gzip")
+	req304.Header.Add("If-None-Match", `"stale-etag"`)
+	req304.Header.Add("If-None-Match", `"another", `+gzETag)
+	rec304 := httptest.NewRecorder()
+	srv.ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
+		t.Fatalf("expected multi-line If-None-Match to return 304 empty body, got %d len=%d", rec304.Code, rec304.Body.Len())
+	}
+
+	advGzip := []string{strings.Repeat(",", 11000) + ",gzip"}
+	advMissGzip := []string{strings.Repeat(",", 11000) + ",deflate"}
+	advETag := []string{strings.Repeat(",", 11000) + "," + gzETag}
+	advMissETag := []string{strings.Repeat(",", 11000) + `,"other"`}
+
+	if !acceptsGzipValues(advGzip) || acceptsGzipValues(advMissGzip) {
+		t.Fatal("unexpected adversarial acceptsGzipValues result")
+	}
+	if !etagMatchesValues(advETag, gzETag) || etagMatchesValues(advMissETag, gzETag) {
+		t.Fatal("unexpected adversarial etagMatchesValues result")
+	}
+
+	if allocs := testing.AllocsPerRun(20, func() {
+		_ = acceptsGzipValues(advGzip)
+		_ = etagMatchesValues(advETag, gzETag)
+	}); allocs != 0 {
+		t.Fatalf("expected 0 heap allocations on header parsers, got %.1f", allocs)
 	}
 }

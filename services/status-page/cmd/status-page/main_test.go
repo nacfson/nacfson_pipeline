@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"nacfson_pipeline/services/status-page/internal/kube"
 	"nacfson_pipeline/services/status-page/internal/status"
 	"nacfson_pipeline/services/status-page/internal/store"
+	"nacfson_pipeline/services/status-page/internal/web"
 )
 
 type fakeLister struct {
@@ -128,5 +132,60 @@ func TestPollOnce_AbortsOnContextCancelWithoutRecordingUnknown(t *testing.T) {
 	}
 	if lister.sawDeadline {
 		t.Fatal("expected pollOnce not to impose a shared parent deadline")
+	}
+}
+
+func TestMainWiring_PollOnceTriggersCachedViewsRebuild(t *testing.T) {
+	projects := []status.ProjectConfig{
+		{ID: "proj-pn", Name: "Project PN", Namespace: "proj-pn", URL: "https://pn.nacfson.cloud", Workloads: []string{"pn-frontend", "pn-backend"}},
+		{ID: "proj-health", Name: "Health", Namespace: "proj-health", URL: "https://health.nacfson.cloud", Workloads: []string{"health-frontend", "health-backend"}},
+		{ID: "proj-blog", Name: "Blog", Namespace: "proj-blog", URL: "https://blog.nacfson.cloud", Workloads: []string{"blog-web"}},
+	}
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	st, err := store.Open(t.TempDir(), projects, logger, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	webSrv, err := web.NewServer(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SetOnUpdate(webSrv.Rebuild)
+
+	recBefore := httptest.NewRecorder()
+	webSrv.ServeHTTP(recBefore, httptest.NewRequest(http.MethodGet, "/api/status?view=live", nil))
+	var before status.PublicLiveSnapshot
+	if err := json.Unmarshal(recBefore.Body.Bytes(), &before); err != nil {
+		t.Fatal(err)
+	}
+	if before.Status != status.StateUnknown {
+		t.Fatalf("expected initial cached status unknown, got %s", before.Status)
+	}
+
+	rt := status.NewRestartTracker()
+	ready := func(uid, app string) kube.PodSummary {
+		return kube.PodSummary{UID: uid, AppName: app, Phase: "Running", ReadyCond: true, Containers: []kube.ContainerStatus{{Name: "main", Ready: true}}}
+	}
+	lister := &fakeLister{
+		pods: map[string][]kube.PodSummary{
+			"proj-pn":     {ready("1", "pn-frontend"), ready("2", "pn-backend")},
+			"proj-health": {ready("3", "health-frontend"), ready("4", "health-backend")},
+			"proj-blog":   {ready("5", "blog-web")},
+		},
+	}
+
+	pollOnce(context.Background(), lister, projects, rt, st, logger)
+
+	recAfter := httptest.NewRecorder()
+	webSrv.ServeHTTP(recAfter, httptest.NewRequest(http.MethodGet, "/api/status?view=live", nil))
+	var after status.PublicLiveSnapshot
+	if err := json.Unmarshal(recAfter.Body.Bytes(), &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != status.StateOperational || after.Stale {
+		t.Fatalf("expected cached live view immediately rebuilt to operational after pollOnce: %+v", after)
+	}
+	if recAfter.Header().Get("ETag") == "" || recAfter.Header().Get("ETag") == recBefore.Header().Get("ETag") {
+		t.Fatalf("expected live ETag updated across pollOnce: before=%q after=%q", recBefore.Header().Get("ETag"), recAfter.Header().Get("ETag"))
 	}
 }

@@ -350,3 +350,100 @@ func TestDayStatusForProject_EmptyAndOperationalOnlyTransitionsFallback(t *testi
 		t.Fatalf("expected operational-only transitions fallback to paint major_outage, got %s", bar2)
 	}
 }
+
+func TestComputeHistoryETag_StableAcrossTodayUptimeTicksAndSensitiveToCalendarChanges(t *testing.T) {
+	pct100 := 100.0
+	pct998 := 99.80
+	pct995 := 99.50
+	makeProjects := func(todayPct *float64) []PublicProject {
+		days := make([]PublicDay, 90)
+		for i := 0; i < 89; i++ {
+			days[i] = PublicDay{
+				Date:      time.Date(2026, 9, 20, 0, 0, 0, 0, time.UTC).AddDate(0, 0, i).Format("2006-01-02"),
+				Status:    DayStatusOperational,
+				UptimePct: &pct100,
+			}
+		}
+		days[89] = PublicDay{
+			Date:      "2026-12-18",
+			Status:    DayStatusOperational,
+			UptimePct: todayPct,
+		}
+		return []PublicProject{
+			{ID: "proj-pn", Name: "Project PN", URL: "https://pn.nacfson.cloud", Status: StateOperational, Uptime90Pct: &pct100, Days: days},
+		}
+	}
+
+	base := makeProjects(&pct998)
+	baseTag := ComputeHistoryETag(base)
+
+	todayTick := makeProjects(&pct995)
+	if got := ComputeHistoryETag(todayTick); got != baseTag {
+		t.Fatalf("expected same HistoryETag when only today uptime_pct changes: %s vs %s", got, baseTag)
+	}
+
+	backdatedYesterday := makeProjects(&pct998)
+	backdatedYesterday[0].Days[88].Status = DayStatusPartialOutage
+	if got := ComputeHistoryETag(backdatedYesterday); got == baseTag {
+		t.Fatalf("expected HistoryETag to change when days[88].Status changes (midnight-backdated incident)")
+	}
+
+	todayBarFlip := makeProjects(&pct998)
+	todayBarFlip[0].Days[89].Status = DayStatusPartialOutage
+	if got := ComputeHistoryETag(todayBarFlip); got == baseTag {
+		t.Fatalf("expected HistoryETag to change when days[89].Status flips")
+	}
+
+	midnightRoll := makeProjects(&pct998)
+	midnightRoll[0].Days[89].Date = "2026-12-19"
+	if got := ComputeHistoryETag(midnightRoll); got == baseTag {
+		t.Fatalf("expected HistoryETag to change when days[89].Date rolls at UTC midnight")
+	}
+
+	metaFlip := makeProjects(&pct998)
+	metaFlip[0].Name = "Project PN Renamed"
+	if got := ComputeHistoryETag(metaFlip); got == baseTag {
+		t.Fatalf("expected HistoryETag to change when project metadata changes")
+	}
+}
+
+func TestBuildLiveSnapshot(t *testing.T) {
+	pct100 := 100.0
+	pct995 := 99.50
+	now := time.Date(2026, 12, 18, 4, 31, 0, 0, time.UTC)
+	full := PublicSnapshot{
+		Status:       StatePartialOutage,
+		Stale:        false,
+		GeneratedAt:  now,
+		LastSampleAt: &now,
+		WindowDays:   90,
+		Projects: []PublicProject{
+			{
+				ID:          "proj-pn",
+				Name:        "Project PN",
+				URL:         "https://pn.nacfson.cloud",
+				Status:      StatePartialOutage,
+				Uptime90Pct: &pct100,
+				Days: []PublicDay{
+					{Date: "2026-12-17", Status: DayStatusOperational, UptimePct: &pct100},
+					{Date: "2026-12-18", Status: DayStatusPartialOutage, UptimePct: &pct995},
+				},
+			},
+		},
+		Incidents: []PublicIncident{
+			{ID: "inc-1", ProjectID: "proj-pn", ProjectName: "Project PN", Status: IncidentOpen, Severity: StatePartialOutage, StartedAt: now},
+		},
+	}
+	full.HistoryETag = ComputeHistoryETag(full.Projects)
+
+	live := BuildLiveSnapshot(full)
+	if live.HistoryETag != full.HistoryETag || live.Status != full.Status || live.WindowDays != 90 {
+		t.Fatalf("unexpected live snapshot header fields: %+v", live)
+	}
+	if len(live.Projects) != 1 || live.Projects[0].Today.Date != "2026-12-18" || live.Projects[0].Today.Status != DayStatusPartialOutage {
+		t.Fatalf("expected live today equal to rightmost day: %+v", live.Projects)
+	}
+	if len(live.Incidents) != 1 || live.Incidents[0].ID != "inc-1" {
+		t.Fatalf("expected incidents preserved in live snapshot: %+v", live.Incidents)
+	}
+}

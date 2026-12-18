@@ -1,6 +1,8 @@
 package status
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -108,14 +111,104 @@ type PublicIncident struct {
 	DurationSeconds int64      `json:"duration_seconds"`
 }
 
+type PublicLiveProject struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	URL         string    `json:"url"`
+	Status      string    `json:"status"`
+	Stale       bool      `json:"stale"`
+	Uptime90Pct *float64  `json:"uptime_90d_pct"`
+	Today       PublicDay `json:"today"`
+}
+
+type PublicLiveSnapshot struct {
+	Status       string              `json:"status"`
+	Stale        bool                `json:"stale"`
+	GeneratedAt  time.Time           `json:"generated_at"`
+	LastSampleAt *time.Time          `json:"last_sample_at"`
+	HistoryETag  string              `json:"history_etag"`
+	WindowDays   int                 `json:"window_days"`
+	Projects     []PublicLiveProject `json:"projects"`
+	Incidents    []PublicIncident    `json:"incidents"`
+}
+
 type PublicSnapshot struct {
 	Status       string           `json:"status"`
 	Stale        bool             `json:"stale"`
 	GeneratedAt  time.Time        `json:"generated_at"`
 	LastSampleAt *time.Time       `json:"last_sample_at"`
+	HistoryETag  string           `json:"history_etag"`
 	WindowDays   int              `json:"window_days"`
 	Projects     []PublicProject  `json:"projects"`
 	Incidents    []PublicIncident `json:"incidents"`
+}
+
+func ComputeHistoryETag(projects []PublicProject) string {
+	h := sha256.New()
+	for _, p := range projects {
+		_, _ = h.Write([]byte(p.ID))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(p.Name))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(p.URL))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(strconv.Itoa(len(p.Days))))
+		_, _ = h.Write([]byte{0})
+		for i, d := range p.Days {
+			_, _ = h.Write([]byte(d.Date))
+			_, _ = h.Write([]byte{0})
+			_, _ = h.Write([]byte(d.Status))
+			_, _ = h.Write([]byte{0})
+			if i < len(p.Days)-1 {
+				if d.UptimePct == nil {
+					_, _ = h.Write([]byte("nil"))
+				} else {
+					_, _ = h.Write([]byte(fmt.Sprintf("%.2f", *d.UptimePct)))
+				}
+				_, _ = h.Write([]byte{0})
+			}
+		}
+		_, _ = h.Write([]byte{'\n'})
+	}
+	sum := h.Sum(nil)
+	return "h-" + hex.EncodeToString(sum[:8])
+}
+
+func BuildLiveSnapshot(full PublicSnapshot) PublicLiveSnapshot {
+	historyETag := full.HistoryETag
+	if historyETag == "" {
+		historyETag = ComputeHistoryETag(full.Projects)
+	}
+	projects := make([]PublicLiveProject, 0, len(full.Projects))
+	for _, p := range full.Projects {
+		today := PublicDay{Status: DayStatusNoData}
+		if len(p.Days) > 0 {
+			today = p.Days[len(p.Days)-1]
+		}
+		projects = append(projects, PublicLiveProject{
+			ID:          p.ID,
+			Name:        p.Name,
+			URL:         p.URL,
+			Status:      p.Status,
+			Stale:       p.Stale,
+			Uptime90Pct: p.Uptime90Pct,
+			Today:       today,
+		})
+	}
+	incidents := full.Incidents
+	if incidents == nil {
+		incidents = []PublicIncident{}
+	}
+	return PublicLiveSnapshot{
+		Status:       full.Status,
+		Stale:        full.Stale,
+		GeneratedAt:  full.GeneratedAt,
+		LastSampleAt: full.LastSampleAt,
+		HistoryETag:  historyETag,
+		WindowDays:   full.WindowDays,
+		Projects:     projects,
+		Incidents:    incidents,
+	}
 }
 
 func LoadProjectsConfig(path string) ([]ProjectConfig, error) {

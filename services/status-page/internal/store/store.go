@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	schemaVersion        = 1
-	retentionDays        = 90
-	maxResolvedIncidents = 1000
-	defaultStaleAfter    = 90 * time.Second
+	schemaVersion              = 1
+	retentionDays              = 90
+	maxResolvedIncidents       = 1000
+	maxPublicResolvedIncidents = 20
+	defaultStaleAfter          = 90 * time.Second
 )
 
 type Options struct {
@@ -62,6 +63,7 @@ type Store struct {
 	incidentsDirty bool
 	currentDay     string
 	sampleTicks    int
+	onUpdate       func(time.Time)
 }
 
 func Open(dataDir string, projects []status.ProjectConfig, logger *slog.Logger, opts Options) (*Store, error) {
@@ -136,6 +138,16 @@ func (s *Store) Ready() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.ready
+}
+
+func (s *Store) StaleAfter() time.Duration {
+	return s.opts.StaleAfter
+}
+
+func (s *Store) SetOnUpdate(fn func(time.Time)) {
+	s.mu.Lock()
+	s.onUpdate = fn
+	s.mu.Unlock()
 }
 
 func (s *Store) removeTempFiles(dir string) {
@@ -335,17 +347,27 @@ func (s *Store) reconcileStateAndIncidentsLocked() bool {
 
 func (s *Store) RecordPoll(samples []ProjectSample, tickAt time.Time) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	mutated, err := s.recordPollLocked(samples, tickAt)
+	cb := s.onUpdate
+	s.mu.Unlock()
+	if mutated && cb != nil {
+		cb(tickAt.UTC())
+	}
+	return err
+}
 
+func (s *Store) recordPollLocked(samples []ProjectSample, tickAt time.Time) (bool, error) {
 	tickAt = tickAt.UTC()
 	dayKey := tickAt.Format("2006-01-02")
+	mutated := false
 
 	if s.currentDay != "" && dayKey != s.currentDay {
 		if err := s.flushDirtyDaysLocked(); err != nil {
-			return err
+			return false, err
 		}
 		s.pruneLocked(tickAt)
 		s.currentDay = dayKey
+		mutated = true
 	} else if s.currentDay == "" {
 		s.currentDay = dayKey
 	}
@@ -378,6 +400,7 @@ func (s *Store) RecordPoll(samples []ProjectSample, tickAt time.Time) error {
 		if !knownProj {
 			continue
 		}
+		mutated = true
 
 		c := dayMap[sample.ProjectID]
 		switch sample.LiveState {
@@ -438,24 +461,24 @@ func (s *Store) RecordPoll(samples []ProjectSample, tickAt time.Time) error {
 
 	if s.incidentsDirty {
 		if err := s.writeIncidentsLocked(); err != nil {
-			return err
+			return mutated, err
 		}
 		s.incidentsDirty = false
 	}
 
 	if transitionOccurred || pendingChanged || (s.stateDirty && s.sampleTicks%2 == 0) {
 		if err := s.writeStateLocked(tickAt); err != nil {
-			return err
+			return mutated, err
 		}
 		s.stateDirty = false
 	}
 
 	if transitionOccurred || s.sampleTicks%2 == 0 {
 		if err := s.flushDirtyDaysLocked(); err != nil {
-			return err
+			return mutated, err
 		}
 	}
-	return nil
+	return mutated, nil
 }
 
 type ProjectSample struct {
@@ -666,7 +689,8 @@ func (s *Store) Snapshot(now time.Time) status.PublicSnapshot {
 		minSample = nil
 	}
 
-	outIncidents := make([]status.PublicIncident, 0, len(s.incidents))
+	openOut := make([]status.PublicIncident, 0)
+	resolvedOut := make([]status.PublicIncident, 0, len(s.incidents))
 	for _, inc := range s.incidents {
 		sev := inc.PeakSeverity
 		if sev == "" {
@@ -684,7 +708,7 @@ func (s *Store) Snapshot(now time.Time) status.PublicSnapshot {
 			t := inc.EndedAt.UTC()
 			endedPtr = &t
 		}
-		outIncidents = append(outIncidents, status.PublicIncident{
+		pub := status.PublicIncident{
 			ID:              inc.ID,
 			ProjectID:       inc.ProjectID,
 			ProjectName:     inc.ProjectName,
@@ -693,26 +717,45 @@ func (s *Store) Snapshot(now time.Time) status.PublicSnapshot {
 			StartedAt:       inc.StartedAt.UTC(),
 			EndedAt:         endedPtr,
 			DurationSeconds: dur,
-		})
+		}
+		if inc.Status == status.IncidentOpen {
+			openOut = append(openOut, pub)
+		} else {
+			resolvedOut = append(resolvedOut, pub)
+		}
 	}
 
-	sort.SliceStable(outIncidents, func(i, j int) bool {
-		if outIncidents[i].StartedAt.Equal(outIncidents[j].StartedAt) {
-			return outIncidents[i].ID > outIncidents[j].ID
-		}
-		return outIncidents[i].StartedAt.After(outIncidents[j].StartedAt)
-	})
+	sortPublicIncidents := func(list []status.PublicIncident) {
+		sort.SliceStable(list, func(i, j int) bool {
+			if list[i].StartedAt.Equal(list[j].StartedAt) {
+				return list[i].ID > list[j].ID
+			}
+			return list[i].StartedAt.After(list[j].StartedAt)
+		})
+	}
+	sortPublicIncidents(resolvedOut)
+	if len(resolvedOut) > maxPublicResolvedIncidents {
+		resolvedOut = resolvedOut[:maxPublicResolvedIncidents]
+	}
+
+	outIncidents := make([]status.PublicIncident, 0, len(openOut)+len(resolvedOut))
+	outIncidents = append(outIncidents, openOut...)
+	outIncidents = append(outIncidents, resolvedOut...)
+	sortPublicIncidents(outIncidents)
 
 	bannerStatus := status.ComputeBannerStatus(s.projects, s.state.Projects)
 	if bannerStatus == status.StateUnknown {
 		topStale = true
 	}
 
+	historyETag := status.ComputeHistoryETag(outProjects)
+
 	return status.PublicSnapshot{
 		Status:       bannerStatus,
 		Stale:        topStale,
 		GeneratedAt:  now,
 		LastSampleAt: minSample,
+		HistoryETag:  historyETag,
 		WindowDays:   retentionDays,
 		Projects:     outProjects,
 		Incidents:    outIncidents,

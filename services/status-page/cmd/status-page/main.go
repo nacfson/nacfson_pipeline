@@ -128,15 +128,16 @@ func main() {
 		os.Exit(1)
 	}
 
-	handler, err := web.NewHandler(st)
+	webSrv, err := web.NewServer(st)
 	if err != nil {
 		logger.Error("failed to initialize http handler", "error", err)
 		os.Exit(1)
 	}
+	st.SetOnUpdate(webSrv.Rebuild)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           handler,
+		Handler:           webSrv,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

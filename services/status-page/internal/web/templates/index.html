@@ -45,7 +45,7 @@ h2{font-size:1.05rem;margin:26px 0 12px}
 </style>
 </head>
 <body>
-<main>
+<main id="status-root" data-history-etag="{{.HistoryETag}}" data-window-days="{{.WindowDays}}">
   <header>
     <h1>nacfson.cloud Status</h1>
     <div class="sub">Last poll: <span id="last-sample">{{if .LastSampleAt}}{{formatTime .LastSampleAt}}{{else}}pending{{end}}</span> UTC</div>
@@ -64,13 +64,13 @@ h2{font-size:1.05rem;margin:26px 0 12px}
       <div class="proj-head">
         <a class="proj-name" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Name}}</a>
         <div class="proj-meta">
-          <span class="sub">{{uptimeLabel .Uptime90Pct}}</span>
+          <span class="sub proj-uptime">{{uptimeLabel .Uptime90Pct}}</span>
           {{if .Stale}}<span class="pill pill-stale">Stale</span>{{end}}
           <span class="pill pill-{{.Status}}">{{statusLabel .Status}}</span>
         </div>
       </div>
       <div class="bars">
-        {{range .Days}}<span class="bar bar-{{.Status}}" title="{{barTitle .}}"></span>{{end}}
+        {{range .Days}}<span class="bar bar-{{.Status}}" data-date="{{.Date}}" title="{{barTitle .}}"></span>{{end}}
       </div>
       <div class="bar-axis"><span>{{.WindowDays}} days ago</span><span>Today (UTC)</span></div>
     </article>
@@ -132,124 +132,184 @@ h2{font-size:1.05rem;margin:26px 0 12px}
       return false;
     }
   }
+  const root = document.getElementById("status-root");
+  let currentHistoryEtag = root ? (root.dataset.historyEtag || "") : "";
+
+  function renderTop(data) {
+    const banner = document.getElementById("overall-banner");
+    const bannerText = document.getElementById("overall-text");
+    if (banner && bannerText) {
+      banner.className = "banner banner-" + data.status;
+      bannerText.textContent = banners[data.status] || "Status Unavailable";
+    }
+    const lastEl = document.getElementById("last-sample");
+    if (lastEl) lastEl.textContent = data.last_sample_at ? fmtTime(data.last_sample_at) : "pending";
+    const staleEl = document.getElementById("stale-banner");
+    if (staleEl) staleEl.hidden = !data.stale;
+  }
+
+  function renderMeta(meta, statusVal, staleVal, uptime90) {
+    meta.replaceChildren();
+    const up = document.createElement("span");
+    up.className = "sub proj-uptime";
+    up.textContent = typeof uptime90 === "number" ? uptime90.toFixed(2) + "% uptime" : "No data";
+    meta.appendChild(up);
+    if (staleVal) {
+      const sp = document.createElement("span");
+      sp.className = "pill pill-stale";
+      sp.textContent = "Stale";
+      meta.appendChild(sp);
+    }
+    const st = document.createElement("span");
+    st.className = "pill pill-" + statusVal;
+    st.textContent = labels[statusVal] || statusVal;
+    meta.appendChild(st);
+  }
+
+  function renderFullProjects(data) {
+    const projRoot = document.getElementById("projects-list");
+    if (!projRoot || !Array.isArray(data.projects)) return;
+    projRoot.replaceChildren();
+    for (const p of data.projects) {
+      const card = document.createElement("article");
+      card.className = "card";
+      card.dataset.projectId = p.id;
+      const head = document.createElement("div");
+      head.className = "proj-head";
+      const link = document.createElement("a");
+      link.className = "proj-name";
+      if (isSafeURL(p.url)) {
+        link.href = p.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+      }
+      link.textContent = p.name;
+      const meta = document.createElement("div");
+      meta.className = "proj-meta";
+      renderMeta(meta, p.status, p.stale, p.uptime_90d_pct);
+      head.appendChild(link);
+      head.appendChild(meta);
+      card.appendChild(head);
+
+      const bars = document.createElement("div");
+      bars.className = "bars";
+      for (const d of p.days || []) {
+        const b = document.createElement("span");
+        b.className = "bar bar-" + d.status;
+        b.dataset.date = d.date;
+        const pctStr = typeof d.uptime_pct === "number" ? d.uptime_pct.toFixed(2) + "%" : "no data";
+        b.title = d.date + " — " + pctStr;
+        bars.appendChild(b);
+      }
+      card.appendChild(bars);
+
+      const axis = document.createElement("div");
+      axis.className = "bar-axis";
+      const l1 = document.createElement("span");
+      l1.textContent = data.window_days + " days ago";
+      const l2 = document.createElement("span");
+      l2.textContent = "Today (UTC)";
+      axis.appendChild(l1);
+      axis.appendChild(l2);
+      card.appendChild(axis);
+      projRoot.appendChild(card);
+    }
+  }
+
+  function patchLiveProjects(data) {
+    const projRoot = document.getElementById("projects-list");
+    if (!projRoot || !Array.isArray(data.projects)) return false;
+    if (projRoot.children.length !== data.projects.length) return false;
+    const byID = new Map();
+    for (const child of projRoot.children) {
+      if (child.dataset && child.dataset.projectId) {
+        byID.set(child.dataset.projectId, child);
+      }
+    }
+    const updates = [];
+    for (const p of data.projects) {
+      if (!p.today || !p.today.date) return false;
+      const card = byID.get(p.id);
+      if (!card) return false;
+      const bars = card.querySelector(".bars");
+      const lastBar = bars ? bars.lastElementChild : null;
+      if (!lastBar || lastBar.dataset.date !== p.today.date) return false;
+      const meta = card.querySelector(".proj-meta");
+      if (!meta) return false;
+      updates.push({ meta, lastBar, p });
+    }
+    for (const u of updates) {
+      renderMeta(u.meta, u.p.status, u.p.stale, u.p.uptime_90d_pct);
+      u.lastBar.className = "bar bar-" + u.p.today.status;
+      const pctStr = typeof u.p.today.uptime_pct === "number" ? u.p.today.uptime_pct.toFixed(2) + "%" : "no data";
+      u.lastBar.title = u.p.today.date + " — " + pctStr;
+    }
+    return true;
+  }
+
+  function renderIncidents(data) {
+    const incRoot = document.getElementById("incidents-list");
+    if (!incRoot || !Array.isArray(data.incidents)) return;
+    incRoot.replaceChildren();
+    if (data.incidents.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = "No incidents recorded in the last " + data.window_days + " days.";
+      incRoot.appendChild(empty);
+      return;
+    }
+    for (const inc of data.incidents) {
+      const item = document.createElement("article");
+      item.className = "inc-item";
+      const ih = document.createElement("div");
+      ih.className = "inc-head";
+      const title = document.createElement("strong");
+      title.textContent = inc.project_name;
+      const badges = document.createElement("div");
+      const sev = document.createElement("span");
+      sev.className = "pill pill-" + inc.severity;
+      sev.textContent = labels[inc.severity] || inc.severity;
+      const is = document.createElement("span");
+      is.className = "pill pill-" + (inc.status === "open" ? "partial_outage" : "operational");
+      is.textContent = inc.status;
+      badges.appendChild(sev);
+      badges.appendChild(document.createTextNode(" "));
+      badges.appendChild(is);
+      ih.appendChild(title);
+      ih.appendChild(badges);
+      item.appendChild(ih);
+
+      const im = document.createElement("div");
+      im.className = "inc-meta";
+      if (inc.ended_at) {
+        im.textContent = "Started: " + fmtTime(inc.started_at) + " UTC · Resolved: " + fmtTime(inc.ended_at) + " UTC · Duration: " + fmtDur(inc.duration_seconds);
+      } else {
+        im.textContent = "Started: " + fmtTime(inc.started_at) + " UTC · Ongoing (" + fmtDur(inc.duration_seconds) + ")";
+      }
+      item.appendChild(im);
+      incRoot.appendChild(item);
+    }
+  }
+
   async function refresh() {
     try {
-      const resp = await fetch("/api/status", { cache: "no-store" });
+      const resp = await fetch("/api/status?view=live", { cache: "no-cache" });
       if (!resp.ok) return;
       const data = await resp.json();
-      const banner = document.getElementById("overall-banner");
-      const bannerText = document.getElementById("overall-text");
-      if (banner && bannerText) {
-        banner.className = "banner banner-" + data.status;
-        bannerText.textContent = banners[data.status] || "Status Unavailable";
+      const historyChanged = !!(data.history_etag && data.history_etag !== currentHistoryEtag);
+      if (historyChanged || !patchLiveProjects(data)) {
+        const fullResp = await fetch("/api/status", { cache: "no-cache" });
+        if (!fullResp.ok) return;
+        const fullData = await fullResp.json();
+        if (fullData.history_etag) currentHistoryEtag = fullData.history_etag;
+        if (root && currentHistoryEtag) root.dataset.historyEtag = currentHistoryEtag;
+        renderTop(fullData);
+        renderFullProjects(fullData);
+        renderIncidents(fullData);
+        return;
       }
-      const lastEl = document.getElementById("last-sample");
-      if (lastEl) lastEl.textContent = data.last_sample_at ? fmtTime(data.last_sample_at) : "pending";
-      const staleEl = document.getElementById("stale-banner");
-      if (staleEl) staleEl.hidden = !data.stale;
-
-      const projRoot = document.getElementById("projects-list");
-      if (projRoot && Array.isArray(data.projects)) {
-        projRoot.replaceChildren();
-        for (const p of data.projects) {
-          const card = document.createElement("article");
-          card.className = "card";
-          const head = document.createElement("div");
-          head.className = "proj-head";
-          const link = document.createElement("a");
-          link.className = "proj-name";
-          if (isSafeURL(p.url)) {
-            link.href = p.url;
-            link.target = "_blank";
-            link.rel = "noopener noreferrer";
-          }
-          link.textContent = p.name;
-          const meta = document.createElement("div");
-          meta.className = "proj-meta";
-          const up = document.createElement("span");
-          up.className = "sub";
-          up.textContent = typeof p.uptime_90d_pct === "number" ? p.uptime_90d_pct.toFixed(2) + "% uptime" : "No data";
-          meta.appendChild(up);
-          if (p.stale) {
-            const sp = document.createElement("span");
-            sp.className = "pill pill-stale";
-            sp.textContent = "Stale";
-            meta.appendChild(sp);
-          }
-          const st = document.createElement("span");
-          st.className = "pill pill-" + p.status;
-          st.textContent = labels[p.status] || p.status;
-          meta.appendChild(st);
-          head.appendChild(link);
-          head.appendChild(meta);
-          card.appendChild(head);
-
-          const bars = document.createElement("div");
-          bars.className = "bars";
-          for (const d of p.days || []) {
-            const b = document.createElement("span");
-            b.className = "bar bar-" + d.status;
-            const pctStr = typeof d.uptime_pct === "number" ? d.uptime_pct.toFixed(2) + "%" : "no data";
-            b.title = d.date + " — " + pctStr;
-            bars.appendChild(b);
-          }
-          card.appendChild(bars);
-
-          const axis = document.createElement("div");
-          axis.className = "bar-axis";
-          const l1 = document.createElement("span");
-          l1.textContent = data.window_days + " days ago";
-          const l2 = document.createElement("span");
-          l2.textContent = "Today (UTC)";
-          axis.appendChild(l1);
-          axis.appendChild(l2);
-          card.appendChild(axis);
-          projRoot.appendChild(card);
-        }
-      }
-
-      const incRoot = document.getElementById("incidents-list");
-      if (incRoot && Array.isArray(data.incidents)) {
-        incRoot.replaceChildren();
-        if (data.incidents.length === 0) {
-          const empty = document.createElement("p");
-          empty.className = "empty";
-          empty.textContent = "No incidents recorded in the last " + data.window_days + " days.";
-          incRoot.appendChild(empty);
-        } else {
-          for (const inc of data.incidents) {
-            const item = document.createElement("article");
-            item.className = "inc-item";
-            const ih = document.createElement("div");
-            ih.className = "inc-head";
-            const title = document.createElement("strong");
-            title.textContent = inc.project_name;
-            const badges = document.createElement("div");
-            const sev = document.createElement("span");
-            sev.className = "pill pill-" + inc.severity;
-            sev.textContent = labels[inc.severity] || inc.severity;
-            const is = document.createElement("span");
-            is.className = "pill pill-" + (inc.status === "open" ? "partial_outage" : "operational");
-            is.textContent = " " + inc.status;
-            badges.appendChild(sev);
-            badges.appendChild(document.createTextNode(" "));
-            badges.appendChild(is);
-            ih.appendChild(title);
-            ih.appendChild(badges);
-            item.appendChild(ih);
-
-            const im = document.createElement("div");
-            im.className = "inc-meta";
-            if (inc.ended_at) {
-              im.textContent = "Started: " + fmtTime(inc.started_at) + " UTC · Resolved: " + fmtTime(inc.ended_at) + " UTC · Duration: " + fmtDur(inc.duration_seconds);
-            } else {
-              im.textContent = "Started: " + fmtTime(inc.started_at) + " UTC · Ongoing (" + fmtDur(inc.duration_seconds) + ")";
-            }
-            item.appendChild(im);
-            incRoot.appendChild(item);
-          }
-        }
-      }
+      renderTop(data);
+      renderIncidents(data);
     } catch (_) {}
   }
   setInterval(refresh, 60000);
