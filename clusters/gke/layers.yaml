@@ -750,6 +750,20 @@ spec:
                 "workloads": ["blog-web"]
               }
             ]
+    - target:
+        kind: NetworkPolicy
+        name: status-page-policy
+        namespace: platform
+      patch: |
+        - op: add
+          path: /spec/egress/-
+          value:
+            to:
+              - ipBlock:
+                  cidr: 34.64.95.19/32
+            ports:
+              - protocol: TCP
+                port: 443
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

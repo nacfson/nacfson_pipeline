@@ -117,6 +117,14 @@ class StatusPageContractTests(unittest.TestCase):
         self.assertEqual(preflight.check_edge_tls(project_docs, platform_docs), [])
         self.assertEqual(preflight.check_status_page_contract(self.gke_docs), [])
         self.assertEqual(render_invariants.check_status_page_pvc_prune("gke", self.gke_docs), [])
+        netpol = _find(self.gke_docs, "NetworkPolicy", "status-page-policy", "platform")
+        expected_rule = {
+            "to": [{"ipBlock": {"cidr": "34.64.95.19/32"}}],
+            "ports": [{"protocol": "TCP", "port": 443}],
+        }
+        self.assertIn(expected_rule, netpol["spec"]["egress"])
+        base_netpol = Path(BASE_DIR) / "deploy" / "platform" / "status-page" / "network-policy.yaml"
+        self.assertNotIn("34.64.95.19/32", base_netpol.read_text(encoding="utf-8"))
 
     def test_valid_vps_k3s_offline_render_passes_without_deployment(self):
         project_docs, platform_docs = _split_docs(self.vps_docs)
@@ -412,6 +420,31 @@ class StatusPageContractTests(unittest.TestCase):
 
         missing_rb = _remove(copy.deepcopy(self.gke_docs), "RoleBinding", "status-page-pod-reader", "proj-blog")
         self.assertIn("proj-blog", _details(preflight.check_status_page_contract(missing_rb)))
+
+        for group_name in ("system:serviceaccounts", "system:serviceaccounts:platform"):
+            with self.subTest(crb_group=group_name):
+                docs = copy.deepcopy(self.gke_docs) + [{
+                    "apiVersion": "rbac.authorization.k8s.io/v1",
+                    "kind": "ClusterRoleBinding",
+                    "metadata": {"name": "sa-group-all"},
+                    "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"},
+                    "subjects": [{"apiGroup": "rbac.authorization.k8s.io", "kind": "Group", "name": group_name}],
+                }]
+                self.assertIn("ClusterRoleBinding", _details(preflight.check_status_page_contract(docs)))
+
+            for api_group in ("rbac.authorization.k8s.io", None):
+                with self.subTest(rb_group=group_name, api_group=api_group):
+                    subj = {"kind": "Group", "name": group_name}
+                    if api_group is not None:
+                        subj["apiGroup"] = api_group
+                    docs = copy.deepcopy(self.gke_docs) + [{
+                        "apiVersion": "rbac.authorization.k8s.io/v1",
+                        "kind": "RoleBinding",
+                        "metadata": {"name": "sa-group-rb", "namespace": "proj-pn"},
+                        "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "status-page-pod-reader"},
+                        "subjects": [subj],
+                    }]
+                    self.assertIn(group_name, _details(preflight.check_status_page_contract(docs)))
 
 
 if __name__ == "__main__":

@@ -1293,7 +1293,28 @@ def _netpol_selector_matches_labels(pod_selector, pod_labels):
     return True
 
 
+STATUS_PAGE_FORBIDDEN_GROUPS = (
+    "system:serviceaccounts",
+    "system:serviceaccounts:platform",
+)
+
+
+def _status_page_group_subjects(doc):
+    matched = []
+    for subj in doc.get("subjects") or []:
+        if (
+            isinstance(subj, dict)
+            and subj.get("kind") == "Group"
+            and subj.get("name") in STATUS_PAGE_FORBIDDEN_GROUPS
+            and (subj.get("apiGroup") or "rbac.authorization.k8s.io") == "rbac.authorization.k8s.io"
+        ):
+            matched.append(subj["name"])
+    return matched
+
+
 def _references_status_page_sa(doc):
+    if _status_page_group_subjects(doc):
+        return True
     for subj in doc.get("subjects") or []:
         if (
             isinstance(subj, dict)
@@ -1353,7 +1374,7 @@ def check_status_page_contract(candidate_docs):
             name = (crb.get("metadata") or {}).get("name", "")
             fail(
                 f"ClusterRoleBinding/{name}",
-                "ClusterRoleBinding referencing platform/status-page is forbidden; use namespace-scoped RoleBinding in proj-*",
+                "ClusterRoleBinding referencing platform/status-page or serviceaccount Group is forbidden; use namespace-scoped RoleBinding in proj-*",
             )
 
     valid_rb_namespaces = set()
@@ -1364,6 +1385,12 @@ def check_status_page_contract(candidate_docs):
         rb_name = (rb.get("metadata") or {}).get("name", "")
         rb_obj = f"{rb_ns}/RoleBinding/{rb_name}"
         before = len(violations)
+        group_subjects = _status_page_group_subjects(rb)
+        if group_subjects:
+            fail(
+                rb_obj,
+                f"status-page RoleBinding must bind ServiceAccount platform/status-page directly, not Group {group_subjects!r}",
+            )
         if not rb_ns.startswith("proj-"):
             fail(rb_obj, f"status-page RoleBinding must reside in a proj-* namespace, got {rb_ns!r}")
         role_ref = rb.get("roleRef") or {}
