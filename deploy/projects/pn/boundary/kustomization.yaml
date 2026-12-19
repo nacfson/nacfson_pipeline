@@ -8,4 +8,5 @@ resources:
   - network-policy.yaml
   - translation-egress.yaml
   - reconciler-rbac.yaml
+  - status-reader-rbac.yaml
   - sign-in.yaml

@@ -2,7 +2,7 @@
 
 This document summarizes the runtime topology, GitOps reconciliation layers, security boundaries, and request flows of **`nacfson_pipeline`**.
 
-For supreme governance rules, read [`CONSTITUTION.md`](CONSTITUTION.md) (`v3.1.0`). For deep-dive subsystem docs, see [`INDEX.md`](INDEX.md).
+For supreme governance rules, read [`CONSTITUTION.md`](CONSTITUTION.md) (`v4.1.0`). For deep-dive subsystem docs, see [`INDEX.md`](INDEX.md).
 
 ---
 
@@ -16,7 +16,8 @@ The platform runs across cloud-agnostic Kubernetes environments:
 ```mermaid
 flowchart TD
     Browser["🌐 User Browser"]
-    Traefik["Traefik Ingress Controller (:80 -> :443)<br/>[GKE: behind one L4 pass-through LB · Platform TLSStore: auth/pn/health/blog-tls]"]
+    Traefik["Traefik Ingress Controller (:80 -> :443)<br/>[GKE: behind one L4 pass-through LB · Platform TLSStore: auth/pn/health/blog/status-tls]"]
+    StatusPage["status-page (GKE only · platform · 10m/32Mi)<br/>[Polls proj-* Pod.status -> 1Gi PVC JSON]"]
 
     subgraph PlatformIdentity["Identity Namespace (identity)"]
         Gateway["Go Auth Gateway (Stdlib Only)<br/>[/oauth/start, /oauth/callback, /auth/logout]"]
@@ -51,6 +52,8 @@ flowchart TD
     Traefik -->|"Project Door (/ and /api/*)"| FE
     Traefik -->|"Project API (/api/*)"| BE
     Traefik -->|"Public Auth Allowlist Only"| Gateway
+    Traefik -->|"status.nacfson.cloud (/ , /api/status)"| StatusPage
+    StatusPage -.->|"Pod get/list via apiserver"| ProjectPN
 
     FE -->|"In-Cluster Hop (:8080)"| BE
     BE -.->|"Session Confirmation (:8080)"| Gateway
@@ -99,6 +102,7 @@ flowchart LR
     TraefikLayer["4b. traefik (GKE only)<br/>(./deploy/platform/traefik)"]
     Ingress["5. ingress<br/>(./deploy/platform/ingress)"]
     TLS["6. tls<br/>(./deploy/platform/tls)"]
+    StatusLayer["5b. status-page (GKE only)<br/>(./deploy/platform/status-page)"]
 
     CNI --> Vault
     CNI --> Obs
@@ -123,6 +127,11 @@ flowchart LR
     ProjBound --> Projects
     ProjBoundH --> Projects
     ProjBoundB --> Projects
+    Gov --> StatusLayer
+    Ingress --> StatusLayer
+    ProjBound --> StatusLayer
+    ProjBoundH --> StatusLayer
+    ProjBoundB --> StatusLayer
 ```
 
 ### Key Layer Invariants
@@ -135,7 +144,7 @@ flowchart LR
 ## 3. Core Architectural Subsystems
 
 ### 3.1 Edge TLS Termination & Single L4 LoadBalancer Ingress (Constitution Principle V, Specs 008, 012 & 015)
-- **Platform-Owned Certificate Inventory**: All public TLS certificates (`auth-tls`, `pn-tls`, `health-tls`, `blog-tls`) and the default Traefik `TLSStore` reside exclusively in the `platform` namespace ([`deploy/platform/tls/`](deploy/platform/tls/)).
+- **Platform-Owned Certificate Inventory**: All public TLS certificates (`auth-tls`, `pn-tls`, `health-tls`, `blog-tls`, `status-tls`) and the default Traefik `TLSStore` reside exclusively in the `platform` namespace ([`deploy/platform/tls/`](deploy/platform/tls/)).
 - **GKE Edge Ingress (`deploy/platform/traefik/`, Spec 015)**: On GKE, non-root `Traefik v3.3.4` (`UID 65532`, `Recreate` strategy, no `hostPort`, no `hostNetwork`) runs on `ondemand-core` and is exposed by exactly one `LoadBalancer` Service, `platform/traefik` (`loadBalancerClass: networking.gke.io/l4-regional-external`, `externalTrafficPolicy: Local`, reserved address `gke-ingress-ip` named by annotation; about \$18/mo). Google passes TCP through without decrypting; TLS terminates at Traefik. The address and the web firewall rule are owned by Terraform (`infra/gcp/gke`); GKE builds the forwarding rule and health check. `scripts/ci/platform-preflight.py` and `scripts/ci/render-invariants.py` (shared rules in `scripts/ci/gke_edge.py`) reject every other `LoadBalancer`, any `NodePort`, and project `LoadBalancer` Services. Contract: [`docs/designs/spec015-gke-terraform-infra.md`](docs/designs/spec015-gke-terraform-infra.md).
 - **Zero Project TLS Objects**: Hosted projects MUST NOT declare `Certificate`, `Issuer`, `TLSStore`, `TLSOptions`, or TLS `Secret` resources. Project `IngressRoute` manifests specify `tls: {}` and select their certificate automatically by SNI.
 - **Edge Key Exception**: Only edge TLS keys in `platform` and ACME account keys in `cert-manager` may exist as Kubernetes `Secret` objects; all backend credentials remain strictly inside OpenBao.
@@ -162,7 +171,7 @@ flowchart LR
 - **Zero Kubernetes API Access**: Project pods mount no projected `serviceAccountToken` volume (rejected by `platform-preflight` Rule 2), project ServiceAccounts hold no API RBAC, and `proj-*` has no `kube-apiserver` egress. `proj-blog/blog-web` syncs content from the platform-owned `flux-system/blog-content-mirror` (`GET :9090/latest.tar.gz`, ETag = artifact digest), which alone holds `get` on `gitrepositories/nacfson-blog-content` and re-serves the revision-named source-controller tarball at a stable URL.
 - **Multi-Node Per-Pool Placement & $1/n$ Slicing**:
   $$\text{Project Slice} = \frac{\sum_{\text{pools}} \text{Allocatable} - \text{Platform Reservation (incl. } N_{\text{nodes}} \times \text{DaemonSets)}}{n_{\text{projects}}}$$
-  On GKE Design 1 (`2870m / 7158Mi` across `2` nodes, `platformReservations = 1925m / 4872Mi` including the `oci-link` slot agent, `ops-relay`, and `flux-system/blog-content-mirror` (`10m / 64Mi`), after deleting GKE `error-detector` to reclaim `25m / 64Mi`), each of the $n = 3$ projects receives **`315m` CPU / `762Mi` RAM**. `scripts/ci/platform-preflight.py` validates per-pool CPU/memory fit, forbids `RWO` PVCs or `keycloak`/`proj-*` pods on `spot-controllers`, and enforces `>= 50m` CPU / `>= 192Mi` memory backup headroom on `ondemand-core`.
+  On GKE Design 1 (`2870m / 7158Mi` across `2` nodes, `platformReservations = 1815m / 4392Mi` including the `oci-link` slot agent, `ops-relay`, `flux-system/blog-content-mirror` (`10m / 64Mi`), and `platform/status-page` (`10m / 32Mi`), after Spec 017 Stage 1 drain onto `ondemand-core` and deleting GKE `error-detector`), each of the $n = 3$ projects receives **`351m` CPU / `922Mi` RAM**. `scripts/ci/platform-preflight.py` validates per-pool CPU/memory fit, forbids `RWO` PVCs or `keycloak`/`proj-*`/`status-page` pods on `spot-controllers`, and enforces `>= 50m` CPU / `>= 192Mi` memory backup headroom on `ondemand-core`.
 
 ### 3.5 Dependent Workload Probes & Browser CORS Contract (Constitution Principle VII & Spec 007)
 - **Three Probe Roles**: `startupProbe` (initial cluster hop to backend), `readinessProbe` (continuous cluster hop / disconnect signal), and `livenessProbe` (process-local only), with `restartPolicy: Always` and `PUBLIC_APP_URL` inside backend `ALLOWED_ORIGINS`.
@@ -171,6 +180,7 @@ flowchart LR
 - **Cloud-Agnostic `networking.k8s.io/v1` `NetworkPolicy`**: Spec 012 replaces Cilium-only `CiliumNetworkPolicy` manifests so identical network isolation rules enforce cleanly on both `local-k3s` (Cilium eBPF with `policy-cidr-match-mode: "nodes"` in [`deploy/platform/cni/kustomization.yaml`](deploy/platform/cni/kustomization.yaml)) and `gke` (GKE Dataplane V2 / Calico NetworkPolicy):
   - `openbao-ingress-policy` ([`deploy/platform/vault/network-policy.yaml`](deploy/platform/vault/network-policy.yaml)) permits `kube-apiserver` control-plane egress (RFC1918 `:443/:6443`, plus GKE Workload Identity `169.254.169.254/32:80,988` and Private Google Access `199.36.153.8/30:443` for Cloud KMS in `clusters/gke/layers.yaml`), while strictly forbidding `0.0.0.0/0` on `openbao`.
   - `pn-backend-translation-egress`, `ai-proxy-egress`, and `notify-proxy-egress` permit TCP `:443` to `0.0.0.0/0` **minus** RFC1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), link-local metadata (`169.254.169.254/32`), and CGNAT (`100.64.0.0/10`).
+  - `status-page-policy` ([`deploy/platform/status-page/network-policy.yaml`](deploy/platform/status-page/network-policy.yaml)) isolates `platform/status-page` (`gke` only): ingress admits TCP `8080` strictly from `platform/traefik` (`kube-system/traefik` rejected), and egress admits strictly DNS (`kube-dns`/`node-local-dns`) plus RFC1918 TCP `443`/`6443` (or non-link-local public `/32:443`).
 - **Local Hubble Observability**: On `local-k3s`, Cilium `v1.20.3` + Hubble UI `v0.13.6` stream packet verdicts over private loopback [`scripts/ops/open-hubble-ui.sh`](scripts/ops/open-hubble-ui.sh) (`127.0.0.1:12000`).
 - **Private Operator Access Only**: `Service/hubble-ui` and `Service/hubble-relay` are strictly `ClusterIP` with zero public `IngressRoute`; run automated 5-point live verification via `./scripts/ops/open-hubble-ui.sh --verify`.
 - **Reference**: [`docs/designs/spec010-cilium-hubble-observability.md`](docs/designs/spec010-cilium-hubble-observability.md) | [`docs/designs/spec012-gke-platform-migration.md`](docs/designs/spec012-gke-platform-migration.md)
