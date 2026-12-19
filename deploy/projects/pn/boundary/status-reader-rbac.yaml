@@ -1,0 +1,35 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: status-page-pod-reader
+  namespace: proj-pn
+  labels:
+    app.kubernetes.io/name: status-page
+    app.kubernetes.io/part-of: platform
+    platform.nacfson.io/managed-by: platform
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - get
+      - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: status-page-pod-reader
+  namespace: proj-pn
+  labels:
+    app.kubernetes.io/name: status-page
+    app.kubernetes.io/part-of: platform
+    platform.nacfson.io/managed-by: platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: status-page-pod-reader
+subjects:
+  - kind: ServiceAccount
+    name: status-page
+    namespace: platform

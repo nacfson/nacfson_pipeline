@@ -742,7 +742,7 @@
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <!-- SVG DAG Diagram -->
         <div class="lg:col-span-7 bg-slate-900/40 border border-slate-800 rounded-2xl p-4 overflow-x-auto">
-          <svg viewBox="0 0 720 500" class="w-full h-auto min-w-[560px] select-none" xmlns="http://www.w3.org/2000/svg">
+          <svg viewBox="0 0 720 556" class="w-full h-auto min-w-[560px] select-none" xmlns="http://www.w3.org/2000/svg">
             <defs>
               <marker id="dag-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
@@ -882,6 +882,13 @@
               <rect class="main-rect" width="290" height="54" rx="10" fill="#042f2e" stroke="#14b8a6" stroke-width="2" />
               <text x="145" y="22" text-anchor="middle" fill="#ccfbf1" font-size="12" font-weight="700">2f. observability</text>
               <text x="145" y="39" text-anchor="middle" fill="#5eead4" font-size="9" font-family="'JetBrains Mono'">Fluent Bit Solution B ➔ Kafka / VLogs</text>
+            </g>
+
+            <!-- Layer 5b: status-page (GKE only) -->
+            <g class="node-box" onclick="selectDagLayer('status-page')" transform="translate(100, 498)">
+              <rect class="main-rect" width="260" height="46" rx="10" fill="#042f2e" stroke="#2dd4bf" stroke-width="2" stroke-dasharray="4 2" />
+              <text x="130" y="20" text-anchor="middle" fill="#ccfbf1" font-size="11.5" font-weight="700">5b. status-page (GKE only)</text>
+              <text x="130" y="36" text-anchor="middle" fill="#5eead4" font-size="9" font-family="'JetBrains Mono'">./deploy/platform/status-page · 10m/32Mi</text>
             </g>
           </svg>
         </div>
@@ -1035,17 +1042,17 @@
             </div>
             <div class="flex justify-between text-slate-400">
               <span>Platform Reservation (sysReserved + Traefik/CNI + Flux + Vault + PG + KC + GW + Cert + Obs):</span>
-              <span id="calc-plat" class="text-amber-300">1805m CPU · 4360 MiB</span>
+              <span id="calc-plat" class="text-amber-300">1815m CPU · 4392 MiB</span>
             </div>
             <div class="flex justify-between text-slate-300 border-t border-slate-800 pt-2">
               <span>Available Application Pool:</span>
-              <span id="calc-pool" class="text-cyan-300 font-bold">1065m CPU · 2798 MiB</span>
+              <span id="calc-pool" class="text-cyan-300 font-bold">1055m CPU · 2766 MiB</span>
             </div>
             <div class="flex justify-between text-slate-200">
               <span>Per-Project 1/n Slice (<code class="text-cyan-300">Pool / n</code>):</span>
-              <span id="calc-slice" class="text-emerald-300 font-bold">355m CPU · 932 MiB</span>
+              <span id="calc-slice" class="text-emerald-300 font-bold">351m CPU · 922 MiB</span>
             </div>
-            <p class="text-[11px] text-amber-300/90 border-t border-slate-800 pt-2">ℹ Spec 017 Stage 1 GKE (2-node transition: 1 × e2-standard-2 On-Demand + drained 1 × e2-small Spot pending Stage 2 retirement): platform reservation is 1805m / 4360 MiB (controllers, fluent-bit, and wg-slot-agent drained onto ondemand-core, kustomize-controller maxSurge=0, openbao-daily-snapshot staggered to 00:15 UTC, and ephemeral Jobs/CronJobs excluded in multi-pool accounting while enforcing >= 50m / 192 MiB backup headroom on ondemand-core), yielding a 355m / 932 MiB slice at n=3 (proj-pn peak 250m / 384 MiB, quota 416Mi). On local-k3s / vps-k3s, retiring vault-registry-proxy (-25m / -64Mi) lowered platform reservation from 1395m / 5920 MiB to 1370m / 5856 MiB, and blog-content-mirror (+10m / +64Mi) brings it to 1380m / 5920 MiB.</p>
+            <p class="text-[11px] text-amber-300/90 border-t border-slate-800 pt-2">ℹ Spec 017 Stage 1 + Spec 018 PR 2 GKE (2-node transition: 1 × e2-standard-2 On-Demand + drained 1 × e2-small Spot pending Stage 2 retirement): platform reservation is 1815m / 4392 MiB (controllers, fluent-bit, wg-slot-agent, and status-page 10m / 32 MiB on ondemand-core, kustomize-controller maxSurge=0, openbao-daily-snapshot staggered to 00:15 UTC, and ephemeral Jobs/CronJobs excluded in multi-pool accounting while enforcing >= 50m / 192 MiB backup headroom on ondemand-core), yielding a 351m / 922 MiB slice at n=3 (proj-pn peak 150m / 384 MiB, quota 416Mi). On local-k3s (deprecated) / vps-k3s (TLS patch only), retiring vault-registry-proxy (-25m / -64Mi) lowered platform reservation from 1395m / 5920 MiB to 1370m / 5856 MiB, and blog-content-mirror (+10m / +64Mi) brings it to 1380m / 5920 MiB.</p>
           </div>
 
           <!-- Preflight Gate Verdict -->
@@ -1163,10 +1170,10 @@
             </div>
             <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
               <div class="flex justify-between items-center">
-                <span class="font-mono text-xs font-bold text-teal-300">Spec 018 — Public Status Page (status-page) · Phase 1 PR 1</span>
+                <span class="font-mono text-xs font-bold text-teal-300">Spec 018 — Public Status Page (status-page) · Implemented (gke-only rollout)</span>
                 <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">docs/designs/spec018-public-status-page.md</span>
               </div>
-              <p class="text-xs text-slate-400 mt-1">Zero-dependency Go 1.22 stdlib service (<code class="text-teal-300">services/status-page/</code>) polling kubelet <code class="text-teal-300">Pod.status</code> across <code class="text-teal-300">proj-*</code> with 90-day PVC JSON uptime &amp; binary-bucket hysteresis incident tracking, <code class="text-teal-300">atomic.Pointer</code> RAM-cached pre-gzipped <code class="text-teal-300">ETag</code>/<code class="text-teal-300">304</code> views (<code class="text-teal-300">?view=live</code> + <code class="text-teal-300">history_etag</code>), open + latest 20 resolved incident capping, bounded to <code class="text-teal-300">10m / 32Mi</code> Guaranteed QoS for <code class="text-teal-300">status.nacfson.cloud</code> (Constitution <code class="text-teal-300">v4.1.0</code>; manifests &amp; Edge TLS rollout in PR 2).</p>
+              <p class="text-xs text-slate-400 mt-1">Zero-dependency Go 1.22 stdlib service (<code class="text-teal-300">services/status-page/</code>) rolled out via <code class="text-teal-300">deploy/platform/status-page/</code> on <code class="text-teal-300">gke</code> only (<code class="text-teal-300">local-k3s</code> deprecated; <code class="text-teal-300">vps-k3s</code> carries only <code class="text-teal-300">Certificate/status-tls</code> patch), polling kubelet <code class="text-teal-300">Pod.status</code> across <code class="text-teal-300">proj-*</code> via namespace-scoped <code class="text-teal-300">Role/status-page-pod-reader</code>, protected by <code class="text-teal-300">platform/traefik</code>-only <code class="text-teal-300">NetworkPolicy/status-page-policy</code>, <code class="text-teal-300">PVC/status-page-data</code> (<code class="text-teal-300">prune: disabled</code>), and strict <code class="text-teal-300">/</code> + <code class="text-teal-300">/api/status</code> <code class="text-teal-300">IngressRoute</code> at <code class="text-teal-300">10m / 32Mi</code> Guaranteed QoS for <code class="text-teal-300">status.nacfson.cloud</code> (Constitution <code class="text-teal-300">v4.1.0</code>).</p>
             </div>
           </div>
         </div>
@@ -1322,7 +1329,7 @@
         image: 'traefik.io/v1alpha1 TLSStore',
         oss: 'Traefik CRD + cert-manager Certificates',
         res: 'Secret Storage Only',
-        desc: 'Centralized certificate store holding auth-tls, pn-tls, health-tls, and blog-tls Secrets in namespace platform. Traefik selects the matching certificate by SNI hostname automatically.',
+        desc: 'Centralized certificate store holding auth-tls, pn-tls, health-tls, blog-tls, and status-tls Secrets in namespace platform. Traefik selects the matching certificate by SNI hostname automatically.',
         bullets: [
           '➔ defaultCertificate is intentionally unset so unknown hosts get Traefik default cert.',
           '➔ Projects simply write tls: {} on their IngressRoute without owning TLS Secrets.',
@@ -2203,9 +2210,9 @@
         title: '3c. projects (Tenant Workloads)',
         path: './clusters/<env>/projects',
         deps: 'project-boundaries, project-boundaries-health, project-boundaries-blog',
-        desc: 'Reconciles tenant project Kustomizations (proj-pn, proj-health, proj-blog) using per-project reconciler ServiceAccounts. Right-sizes GKE pods to fit the 355m / 932 MiB 1/3 slice on ondemand-core.',
+        desc: 'Reconciles tenant project Kustomizations (proj-pn, proj-health, proj-blog) using per-project reconciler ServiceAccounts. Right-sizes GKE pods to fit the 351m / 922 MiB 1/3 slice on ondemand-core.',
         yaml: {
-          'gke': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# clusters/gke/projects/{proj-pn,proj-health,proj-blog}.yaml:\n- pn-frontend 50m/128Mi + pn-backend 100m/256Mi (peak 250m/384Mi <= 355m/932Mi)\n- health-frontend 50m/128Mi + health-backend 100m/256Mi\n- blog-web 50m/128Mi (maxSurge: 0)`,
+          'gke': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# clusters/gke/projects/{proj-pn,proj-health,proj-blog}.yaml:\n- pn-frontend 50m/128Mi + pn-backend 100m/256Mi (peak 150m/384Mi <= 351m/922Mi)\n- health-frontend 50m/128Mi + health-backend 100m/256Mi\n- blog-web 50m/128Mi (maxSurge: 0)`,
           'vps-k3s': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# Host(*.nacfson.cloud), peak 200m/640Mi`,
           'local-k3s': `dependsOn: [project-boundaries, project-boundaries-health, project-boundaries-blog]\n# Host(*.example.com), baseline 640Mi peak`
         }
@@ -2247,11 +2254,22 @@
         title: '6. tls (Centralized TLSStore & Certificates)',
         path: './deploy/platform/tls',
         deps: 'cert-manager, ingress, project-boundaries*',
-        desc: 'Creates ClusterIssuers (selfsigned, local-rehearsal-ca, letsencrypt-staging, letsencrypt-prod), TLSStore platform/default, and Certificates (auth-tls, pn-tls, health-tls, blog-tls) in namespace platform.',
+        desc: 'Creates ClusterIssuers (selfsigned, local-rehearsal-ca, letsencrypt-staging, letsencrypt-prod), TLSStore platform/default, and Certificates (auth-tls, pn-tls, health-tls, blog-tls, status-tls) in namespace platform.',
         yaml: {
-          'gke': `dependsOn: [cert-manager, ingress, project-boundaries, project-boundaries-health, project-boundaries-blog]\npatches:\n  - Certificates auth-tls, pn-tls, health-tls, blog-tls -> letsencrypt-prod`,
-          'vps-k3s': `dependsOn: [cert-manager, ingress, project-boundaries, project-boundaries-health]\npatches:\n  - Certificates auth-tls, pn-tls, health-tls, blog-tls -> letsencrypt-prod`,
-          'local-k3s': `dependsOn: [cert-manager, ingress, project-boundaries, project-boundaries-health]\n# Uses local-rehearsal-ca for *.example.com`
+          'gke': `dependsOn: [cert-manager, ingress, project-boundaries, project-boundaries-health, project-boundaries-blog]\npatches:\n  - Certificates auth-tls, pn-tls, health-tls, blog-tls, status-tls -> letsencrypt-prod`,
+          'vps-k3s': `dependsOn: [cert-manager, ingress, project-boundaries, project-boundaries-health, project-boundaries-blog]\npatches:\n  - Certificates auth-tls, pn-tls, health-tls, blog-tls, status-tls -> letsencrypt-prod`,
+          'local-k3s': `dependsOn: [cert-manager, ingress, project-boundaries, project-boundaries-health]\n# Deprecated; local-k3s is untouched in Spec 018 PR 2`
+        }
+      },
+      'status-page': {
+        title: '5b. status-page (Public Status Page — GKE only)',
+        path: './deploy/platform/status-page',
+        deps: 'governance, ingress, project-boundaries, project-boundaries-health, project-boundaries-blog',
+        desc: 'Deploys status-page (Go 1.22 stdlib, 10m/32Mi Guaranteed QoS, Recreate, 1Gi RWO PVC with prune: disabled) in namespace platform on gke only. NetworkPolicy/status-page-policy admits TCP 8080 strictly from platform/traefik (kube-system/traefik rejected) and egresses strictly to DNS + RFC1918 apiserver 443/6443. IngressRoute exposes strictly / and /api/status with strip-forged-headers.',
+        yaml: {
+          'gke': `dependsOn: [governance, ingress, project-boundaries, project-boundaries-health, project-boundaries-blog]\npath: ./deploy/platform/status-page\nwait: true\npatches:\n  - IngressRoute/status-page: Host(\`status.nacfson.cloud\`) && (Path(\`/\`) || Path(\`/api/status\`))\n  - ConfigMap/status-page-config: projects.json URLs -> https://{pn,health,blog}.nacfson.cloud`,
+          'vps-k3s': `# Omitted on vps-k3s: Certificate/status-tls patch only (no Deployment/status-page).`,
+          'local-k3s': `# Omitted on local-k3s (deprecated; untouched in Spec 018 PR 2).`
         }
       },
       'observability': {
@@ -2460,6 +2478,15 @@
         details: 'Runs in flux-system as ServiceAccount blog-content-mirror (Role: get gitrepositories/nacfson-blog-content only). Every 30s it reads status.artifact {url, revision, digest} from the Kubernetes API, downloads the revision-named tarball from source-controller only when the digest changes (URL must have the scheme and host of ARTIFACT_URL_PREFIX and name one .tar.gz file directly under its path, with no userinfo, query, fragment, encoded or dot segments; redirects refused; sha256 verified, 16 MiB cap), and serves it at GET /latest.tar.gz on :9090 with ETag = quoted digest, X-Artifact-Revision, and 304 on If-None-Match. proj-blog/blog-web polls this URL via FLUX_ARTIFACT_URL and holds no Kubernetes API token. Image: ghcr.io/nacfson/blog-content-mirror@sha256:dad7eb9532397125d915f362a74ae6ea35099cc38d2754b1d215d66531429bbf (amd64/arm64, built from 7e9e652 on pinned golang:1.22.12-alpine3.21 and distroless static-debian12:nonroot digests). Source-controller v1.9.5 names GitRepository artifacts <commit>.tar.gz and removes the deprecated latest.tar.gz symlink.'
       },
       {
+        cat: 'custom',
+        name: 'status-page',
+        ver: 'Go 1.22 (0 external deps)',
+        license: 'First-Party (Pure Go Stdlib)',
+        role: 'Read-Only Public Status Page (gke-only rollout, Spec 018)',
+        where: 'services/status-page/cmd/status-page/main.go & deploy/platform/status-page/',
+        details: 'Runs in platform as ServiceAccount status-page with namespace-scoped Role/status-page-pod-reader (pods get/list in proj-pn, proj-health, proj-blog only). Polls kubelet Pod.status every 30s, stores 90-day uptime & binary-bucket hysteresis incidents on 1Gi RWO PVC status-page-data (prune: disabled), serves pre-gzipped ETag/304 HTML and /api/status (?view=live) from atomic.Pointer cache at 10m/32Mi Guaranteed QoS (GOMEMLIMIT=24MiB). Image: ghcr.io/nacfson/status-page@sha256:8e10309885d9e20e9859bdafaf50c3589d90f82e100988a729202e6e13f63469.'
+      },
+      {
         cat: 'oss',
         name: 'cURL (curlimages/curl)',
         ver: '8.10.1',
@@ -2572,8 +2599,8 @@
 
       const allocCpu = env === 'gke' ? 2870 : (env === 'vps' ? 2000 : 4000);
       const allocMem = env === 'gke' ? 7158 : (env === 'vps' ? 10898 : 8192);
-      const platCpu = env === 'gke' ? 1805 : 1380;
-      const platMem = env === 'gke' ? 4360 : 5920;
+      const platCpu = env === 'gke' ? 1815 : 1380;
+      const platMem = env === 'gke' ? 4392 : 5920;
 
       const poolCpu = allocCpu - platCpu;
       const poolMem = allocMem - platMem;

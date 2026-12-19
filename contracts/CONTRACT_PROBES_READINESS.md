@@ -46,6 +46,8 @@ flowchart LR
 | **`vault-ai-proxy`** | `vault` | `startupProbe` | `httpGet` | `/startupz` | `8080` | 5-point live Kill-Switch & vulnerability self-audit passed (`127.0.0.1:8081` loopback, `:8080` route isolation, caller auth block, `__selftest__` RAM flip, OpenBao sync) | Quarantines pod (`Ready=False`) and halts Flux rollout |
 | **`vault-ai-proxy`** | `vault` | `readinessProbe` | `httpGet` | `/readyz` | `8080` | Startup self-audit passed and `127.0.0.1:8081` loopback listener is healthy | `Ready=False` (withholds proxy endpoints; **no container restart**) |
 | **`vault-ai-proxy`** | `vault` | `livenessProbe` | `httpGet` | `/healthz` | `8080` | Local Go proxy process is alive (process-local only) | Container killed & restarted |
+| **`status-page`** | `platform` | `readinessProbe` | `httpGet` | `/readyz` | `8080` | `/data` PVC state loaded and reconciled at boot (stays `200` across transient K8s API errors so cached page + stale banner remain servable) | `Ready=False` (`503` before initial store load; **no container restart**) |
+| **`status-page`** | `platform` | `livenessProbe` | `httpGet` | `/healthz` | `8080` | Local Go status-page HTTP server is alive (process-local only) | Container killed & restarted |
 
 ---
 
@@ -59,7 +61,7 @@ flowchart LR
    - [`deploy/platform/vault-proxies/db-proxy.yaml`](../deploy/platform/vault-proxies/db-proxy.yaml) MUST set `readinessProbe.httpGet.path: /readyz` and `livenessProbe.httpGet.path: /healthz`.
    - Enforced statically by `check_database_and_readiness_contract` in [`scripts/ci/platform-preflight.py`](../scripts/ci/platform-preflight.py) and tested in [`services/vault-proxies/cmd/db-proxy/main_test.go`](../services/vault-proxies/cmd/db-proxy/main_test.go).
 3. **Liveness Isolation Rule**:
-   - `GET /healthz` on any frontend, backend, or proxy container MUST NEVER query PostgreSQL, OpenBao, Keycloak, or a peer service.
+   - `GET /healthz` on any frontend, backend, proxy, or `status-page` container MUST NEVER query PostgreSQL, OpenBao, Keycloak, `kube-apiserver`, or a peer service.
 4. **Explicit Always-Restart Policy**:
    - Every always-on project `Deployment` (`frontend` and `backend`) MUST explicitly set `spec.template.spec.restartPolicy: Always`.
 

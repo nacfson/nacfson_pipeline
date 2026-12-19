@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 
 import argparse
+import ipaddress
 import json
 import math
 import os
 import re
 import sys
+from urllib.parse import urlparse
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1064,7 +1066,14 @@ def check_edge_tls(project_docs, platform_docs):
                 "detail": "project route entry point must be websecure only" + kept,
             })
 
-        for route in spec.get("routes") or []:
+        routes = spec.get("routes") or []
+        if not routes:
+            violations.append({
+                "rule": 2,
+                "object": obj,
+                "detail": "route match must name its hostname with Host()" + kept,
+            })
+        for route in routes:
             match_expr = route.get("match", "")
             has_forbidden = any(token in match_expr for token in ("HostRegexp", "HostSNI", "HostHeader"))
             host_groups = re.findall(r"Host\(([^)]*)\)", match_expr)
@@ -1099,16 +1108,55 @@ def check_edge_tls(project_docs, platform_docs):
             ns = (meta.get("labels") or {}).get("kustomize.toolkit.fluxcd.io/namespace", "")
         if ns != "platform":
             continue
+        name = meta.get("name", "")
         spec = doc.get("spec") or {}
-        if "websecure" not in (spec.get("entryPoints") or []):
+        if name == "http-to-https" and spec.get("entryPoints") == ["web"]:
             continue
+        obj = f"platform/IngressRoute/{name}"
         tls_field = spec.get("tls")
         if "tls" not in spec or not isinstance(tls_field, dict) or len(tls_field) > 0:
             violations.append({
                 "rule": 2,
-                "object": f"platform/IngressRoute/{meta.get('name', '')}",
+                "object": obj,
                 "detail": "route must declare tls: {} and let the platform select the certificate",
             })
+        if spec.get("entryPoints") != ["websecure"]:
+            violations.append({
+                "rule": 2,
+                "object": obj,
+                "detail": "platform route entry point must be websecure only",
+            })
+        routes = spec.get("routes") or []
+        if not routes:
+            violations.append({
+                "rule": 2,
+                "object": obj,
+                "detail": "route match must name its hostname with Host()",
+            })
+        for route in routes:
+            match_expr = (route or {}).get("match", "")
+            has_forbidden = any(token in match_expr for token in ("HostRegexp", "HostSNI", "HostHeader"))
+            host_groups = re.findall(r"Host\(([^)]*)\)", match_expr)
+            extracted_hosts = []
+            for grp in host_groups:
+                for h in re.findall(r"`([^`]+)`", grp):
+                    h_clean = h.strip()
+                    if h_clean:
+                        extracted_hosts.append(h_clean)
+            if has_forbidden or not extracted_hosts:
+                violations.append({
+                    "rule": 2,
+                    "object": obj,
+                    "detail": "route match must name its hostname with Host()",
+                })
+            else:
+                for h in extracted_hosts:
+                    if h.lower() not in covered_hosts:
+                        violations.append({
+                            "rule": 2,
+                            "object": obj,
+                            "detail": f"hostname {h} has no platform certificate; add it to deploy/platform/tls first",
+                        })
 
     for s in all_stores:
         s_ns = s.get("metadata", {}).get("namespace", "")
@@ -1192,6 +1240,502 @@ def check_edge_tls(project_docs, platform_docs):
                     "object": f"{c_ns}/Certificate/{c_name}",
                     "detail": f"certificate inventory: Certificate '{c_name}' outside platform namespace ({c_ns})",
                 })
+
+    return violations
+
+
+STATUS_PAGE_ROUTE_MATCH_RE = re.compile(
+    r"^Host\(`([^`]+)`\)\s*&&\s*(?:Path\(`(/|/api/status)`\)|\(\s*Path\(`(/|/api/status)`\)\s*\|\|\s*Path\(`(/|/api/status)`\)\s*\))$"
+)
+RFC1918_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+LINK_LOCAL_NETWORK = ipaddress.ip_network("169.254.0.0/16")
+CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _doc_ns(doc):
+    meta = doc.get("metadata") or {}
+    ns = meta.get("namespace", "")
+    if not ns:
+        ns = (meta.get("labels") or {}).get("kustomize.toolkit.fluxcd.io/namespace", "")
+    return ns
+
+
+def _netpol_selector_matches_labels(pod_selector, pod_labels):
+    if pod_selector is None or not isinstance(pod_selector, dict) or not pod_selector:
+        return True
+    for k, v in (pod_selector.get("matchLabels") or {}).items():
+        if pod_labels.get(k) != v:
+            return False
+    for expr in pod_selector.get("matchExpressions") or []:
+        if not isinstance(expr, dict):
+            return True
+        key = expr.get("key")
+        op = expr.get("operator")
+        values = set(expr.get("values") or [])
+        if op == "In":
+            if pod_labels.get(key) not in values:
+                return False
+        elif op == "NotIn":
+            if pod_labels.get(key) in values:
+                return False
+        elif op == "Exists":
+            if key not in pod_labels:
+                return False
+        elif op == "DoesNotExist":
+            if key in pod_labels:
+                return False
+        else:
+            return True
+    return True
+
+
+def _references_status_page_sa(doc):
+    for subj in doc.get("subjects") or []:
+        if (
+            isinstance(subj, dict)
+            and subj.get("kind") == "ServiceAccount"
+            and subj.get("name") == "status-page"
+            and (subj.get("namespace") or "") == "platform"
+        ):
+            return True
+    return False
+
+
+def check_status_page_contract(candidate_docs):
+    violations = []
+
+    def fail(obj, detail):
+        violations.append({"rule": 2, "object": obj, "detail": detail})
+
+    roles = {}
+    role_bindings = []
+    cluster_role_bindings = []
+    platform_objects = {
+        "ServiceAccount/status-page": None,
+        "ConfigMap/status-page-config": None,
+        "PersistentVolumeClaim/status-page-data": None,
+        "Deployment/status-page": None,
+        "Service/status-page": None,
+        "NetworkPolicy/status-page-policy": None,
+        "IngressRoute/status-page": None,
+    }
+    platform_netpols = []
+    platform_cilium_netpols = []
+
+    for doc in candidate_docs or []:
+        if not isinstance(doc, dict):
+            continue
+        kind = doc.get("kind", "")
+        meta = doc.get("metadata") or {}
+        name = meta.get("name", "")
+        ns = _doc_ns(doc)
+        if kind == "Role":
+            roles[(ns, name)] = doc
+        elif kind == "RoleBinding":
+            role_bindings.append(doc)
+        elif kind == "ClusterRoleBinding":
+            cluster_role_bindings.append(doc)
+        if ns == "platform":
+            key = f"{kind}/{name}"
+            if key in platform_objects:
+                platform_objects[key] = doc
+            if kind == "NetworkPolicy":
+                platform_netpols.append(doc)
+            elif kind == "CiliumNetworkPolicy":
+                platform_cilium_netpols.append(doc)
+
+    for crb in cluster_role_bindings:
+        if _references_status_page_sa(crb):
+            name = (crb.get("metadata") or {}).get("name", "")
+            fail(
+                f"ClusterRoleBinding/{name}",
+                "ClusterRoleBinding referencing platform/status-page is forbidden; use namespace-scoped RoleBinding in proj-*",
+            )
+
+    valid_rb_namespaces = set()
+    for rb in role_bindings:
+        if not _references_status_page_sa(rb):
+            continue
+        rb_ns = _doc_ns(rb)
+        rb_name = (rb.get("metadata") or {}).get("name", "")
+        rb_obj = f"{rb_ns}/RoleBinding/{rb_name}"
+        before = len(violations)
+        if not rb_ns.startswith("proj-"):
+            fail(rb_obj, f"status-page RoleBinding must reside in a proj-* namespace, got {rb_ns!r}")
+        role_ref = rb.get("roleRef") or {}
+        if role_ref.get("kind") != "Role" or role_ref.get("apiGroup") != "rbac.authorization.k8s.io":
+            fail(rb_obj, "status-page RoleBinding must reference a same-namespace Role in rbac.authorization.k8s.io")
+        else:
+            role_name = role_ref.get("name", "")
+            role_doc = roles.get((rb_ns, role_name))
+            if role_doc is None:
+                fail(rb_obj, f"status-page RoleBinding references missing Role {rb_ns}/{role_name}")
+            else:
+                rules = role_doc.get("rules") or []
+                role_obj = f"{rb_ns}/Role/{role_name}"
+                if not rules:
+                    fail(role_obj, "status-page Role must declare exactly pod get/list rules")
+                for rule in rules:
+                    if not isinstance(rule, dict):
+                        fail(role_obj, "status-page Role contains invalid rule")
+                        continue
+                    verbs = rule.get("verbs") or []
+                    if (
+                        rule.get("apiGroups") != [""]
+                        or rule.get("resources") != ["pods"]
+                        or not verbs
+                        or not set(verbs).issubset({"get", "list"})
+                        or rule.get("nonResourceURLs")
+                    ):
+                        fail(
+                            role_obj,
+                            "status-page Role may grant only apiGroups=[''], resources=['pods'], non-empty verbs subset of {'get', 'list'}",
+                        )
+        if len(violations) == before:
+            valid_rb_namespaces.add(rb_ns)
+
+    if not any(doc is not None for doc in platform_objects.values()):
+        return violations
+
+    for key, doc in platform_objects.items():
+        if doc is None:
+            fail(f"platform/{key}", f"missing required status-page runtime object platform/{key}")
+
+    for cnp in platform_cilium_netpols:
+        cnp_name = (cnp.get("metadata") or {}).get("name", "")
+        fail(
+            f"platform/CiliumNetworkPolicy/{cnp_name}",
+            "CiliumNetworkPolicy is prohibited in platform; use portable networking.k8s.io/v1 NetworkPolicy",
+        )
+
+    dep = platform_objects["Deployment/status-page"]
+    pod_labels = {"app.kubernetes.io/name": "status-page", "app.kubernetes.io/part-of": "platform"}
+    if dep is not None:
+        _, template_meta = get_pod_spec_and_meta(dep)
+        if isinstance(template_meta, dict) and isinstance(template_meta.get("labels"), dict):
+            pod_labels = template_meta["labels"]
+
+    for np_doc in platform_netpols:
+        np_name = (np_doc.get("metadata") or {}).get("name", "")
+        if np_name == "status-page-policy":
+            continue
+        np_selector = (np_doc.get("spec") or {}).get("podSelector")
+        if _netpol_selector_matches_labels(np_selector, pod_labels):
+            fail(
+                f"platform/NetworkPolicy/{np_name}",
+                f"additive NetworkPolicy {np_name} in platform matches status-page pods and is prohibited",
+            )
+
+    sa = platform_objects["ServiceAccount/status-page"]
+    if sa is not None and sa.get("automountServiceAccountToken") is not False:
+        fail("platform/ServiceAccount/status-page", "ServiceAccount/status-page must set automountServiceAccountToken: false")
+
+    ir = platform_objects["IngressRoute/status-page"]
+    matched_hosts = []
+    if ir is not None:
+        ir_obj = "platform/IngressRoute/status-page"
+        routes = (ir.get("spec") or {}).get("routes") or []
+        if not routes:
+            fail(ir_obj, "IngressRoute/status-page must declare non-empty routes")
+        covered_paths = set()
+        for route in routes:
+            if not isinstance(route, dict):
+                fail(ir_obj, "IngressRoute/status-page contains invalid route entry")
+                continue
+            mw_names = _middleware_names(route)
+            if "strip-forged-headers" not in mw_names:
+                fail(ir_obj, "IngressRoute/status-page must attach strip-forged-headers middleware")
+            if "forward-auth" in mw_names:
+                fail(ir_obj, "IngressRoute/status-page must not attach forward-auth middleware")
+            svcs = route.get("services") or []
+            if not svcs:
+                fail(ir_obj, "IngressRoute/status-page route must target status-page:8080")
+            for svc_ref in svcs:
+                if (
+                    not isinstance(svc_ref, dict)
+                    or svc_ref.get("name") != "status-page"
+                    or _as_port(svc_ref.get("port")) != 8080
+                    or svc_ref.get("namespace") not in (None, "", "platform")
+                    or svc_ref.get("kind", "Service") != "Service"
+                ):
+                    fail(ir_obj, "IngressRoute/status-page must route strictly to platform Service status-page port 8080")
+            match_expr = str(route.get("match") or "").strip()
+            if any(tok in match_expr for tok in ("PathPrefix", "PathRegexp", "/healthz", "/readyz")):
+                fail(ir_obj, f"IngressRoute/status-page match exposes forbidden path or matcher: {match_expr!r}")
+            m = STATUS_PAGE_ROUTE_MATCH_RE.match(match_expr)
+            if not m:
+                fail(ir_obj, f"IngressRoute/status-page match must allow only Host() with Path('/') and Path('/api/status'), got {match_expr!r}")
+            else:
+                matched_hosts.append(m.group(1))
+                for p_grp in (m.group(2), m.group(3), m.group(4)):
+                    if p_grp:
+                        covered_paths.add(p_grp)
+        if covered_paths != {"/", "/api/status"}:
+            fail(ir_obj, f"IngressRoute/status-page must expose exactly '/' and '/api/status', got {sorted(covered_paths)}")
+
+    ingress_uses_nacfson = any(h.lower().endswith(".nacfson.cloud") for h in matched_hosts)
+
+    cm = platform_objects["ConfigMap/status-page-config"]
+    configured_namespaces = set()
+    if cm is not None:
+        cm_obj = "platform/ConfigMap/status-page-config"
+        raw_json = (cm.get("data") or {}).get("projects.json")
+        if not isinstance(raw_json, str) or not raw_json.strip():
+            fail(cm_obj, "ConfigMap/status-page-config must define non-empty data.projects.json")
+        else:
+            try:
+                projects = json.loads(raw_json)
+            except Exception:
+                projects = None
+                fail(cm_obj, "ConfigMap/status-page-config data.projects.json is not valid JSON")
+            if projects is not None:
+                if not isinstance(projects, list) or not projects:
+                    fail(cm_obj, "ConfigMap/status-page-config data.projects.json must be a non-empty JSON array")
+                else:
+                    seen_ids = set()
+                    for entry in projects:
+                        if not isinstance(entry, dict):
+                            fail(cm_obj, "projects.json entries must be JSON objects")
+                            continue
+                        pid = entry.get("id")
+                        pname = entry.get("name")
+                        pns = entry.get("namespace")
+                        purl = entry.get("url")
+                        pworkloads = entry.get("workloads")
+                        if not isinstance(pid, str) or not pid.strip():
+                            fail(cm_obj, "projects.json entry missing non-empty string id")
+                        elif pid in seen_ids:
+                            fail(cm_obj, f"projects.json contains duplicate id {pid!r}")
+                        else:
+                            seen_ids.add(pid)
+                        if not isinstance(pname, str) or not pname.strip():
+                            fail(cm_obj, f"projects.json entry {pid!r} missing non-empty string name")
+                        if not isinstance(pns, str) or not pns.startswith("proj-"):
+                            fail(cm_obj, f"projects.json entry {pid!r} namespace must start with 'proj-', got {pns!r}")
+                        else:
+                            configured_namespaces.add(pns)
+                        if not isinstance(purl, str) or not purl.startswith("https://"):
+                            fail(cm_obj, f"projects.json entry {pid!r} url must use https://, got {purl!r}")
+                        else:
+                            parsed = urlparse(purl)
+                            host = (parsed.hostname or "").lower()
+                            if not host:
+                                fail(cm_obj, f"projects.json entry {pid!r} url missing host: {purl!r}")
+                            elif ingress_uses_nacfson and (host == "example.com" or host.endswith(".example.com")):
+                                fail(cm_obj, f"projects.json entry {pid!r} url must not use example.com when IngressRoute serves *.nacfson.cloud")
+                        if not isinstance(pworkloads, list) or not pworkloads or not all(isinstance(w, str) and w.strip() for w in pworkloads):
+                            fail(cm_obj, f"projects.json entry {pid!r} workloads must be a non-empty list of strings")
+
+    for req_ns in sorted(configured_namespaces):
+        if req_ns not in valid_rb_namespaces:
+            fail(
+                f"{req_ns}/RoleBinding/status-page-pod-reader",
+                f"missing valid status-page pod-reader Role and RoleBinding in configured namespace {req_ns}",
+            )
+
+    pvc = platform_objects["PersistentVolumeClaim/status-page-data"]
+    if pvc is not None:
+        ann = (pvc.get("metadata") or {}).get("annotations") or {}
+        if ann.get("kustomize.toolkit.fluxcd.io/prune") != "disabled":
+            fail("platform/PersistentVolumeClaim/status-page-data", "PVC/status-page-data must set kustomize.toolkit.fluxcd.io/prune: disabled")
+
+    if dep is not None:
+        dep_obj = "platform/Deployment/status-page"
+        spec = dep.get("spec") or {}
+        if spec.get("replicas") != 1:
+            fail(dep_obj, f"Deployment/status-page replicas must be 1, got {spec.get('replicas')!r}")
+        if (spec.get("strategy") or {}).get("type") != "Recreate":
+            fail(dep_obj, "Deployment/status-page strategy.type must be Recreate")
+        pod_spec, template_meta = get_pod_spec_and_meta(dep)
+        if not pod_spec:
+            fail(dep_obj, "Deployment/status-page missing pod template spec")
+        else:
+            tmpl_labels = template_meta.get("labels") if isinstance(template_meta, dict) else None
+            if not isinstance(tmpl_labels, dict) or tmpl_labels.get("app.kubernetes.io/name") != "status-page":
+                fail(dep_obj, "Deployment/status-page pod template labels must include app.kubernetes.io/name: status-page to bind status-page-policy")
+            sel_labels = (spec.get("selector") or {}).get("matchLabels")
+            if (
+                not isinstance(sel_labels, dict)
+                or sel_labels.get("app.kubernetes.io/name") != "status-page"
+                or (isinstance(tmpl_labels, dict) and any(tmpl_labels.get(k) != v for k, v in sel_labels.items()))
+            ):
+                fail(dep_obj, "Deployment/status-page spec.selector.matchLabels must select app.kubernetes.io/name: status-page and match pod template labels")
+            if pod_spec.get("serviceAccountName") != "status-page":
+                fail(dep_obj, f"Deployment/status-page serviceAccountName must be 'status-page', got {pod_spec.get('serviceAccountName')!r}")
+            for tol in pod_spec.get("tolerations") or []:
+                if isinstance(tol, dict) and tol.get("key") in ("cloud.google.com/gke-spot", "cloud.google.com/gke-provisioning", None, ""):
+                    fail(dep_obj, "Deployment/status-page must not tolerate spot node taints")
+            if pod_spec.get("initContainers"):
+                fail(dep_obj, "Deployment/status-page must not declare initContainers")
+            containers = pod_spec.get("containers") or []
+            if len(containers) != 1:
+                fail(dep_obj, f"Deployment/status-page must declare exactly 1 container, got {len(containers)}")
+            else:
+                c = containers[0]
+                c_obj = f"{dep_obj}:{c.get('name', '')}"
+                img = str(c.get("image") or "").strip()
+                _, sep, digest = img.partition("@sha256:")
+                if not _image_pinned_by_digest(img) or not PROJECT_IMAGE_DIGEST_RE.match(img) or (sep and set(digest) == {"0"}):
+                    fail(c_obj, f"status-page image {img!r} must pin a non-placeholder @sha256 digest from ghcr.io/nacfson or nacfson-public GAR")
+                res = c.get("resources") or {}
+                req = res.get("requests") or {}
+                lim = res.get("limits") or {}
+                cpu_req = parse_cpu(req.get("cpu"))
+                cpu_lim = parse_cpu(lim.get("cpu"))
+                mem_req = parse_memory_mib(req.get("memory"))
+                mem_lim = parse_memory_mib(lim.get("memory"))
+                if cpu_req is None or cpu_lim is None or cpu_req <= 0 or cpu_req != cpu_lim or cpu_lim > 10:
+                    fail(c_obj, f"status-page CPU must use Guaranteed QoS <= 10m, got req={req.get('cpu')!r} lim={lim.get('cpu')!r}")
+                if mem_req is None or mem_lim is None or mem_req <= 0 or mem_req != mem_lim or mem_lim > 64:
+                    fail(c_obj, f"status-page memory must use Guaranteed QoS <= 64Mi, got req={req.get('memory')!r} lim={lim.get('memory')!r}")
+                pod_sc = pod_spec.get("securityContext") or {}
+                c_sc = c.get("securityContext") or {}
+                if c_sc.get("runAsNonRoot") is False or (c_sc.get("runAsNonRoot") is not True and pod_sc.get("runAsNonRoot") is not True):
+                    fail(c_obj, "status-page must set runAsNonRoot: true")
+                if c_sc.get("privileged") is True:
+                    fail(c_obj, "status-page must not set privileged: true")
+                if c_sc.get("readOnlyRootFilesystem") is not True:
+                    fail(c_obj, "status-page must set readOnlyRootFilesystem: true")
+                if c_sc.get("allowPrivilegeEscalation") is not False:
+                    fail(c_obj, "status-page must set allowPrivilegeEscalation: false")
+                if "ALL" not in ((c_sc.get("capabilities") or {}).get("drop") or []):
+                    fail(c_obj, "status-page must drop ALL capabilities")
+                l_path = ((c.get("livenessProbe") or {}).get("httpGet") or {}).get("path")
+                r_path = ((c.get("readinessProbe") or {}).get("httpGet") or {}).get("path")
+                if l_path != "/healthz":
+                    fail(c_obj, f"status-page livenessProbe must hit /healthz, got {l_path!r}")
+                if r_path != "/readyz":
+                    fail(c_obj, f"status-page readinessProbe must hit /readyz, got {r_path!r}")
+
+    svc = platform_objects["Service/status-page"]
+    if svc is not None:
+        svc_obj = "platform/Service/status-page"
+        svc_spec = svc.get("spec") or {}
+        if svc_spec.get("type", "ClusterIP") != "ClusterIP":
+            fail(svc_obj, f"Service/status-page must be type ClusterIP, got {svc_spec.get('type')!r}")
+        svc_sel = svc_spec.get("selector")
+        if not isinstance(svc_sel, dict) or svc_sel.get("app.kubernetes.io/name") != "status-page":
+            fail(svc_obj, "Service/status-page spec.selector must include app.kubernetes.io/name: status-page")
+        port_nums = [_as_port(p.get("port")) for p in (svc_spec.get("ports") or []) if isinstance(p, dict)]
+        if port_nums != [8080]:
+            fail(svc_obj, f"Service/status-page must expose port 8080 only, got {port_nums}")
+
+    netpol = platform_objects["NetworkPolicy/status-page-policy"]
+    if netpol is not None:
+        np_obj = "platform/NetworkPolicy/status-page-policy"
+        spec = netpol.get("spec") or {}
+        if spec.get("podSelector") != {"matchLabels": {"app.kubernetes.io/name": "status-page"}}:
+            fail(np_obj, "status-page-policy must select strictly app.kubernetes.io/name: status-page")
+        ptypes = spec.get("policyTypes") or []
+        if len(ptypes) != 2 or set(ptypes) != {"Ingress", "Egress"}:
+            fail(np_obj, f"status-page-policy policyTypes must be ['Ingress', 'Egress'], got {ptypes!r}")
+        ingress_rules = spec.get("ingress") or []
+        if not ingress_rules:
+            fail(np_obj, "status-page-policy must declare explicit ingress rules")
+        for rule in ingress_rules:
+            if not isinstance(rule, dict):
+                fail(np_obj, "status-page-policy contains invalid ingress rule")
+                continue
+            peers = rule.get("from") or []
+            ports = rule.get("ports") or []
+            if not peers or not ports:
+                fail(np_obj, "status-page-policy ingress rule must declare explicit 'from' peers and 'ports'")
+                continue
+            for p in ports:
+                if (
+                    not isinstance(p, dict)
+                    or p.get("endPort") is not None
+                    or (str(p.get("protocol") or "TCP").upper(), _as_port(p.get("port"))) != ("TCP", 8080)
+                ):
+                    fail(np_obj, f"status-page-policy ingress must allow TCP 8080 only (no endPort), got {ports!r}")
+            for peer in peers:
+                if (
+                    not isinstance(peer, dict)
+                    or set(peer.keys()) != {"namespaceSelector", "podSelector"}
+                    or peer.get("namespaceSelector") != {"matchLabels": {"kubernetes.io/metadata.name": "platform"}}
+                    or peer.get("podSelector") != {"matchLabels": {"app.kubernetes.io/name": "traefik"}}
+                ):
+                    fail(np_obj, "status-page-policy ingress must admit strictly platform/traefik (kube-system/traefik is prohibited)")
+
+        egress_rules = spec.get("egress") or []
+        if not egress_rules:
+            fail(np_obj, "status-page-policy must declare explicit egress rules")
+        has_dns = False
+        has_apiserver = False
+        for rule in egress_rules:
+            if not isinstance(rule, dict):
+                fail(np_obj, "status-page-policy contains invalid egress rule")
+                continue
+            peers = rule.get("to") or []
+            ports = rule.get("ports") or []
+            if not peers or not ports:
+                fail(np_obj, "status-page-policy egress rule must declare explicit 'to' peers and 'ports'")
+                continue
+            port_set = set()
+            bad_port = False
+            for p in ports:
+                if not isinstance(p, dict) or p.get("endPort") is not None:
+                    bad_port = True
+                    continue
+                proto = str(p.get("protocol") or "TCP").upper()
+                port_num = _as_port(p.get("port"))
+                if proto not in ("TCP", "UDP") or port_num is None:
+                    bad_port = True
+                    continue
+                port_set.add((proto, port_num))
+            if bad_port:
+                fail(np_obj, f"status-page-policy egress contains invalid port definition: {ports!r}")
+                continue
+            if all(_is_portable_dns_peer(peer) for peer in peers):
+                if port_set.issubset({("UDP", 53), ("TCP", 53)}):
+                    has_dns = True
+                else:
+                    fail(np_obj, f"status-page-policy DNS egress must allow only UDP/TCP 53, got {ports!r}")
+                continue
+            if all(isinstance(peer, dict) and set(peer.keys()) == {"ipBlock"} and isinstance(peer.get("ipBlock"), dict) for peer in peers):
+                rule_ok = True
+                for peer in peers:
+                    cidr = str(peer["ipBlock"].get("cidr") or "").strip()
+                    try:
+                        net = ipaddress.ip_network(cidr, strict=False)
+                    except ValueError:
+                        fail(np_obj, f"status-page-policy egress contains invalid CIDR {cidr!r}")
+                        rule_ok = False
+                        continue
+                    if net.version != 4 or net.prefixlen == 0 or net.overlaps(LINK_LOCAL_NETWORK):
+                        fail(np_obj, f"status-page-policy egress CIDR {cidr!r} is prohibited")
+                        rule_ok = False
+                        continue
+                    if any(net.subnet_of(r) for r in RFC1918_NETWORKS):
+                        if not port_set.issubset({("TCP", 443), ("TCP", 6443)}):
+                            fail(np_obj, f"status-page-policy RFC1918 egress must allow only TCP 443/6443, got {ports!r}")
+                            rule_ok = False
+                    elif (
+                        net.prefixlen == 32
+                        and net.is_global
+                        and not net.is_loopback
+                        and not net.is_multicast
+                        and not net.is_unspecified
+                        and not net.overlaps(CGNAT_NETWORK)
+                    ):
+                        if port_set != {("TCP", 443)}:
+                            fail(np_obj, f"status-page-policy public /32 egress must allow TCP 443 only, got {ports!r}")
+                            rule_ok = False
+                    else:
+                        fail(np_obj, f"status-page-policy egress CIDR {cidr!r} is prohibited (only RFC1918 or non-link-local public /32 allowed)")
+                        rule_ok = False
+                if rule_ok:
+                    has_apiserver = True
+                continue
+            fail(np_obj, "status-page-policy egress rule must target strictly portable DNS or scoped apiserver ipBlock peers")
+        if not has_dns:
+            fail(np_obj, "status-page-policy missing portable kube-dns/node-local-dns egress rule")
+        if not has_apiserver:
+            fail(np_obj, "status-page-policy missing scoped kube-apiserver ipBlock egress rule")
 
     return violations
 
@@ -1895,6 +2439,14 @@ def main():
             status = STATUS_REJECTED_ISOLATION
             if not rejection_reason:
                 rejection_reason = notify_gw_violations[0]["detail"]
+            exit_code = 1
+
+        status_page_violations = check_status_page_contract(candidate_docs)
+        if status_page_violations:
+            violations.extend(status_page_violations)
+            status = STATUS_REJECTED_ISOLATION
+            if not rejection_reason:
+                rejection_reason = status_page_violations[0]["detail"]
             exit_code = 1
 
         placeholder_violations = check_placeholder_image_digests(candidate_docs)
