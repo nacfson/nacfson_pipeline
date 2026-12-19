@@ -8,6 +8,7 @@ on:
       - "services/error-pipeline/**"
       - "services/wg-slot-agent/**"
       - "services/blog-content-mirror/**"
+      - "services/status-page/**"
       - "gateway/**"
       - ".github/workflows/build-images.yaml"
       - "scripts/ci/select-build-images.py"

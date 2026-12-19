@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nacfson.cloud Status</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%2322c55e'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#0b1120;--card:#111827;--border:#1f2937;--text:#f3f4f6;--muted:#9ca3af;--ok:#22c55e;--partial:#f59e0b;--major:#ef4444;--unknown:#6b7280;--link:#38bdf8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5}
+main{max-width:860px;margin:0 auto;padding:28px 18px 48px}
+header{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+h1{font-size:1.35rem;margin:0}
+.sub{font-size:.85rem;color:var(--muted)}
+.banner{padding:16px 18px;border-radius:10px;font-weight:600;margin-bottom:14px;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+.banner-operational{background:rgba(34,197,94,.12);border-color:rgba(34,197,94,.35);color:#86efac}
+.banner-partial_outage{background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35);color:#fcd34d}
+.banner-major_outage{background:rgba(239,68,68,.12);border-color:rgba(239,68,68,.35);color:#fca5a5}
+.banner-unknown{background:rgba(107,114,128,.16);border-color:rgba(107,114,128,.4);color:#d1d5db}
+.stale-note{padding:10px 14px;border-radius:8px;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.35);color:#fcd34d;font-size:.88rem;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px 18px;margin-bottom:14px}
+.proj-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.proj-name{font-weight:600;color:var(--text);text-decoration:none}
+.proj-name:hover{color:var(--link);text-decoration:underline}
+.proj-meta{display:flex;align-items:center;gap:10px;font-size:.85rem}
+.pill{padding:2px 9px;border-radius:999px;font-size:.78rem;font-weight:600}
+.pill-operational{background:rgba(34,197,94,.16);color:#86efac}
+.pill-partial_outage{background:rgba(245,158,11,.16);color:#fcd34d}
+.pill-major_outage{background:rgba(239,68,68,.16);color:#fca5a5}
+.pill-unknown{background:rgba(107,114,128,.22);color:#d1d5db}
+.pill-stale{background:rgba(245,158,11,.16);color:#fcd34d}
+.bars{display:grid;grid-template-columns:repeat(90,minmax(0,1fr));gap:2px;height:28px;margin:8px 0 6px}
+.bar{border-radius:2px;display:block;height:100%}
+.bar-operational{background:var(--ok)}
+.bar-partial_outage{background:var(--partial)}
+.bar-major_outage{background:var(--major)}
+.bar-no_data{background:#283244}
+.bar-axis{display:flex;justify-content:space-between;font-size:.75rem;color:var(--muted)}
+h2{font-size:1.05rem;margin:26px 0 12px}
+.inc-item{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:10px}
+.inc-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px}
+.inc-meta{font-size:.82rem;color:var(--muted)}
+.empty{color:var(--muted);font-size:.9rem}
+</style>
+</head>
+<body>
+<main id="status-root" data-history-etag="{{.HistoryETag}}" data-window-days="{{.WindowDays}}">
+  <header>
+    <h1>nacfson.cloud Status</h1>
+    <div class="sub">Last poll: <span id="last-sample">{{if .LastSampleAt}}{{formatTime .LastSampleAt}}{{else}}pending{{end}}</span> UTC</div>
+  </header>
+
+  <div id="overall-banner" class="banner banner-{{.Status}}">
+    <span id="overall-text">{{bannerLabel .Status}}</span>
+    <span class="sub">{{.WindowDays}}-day history</span>
+  </div>
+
+  <div id="stale-banner" class="stale-note" {{if not .Stale}}hidden{{end}}>Status data may be stale for one or more components. Displayed uptime reflects the most recent successful Kubernetes pod status poll.</div>
+
+  <section id="projects-list">
+    {{range .Projects}}
+    <article class="card" data-project-id="{{.ID}}">
+      <div class="proj-head">
+        <a class="proj-name" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Name}}</a>
+        <div class="proj-meta">
+          <span class="sub proj-uptime">{{uptimeLabel .Uptime90Pct}}</span>
+          {{if .Stale}}<span class="pill pill-stale">Stale</span>{{end}}
+          <span class="pill pill-{{.Status}}">{{statusLabel .Status}}</span>
+        </div>
+      </div>
+      <div class="bars">
+        {{range .Days}}<span class="bar bar-{{.Status}}" data-date="{{.Date}}" title="{{barTitle .}}"></span>{{end}}
+      </div>
+      <div class="bar-axis"><span>{{.WindowDays}} days ago</span><span>Today (UTC)</span></div>
+    </article>
+    {{end}}
+  </section>
+
+  <h2>Incident History</h2>
+  <section id="incidents-list">
+    {{if .Incidents}}
+      {{range .Incidents}}
+      <article class="inc-item">
+        <div class="inc-head">
+          <strong>{{.ProjectName}}</strong>
+          <div>
+            <span class="pill pill-{{.Severity}}">{{statusLabel .Severity}}</span>
+            <span class="pill pill-{{if eq .Status "open"}}partial_outage{{else}}operational{{end}}">{{.Status}}</span>
+          </div>
+        </div>
+        <div class="inc-meta">
+          Started: {{formatTimeVal .StartedAt}} UTC ·
+          {{if .EndedAt}}Resolved: {{formatTime .EndedAt}} UTC · Duration: {{formatDuration .DurationSeconds}}{{else}}Ongoing ({{formatDuration .DurationSeconds}}){{end}}
+        </div>
+      </article>
+      {{end}}
+    {{else}}
+      <p class="empty">No incidents recorded in the last {{.WindowDays}} days.</p>
+    {{end}}
+  </section>
+</main>
+<script>
+(function(){
+  const labels = {
+    operational: "Operational",
+    partial_outage: "Partial Outage",
+    major_outage: "Major Outage",
+    unknown: "Unknown"
+  };
+  const banners = {
+    operational: "All Systems Operational",
+    partial_outage: "Partial System Outage",
+    major_outage: "Major System Outage",
+    unknown: "Status Unavailable"
+  };
+  function fmtDur(sec) {
+    if (sec < 60) return sec + "s";
+    const m = Math.floor(sec / 60);
+    if (m < 60) return m + "m";
+    const h = Math.floor(m / 60);
+    return h + "h " + (m % 60) + "m";
+  }
+  function fmtTime(iso) {
+    return iso ? iso.replace("T", " ").replace(/\.\d+Z$/, "Z").replace("Z", "") : "pending";
+  }
+  function isSafeURL(raw) {
+    try {
+      const u = new URL(raw);
+      return u.protocol === "https:" || u.protocol === "http:";
+    } catch (_) {
+      return false;
+    }
+  }
+  const root = document.getElementById("status-root");
+  let currentHistoryEtag = root ? (root.dataset.historyEtag || "") : "";
+
+  function renderTop(data) {
+    const banner = document.getElementById("overall-banner");
+    const bannerText = document.getElementById("overall-text");
+    if (banner && bannerText) {
+      banner.className = "banner banner-" + data.status;
+      bannerText.textContent = banners[data.status] || "Status Unavailable";
+    }
+    const lastEl = document.getElementById("last-sample");
+    if (lastEl) lastEl.textContent = data.last_sample_at ? fmtTime(data.last_sample_at) : "pending";
+    const staleEl = document.getElementById("stale-banner");
+    if (staleEl) staleEl.hidden = !data.stale;
+  }
+
+  function renderMeta(meta, statusVal, staleVal, uptime90) {
+    meta.replaceChildren();
+    const up = document.createElement("span");
+    up.className = "sub proj-uptime";
+    up.textContent = typeof uptime90 === "number" ? uptime90.toFixed(2) + "% uptime" : "No data";
+    meta.appendChild(up);
+    if (staleVal) {
+      const sp = document.createElement("span");
+      sp.className = "pill pill-stale";
+      sp.textContent = "Stale";
+      meta.appendChild(sp);
+    }
+    const st = document.createElement("span");
+    st.className = "pill pill-" + statusVal;
+    st.textContent = labels[statusVal] || statusVal;
+    meta.appendChild(st);
+  }
+
+  function renderFullProjects(data) {
+    const projRoot = document.getElementById("projects-list");
+    if (!projRoot || !Array.isArray(data.projects)) return;
+    projRoot.replaceChildren();
+    for (const p of data.projects) {
+      const card = document.createElement("article");
+      card.className = "card";
+      card.dataset.projectId = p.id;
+      const head = document.createElement("div");
+      head.className = "proj-head";
+      const link = document.createElement("a");
+      link.className = "proj-name";
+      if (isSafeURL(p.url)) {
+        link.href = p.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+      }
+      link.textContent = p.name;
+      const meta = document.createElement("div");
+      meta.className = "proj-meta";
+      renderMeta(meta, p.status, p.stale, p.uptime_90d_pct);
+      head.appendChild(link);
+      head.appendChild(meta);
+      card.appendChild(head);
+
+      const bars = document.createElement("div");
+      bars.className = "bars";
+      for (const d of p.days || []) {
+        const b = document.createElement("span");
+        b.className = "bar bar-" + d.status;
+        b.dataset.date = d.date;
+        const pctStr = typeof d.uptime_pct === "number" ? d.uptime_pct.toFixed(2) + "%" : "no data";
+        b.title = d.date + " — " + pctStr;
+        bars.appendChild(b);
+      }
+      card.appendChild(bars);
+
+      const axis = document.createElement("div");
+      axis.className = "bar-axis";
+      const l1 = document.createElement("span");
+      l1.textContent = data.window_days + " days ago";
+      const l2 = document.createElement("span");
+      l2.textContent = "Today (UTC)";
+      axis.appendChild(l1);
+      axis.appendChild(l2);
+      card.appendChild(axis);
+      projRoot.appendChild(card);
+    }
+  }
+
+  function patchLiveProjects(data) {
+    const projRoot = document.getElementById("projects-list");
+    if (!projRoot || !Array.isArray(data.projects)) return false;
+    if (projRoot.children.length !== data.projects.length) return false;
+    const byID = new Map();
+    for (const child of projRoot.children) {
+      if (child.dataset && child.dataset.projectId) {
+        byID.set(child.dataset.projectId, child);
+      }
+    }
+    const updates = [];
+    for (const p of data.projects) {
+      if (!p.today || !p.today.date) return false;
+      const card = byID.get(p.id);
+      if (!card) return false;
+      const bars = card.querySelector(".bars");
+      const lastBar = bars ? bars.lastElementChild : null;
+      if (!lastBar || lastBar.dataset.date !== p.today.date) return false;
+      const meta = card.querySelector(".proj-meta");
+      if (!meta) return false;
+      updates.push({ meta, lastBar, p });
+    }
+    for (const u of updates) {
+      renderMeta(u.meta, u.p.status, u.p.stale, u.p.uptime_90d_pct);
+      u.lastBar.className = "bar bar-" + u.p.today.status;
+      const pctStr = typeof u.p.today.uptime_pct === "number" ? u.p.today.uptime_pct.toFixed(2) + "%" : "no data";
+      u.lastBar.title = u.p.today.date + " — " + pctStr;
+    }
+    return true;
+  }
+
+  function renderIncidents(data) {
+    const incRoot = document.getElementById("incidents-list");
+    if (!incRoot || !Array.isArray(data.incidents)) return;
+    incRoot.replaceChildren();
+    if (data.incidents.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = "No incidents recorded in the last " + data.window_days + " days.";
+      incRoot.appendChild(empty);
+      return;
+    }
+    for (const inc of data.incidents) {
+      const item = document.createElement("article");
+      item.className = "inc-item";
+      const ih = document.createElement("div");
+      ih.className = "inc-head";
+      const title = document.createElement("strong");
+      title.textContent = inc.project_name;
+      const badges = document.createElement("div");
+      const sev = document.createElement("span");
+      sev.className = "pill pill-" + inc.severity;
+      sev.textContent = labels[inc.severity] || inc.severity;
+      const is = document.createElement("span");
+      is.className = "pill pill-" + (inc.status === "open" ? "partial_outage" : "operational");
+      is.textContent = inc.status;
+      badges.appendChild(sev);
+      badges.appendChild(document.createTextNode(" "));
+      badges.appendChild(is);
+      ih.appendChild(title);
+      ih.appendChild(badges);
+      item.appendChild(ih);
+
+      const im = document.createElement("div");
+      im.className = "inc-meta";
+      if (inc.ended_at) {
+        im.textContent = "Started: " + fmtTime(inc.started_at) + " UTC · Resolved: " + fmtTime(inc.ended_at) + " UTC · Duration: " + fmtDur(inc.duration_seconds);
+      } else {
+        im.textContent = "Started: " + fmtTime(inc.started_at) + " UTC · Ongoing (" + fmtDur(inc.duration_seconds) + ")";
+      }
+      item.appendChild(im);
+      incRoot.appendChild(item);
+    }
+  }
+
+  async function refresh() {
+    try {
+      const resp = await fetch("/api/status?view=live", { cache: "no-cache" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const historyChanged = !!(data.history_etag && data.history_etag !== currentHistoryEtag);
+      if (historyChanged || !patchLiveProjects(data)) {
+        const fullResp = await fetch("/api/status", { cache: "no-cache" });
+        if (!fullResp.ok) return;
+        const fullData = await fullResp.json();
+        if (fullData.history_etag) currentHistoryEtag = fullData.history_etag;
+        if (root && currentHistoryEtag) root.dataset.historyEtag = currentHistoryEtag;
+        renderTop(fullData);
+        renderFullProjects(fullData);
+        renderIncidents(fullData);
+        return;
+      }
+      renderTop(data);
+      renderIncidents(data);
+    } catch (_) {}
+  }
+  setInterval(refresh, 60000);
+})();
+</script>
+</body>
+</html>

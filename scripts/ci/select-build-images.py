@@ -145,6 +145,22 @@ IMAGES: tuple[dict, ...] = (
         ),
     },
     {
+        "name": "status-page",
+        "context": "services/status-page",
+        "dockerfile": "services/status-page/Dockerfile",
+        "image_name": "status-page",
+        "cmd_pkg": "services/status-page/cmd/status-page",
+        "watch_paths": (
+            "services/status-page/Dockerfile",
+            "services/status-page/go.mod",
+            "services/status-page/cmd/status-page/",
+            "services/status-page/internal/kube/",
+            "services/status-page/internal/status/",
+            "services/status-page/internal/store/",
+            "services/status-page/internal/web/",
+        ),
+    },
+    {
         "name": "platform-auth-gateway",
         "context": "gateway",
         "dockerfile": "gateway/Dockerfile",
