@@ -1294,6 +1294,7 @@ def _netpol_selector_matches_labels(pod_selector, pod_labels):
 
 
 STATUS_PAGE_FORBIDDEN_GROUPS = (
+    "system:authenticated",
     "system:serviceaccounts",
     "system:serviceaccounts:platform",
 )

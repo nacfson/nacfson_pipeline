@@ -421,18 +421,21 @@ class StatusPageContractTests(unittest.TestCase):
         missing_rb = _remove(copy.deepcopy(self.gke_docs), "RoleBinding", "status-page-pod-reader", "proj-blog")
         self.assertIn("proj-blog", _details(preflight.check_status_page_contract(missing_rb)))
 
-        for group_name in ("system:serviceaccounts", "system:serviceaccounts:platform"):
-            with self.subTest(crb_group=group_name):
-                docs = copy.deepcopy(self.gke_docs) + [{
-                    "apiVersion": "rbac.authorization.k8s.io/v1",
-                    "kind": "ClusterRoleBinding",
-                    "metadata": {"name": "sa-group-all"},
-                    "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"},
-                    "subjects": [{"apiGroup": "rbac.authorization.k8s.io", "kind": "Group", "name": group_name}],
-                }]
-                self.assertIn("ClusterRoleBinding", _details(preflight.check_status_page_contract(docs)))
-
+        for group_name in ("system:authenticated", "system:serviceaccounts", "system:serviceaccounts:platform"):
             for api_group in ("rbac.authorization.k8s.io", None):
+                with self.subTest(crb_group=group_name, api_group=api_group):
+                    subj = {"kind": "Group", "name": group_name}
+                    if api_group is not None:
+                        subj["apiGroup"] = api_group
+                    docs = copy.deepcopy(self.gke_docs) + [{
+                        "apiVersion": "rbac.authorization.k8s.io/v1",
+                        "kind": "ClusterRoleBinding",
+                        "metadata": {"name": "sa-group-all"},
+                        "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"},
+                        "subjects": [subj],
+                    }]
+                    self.assertIn("ClusterRoleBinding", _details(preflight.check_status_page_contract(docs)))
+
                 with self.subTest(rb_group=group_name, api_group=api_group):
                     subj = {"kind": "Group", "name": group_name}
                     if api_group is not None:
