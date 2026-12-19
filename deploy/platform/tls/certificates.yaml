@@ -83,3 +83,24 @@ spec:
     algorithm: ECDSA
     size: 256
     rotationPolicy: Always
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: status-tls
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: platform
+spec:
+  secretName: status-tls
+  renewBefore: 720h
+  dnsNames:
+    - status.example.com
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: local-rehearsal-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always

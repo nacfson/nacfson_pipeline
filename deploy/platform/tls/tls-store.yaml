@@ -12,3 +12,4 @@ spec:
     - secretName: pn-tls
     - secretName: health-tls
     - secretName: blog-tls
+    - secretName: status-tls

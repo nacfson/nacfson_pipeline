@@ -1,6 +1,6 @@
 # Spec 018: Public Status Page (`status-page`)
 
-- **Status:** Accepted (Phase 1 Implemented; Manifest Rollout Pending PR 2)
+- **Status:** Implemented
 - **Date:** 2026-12-17
 - **Author:** nacfson
 - **Primary Components:** `services/status-page/`, `deploy/platform/status-page/`, `deploy/projects/*/boundary/status-reader-rbac.yaml`, `deploy/platform/tls/`, `clusters/*/layers.yaml`, `scripts/ci/platform-preflight.py`, `scripts/ci/render-invariants.py`, `CONSTITUTION.md` (`v4.1.0`)
@@ -30,7 +30,7 @@
 | **`1A`** | Binary-bucket incident hysteresis | Poll every `30s`. Update `live_state` on sample 1; require `2` consecutive matching ticks (`60s`) in a binary bucket (`non_operational` vs. `operational`) to open or resolve an incident, backdated to `pending_since`, frozen across `unknown` API blips, and enforced identically across pod restarts. |
 | **`2A`** | Strict uptime & incident-backed bar color | `uptime_pct = round(operational_samples / known_samples * 100, 2)` (`null` if `known == 0`); `uptime_90d_pct` aggregates 90-day sums with the same formula. Daily bar color (`days[].status`) derives strictly from confirmed incidents overlapping that UTC day (`major_outage` / `partial_outage` / `operational`, or `no_data` when `known == 0`), so suppressed 1-tick `maxUnavailable: 1` deploy blips never paint unexplained red/amber bars. |
 | **`3A`** | Resource envelope | Guaranteed QoS `requests == limits` at `10m` CPU / `32Mi` memory with `GOMEMLIMIT=24MiB`, preflight-capped at `<= 10m` CPU / `<= 64Mi` memory. |
-| **`4A`** | Environment overlay scope | Wire `Kustomization/status-page` in `clusters/gke/layers.yaml` (`status.nacfson.cloud`) and `clusters/local-k3s/layers.yaml` (`status.example.com` + `local-rehearsal-ca`). Wire only the `Certificate/status-tls` patch on transitional `clusters/vps-k3s/layers.yaml`. |
+| **`4A`** | Environment overlay scope *(Amended in PR 2)* | `local-k3s` is deprecated (files/namespaces retained untouched, no wiring or validation). PR 2 is **gke-only** for `Kustomization/status-page` (`status.nacfson.cloud`, `*.nacfson.cloud` URLs) and the `PersistentVolumeClaim/status-page-data` prune invariant. Retain only the `Certificate/status-tls` patch on transitional `clusters/vps-k3s/layers.yaml` (no `Deployment/status-page` on `vps-k3s`). |
 | **`5A`** | Constitution `v4.1.0` co-update | Bump `CONSTITUTION.md` from `4.0.0` to `4.1.0` in PR 1 with Core Rule 4 text (`the read-only public status page (Spec 018)`) and `Spec 018` in Dependencies, co-updating `AGENTS.md`, `tests/hooks/test_arch_doc_sync.py`, and `docs/platform-architecture.html`. |
 | **`6A`** | Public display & private restarts | Render friendly component names (`Project PN`, `Health`, `Blog`) with clickable public URLs (`https://pn.nacfson.cloud`, `https://health.nacfson.cloud`, `https://blog.nacfson.cloud`; `*.example.com` on `local-k3s`). Track daily aggregate container `restarts` strictly in `/data/days/YYYY-MM-DD.json`, omitted from HTML and `/api/status`. |
 | **`7A`** | Minimal public surface & no wildcard CORS | Restrict `IngressRoute/platform/status-page` strictly to `Host(\`status.nacfson.cloud\`) && (Path(\`/\`) || Path(\`/api/status\`))` so `/healthz` and `/readyz` stay cluster-internal; omit `Access-Control-Allow-Origin` headers on `/api/status`. |
@@ -41,9 +41,9 @@
 - **`[2]` Binary-bucket escalation & restart-safe hysteresis:** Escalations (`partial_outage` -> `major_outage`) within the open window increment the same `non_operational` streak rather than resetting it; open-incident escalation stays one continuous incident recording `peak_severity`; `unknown` ticks freeze hysteresis; resolve requires 2 consecutive `operational` ticks even across pod restarts.
 - **`[3]` Partial-namespace staleness:** Top-level `last_sample_at = min(p.last_sample_at)` (null if any project has never succeeded); top-level `stale = any(p.stale)`; overall banner evaluates known projects only (`unknown` never fabricates an outage and renders a stale-data warning alongside `All Systems Operational`).
 - **`[4]` Multi-file crash atomicity & midnight rollover:** Always flush `incidents.json` before `state.json`, reconcile open incidents vs. `state.json` on startup, quarantine any corrupt JSON file (`.corrupt.<unixts>`) rather than crashing, and maintain `dirtyDays` so UTC midnight rollover flushes the closing day before pruning.
-- **`[5]` Hardened preflight & NetworkPolicy assertions:** Enforce full `candidate_docs` inspection of `status-page` Deployment QoS/security, Traefik-only `:8080` ingress, DNS + RFC1918/master `:443/:6443` egress (explicitly rejecting `0.0.0.0/0`, `169.254.169.254/32`, `:80`, `:8080`, `:8200`, `:5432`), and exhaustive RBAC verification (zero `ClusterRoleBinding`, `RoleBinding` in `proj-*` only pointing to namespace `Role` on `pods` `get`/`list`).
+- **`[5]` Hardened preflight & NetworkPolicy assertions:** Enforce full `candidate_docs` inspection of the 7-object `status-page` bundle (ServiceAccount, ConfigMap schema/URL check, PVC prune, Deployment QoS/security, Service, IngressRoute, NetworkPolicy), `platform/traefik`-only `:8080` ingress (`kube-system/traefik` rejected), additive `NetworkPolicy` + `CiliumNetworkPolicy` ban in `platform`, DNS + RFC1918/public `/32` `:443/:6443` egress (explicitly rejecting `0.0.0.0/0`, `169.254.169.254/32`, non-`/32` public CIDRs, `:80`, `:8080`, `:8200`, `:5432`), and split unconditional + runtime-gated RBAC verification (zero `ClusterRoleBinding`, `RoleBinding` in `proj-*` only pointing to namespace `Role` on `pods` `get`/`list`).
 - **`[6]` MCP-first live verification & empirical checks:** Split live checks between `nacfson-debug` MCP calls and operator read-only CLI checks (`kubectl top`, `kubectl get pvc`, `verify-tls.sh`).
-- **`[7]` Bounded restart tracking, RLock discipline & unguarded PVC pruning:** Seed `seenRestarts` on boot without back-crediting historical restarts and prune disappeared Pod UIDs; snapshot/render under `RLock` before writing HTTP responses; enforce `PersistentVolumeClaim/status-page-data` prune protection unconditionally on `gke` and `local-k3s`.
+- **`[7]` Bounded restart tracking, RLock discipline & unguarded PVC pruning:** Seed `seenRestarts` on boot without back-crediting historical restarts and prune disappeared Pod UIDs; snapshot/render under `RLock` before writing HTTP responses; enforce `PersistentVolumeClaim/status-page-data` prune protection unconditionally in `platform` on `gke` (gke-only) and reject unannotated `status-page-data` PVCs in any environment.
 
 ---
 
@@ -72,23 +72,23 @@
 - `services/status-page/internal/store/store.go` — Mutex-guarded `/data` JSON persistence (`state.json`, `days/YYYY-MM-DD.json`, `incidents.json`), atomic temp+fsync+rename+dirSync, transition write ordering, startup reconciliation, `.corrupt.<ts>` quarantine, `dirtyDays` midnight rollover flush, 90-day pruning (1,000 internal resolved retention; open + latest 20 resolved emitted publicly), `history_etag` computation, and unlock-after `onUpdate` hook.
 - `services/status-page/internal/web/server.go` + `templates/index.html` (`//go:embed`) — Go 1.22 `ServeMux` serving `/` and `/api/status` publicly from an `atomic.Pointer[CachedViews]` pre-rendered/pre-gzipped cache (rebuilt at boot and each `30s` `RecordPoll`, zero per-request serialization), strong `ETag`/`304 Not Modified`, `?view=live` (`today` + `history_etag` reusing bars 1–89 in the browser), strict CSP3/security headers, zero leaked internal identifiers, plus cluster-internal `/healthz` and `/readyz`.
 
-### 4.2 Manifests, Boundary RBAC & Flux Layers (Deferred to PR 2)
+### 4.2 Manifests, Boundary RBAC & Flux Layers (Implemented in PR 2)
 
 - **Workload manifests (`deploy/platform/status-page/`):**
   - `kustomization.yaml`, `service-account.yaml` (`automountServiceAccountToken: false` on SA, `true` only on Deployment pod), `configmap.yaml` (`projects.json`), `pvc.yaml` (`status-page-data`, `1Gi` `ReadWriteOnce`, `kustomize.toolkit.fluxcd.io/prune: disabled`, `platform.nacfson.io/protection: retain-data`), `deployment.yaml` (`replicas: 1`, `strategy.type: Recreate`, `10m/32Mi`, `GOMEMLIMIT=24MiB`, UID `65532`, `readOnlyRootFilesystem: true`, `capabilities.drop: [ALL]`, `/healthz` + `/readyz`), `service.yaml` (`ClusterIP` `:8080`), `network-policy.yaml` (`status-page-policy`), and `ingress-route.yaml` (`entryPoints: [websecure]`, `tls: {}`, `strip-forged-headers`).
 - **Network firewall (`NetworkPolicy/platform/status-page-policy`):**
   - Required because `platform` has no default-deny `NetworkPolicy` while `proj-*` NetworkPolicies admit `:80/:8080` from any `platform` pod and `openbao-ingress-policy` admits `:8200` from any `platform` pod.
-  - Ingress: TCP `8080` strictly from `traefik` pods in `platform` and `kube-system`.
-  - Egress: DNS UDP/TCP `53` (`kube-dns`/`node-local-dns`) + RFC1918 TCP `443`/`6443` (`kube-apiserver`) only. Zero egress to `proj-*`, OpenBao, Keycloak/Postgres, `169.254.169.254/32`, or `0.0.0.0/0`.
+  - Ingress: TCP `8080` strictly from `platform/traefik` (`namespaceSelector: kubernetes.io/metadata.name=platform` + `podSelector: app.kubernetes.io/name=traefik`); `kube-system/traefik` is dropped and rejected by preflight (`local-k3s` deprecated).
+  - Egress: DNS UDP/TCP `53` (`kube-dns`/`node-local-dns`) + RFC1918 TCP `443`/`6443` (`kube-apiserver`) only (preflight also accepts narrow non-link-local public `/32` on TCP `443`). Zero egress to `proj-*`, OpenBao, Keycloak/Postgres, `169.254.169.254/32`, or `0.0.0.0/0`.
 - **Namespace-scoped pod-reader RBAC (zero `ClusterRole`):**
   - `deploy/projects/pn/boundary/status-reader-rbac.yaml` (`proj-pn`)
   - `deploy/projects/health/boundary/status-reader-rbac.yaml` (`proj-health`)
   - `deploy/projects/blog/boundary/status-reader-rbac.yaml` (`proj-blog`)
   - Each creates strictly `Role/status-page-pod-reader` (`apiGroups: [""]`, `resources: ["pods"]`, `verbs: ["get", "list"]`) and `RoleBinding/status-page-pod-reader` binding `ServiceAccount/platform/status-page`.
-- **Edge TLS & Flux overlays:**
+- **Edge TLS & Flux overlays (`gke-only` runtime rollout; `local-k3s` deprecated):**
   - `deploy/platform/tls/certificates.yaml` (`Certificate/status-tls`, base `status.example.com` + `local-rehearsal-ca`) and `deploy/platform/tls/tls-store.yaml` (`- secretName: status-tls`).
-  - `clusters/gke/layers.yaml`: patch `Certificate/status-tls` to `status.nacfson.cloud` + `letsencrypt-prod`; add `Kustomization/status-page` (`dependsOn: governance, ingress, project-boundaries, project-boundaries-health, project-boundaries-blog`) with literal host patch (`status.nacfson.cloud`, zero `postBuild` outside `ingress`) and public URL patches.
-  - `clusters/local-k3s/layers.yaml`: add `Kustomization/status-page` using base `status.example.com` + `*.example.com` URLs.
+  - `clusters/gke/layers.yaml`: patch `Certificate/status-tls` to `status.nacfson.cloud` + `letsencrypt-prod`; add `Kustomization/status-page` (`dependsOn: governance, ingress, project-boundaries, project-boundaries-health, project-boundaries-blog`) with literal host patch (`status.nacfson.cloud`, zero `postBuild` outside `ingress`) and `https://{pn,health,blog}.nacfson.cloud` URL patches (taint-only `ondemand-core` placement, no `nodeSelector`).
+  - `clusters/local-k3s/layers.yaml`: deprecated and untouched (no `Kustomization/status-page`, zero file/namespace deletions).
   - `clusters/vps-k3s/layers.yaml`: patch only `Certificate/status-tls` (`status.nacfson.cloud` + `letsencrypt-prod`), omitting `Deployment/status-page`.
 
 ---
@@ -132,7 +132,7 @@ All non-`GET`/`HEAD` requests return `405 Method Not Allowed` with `Allow: GET, 
 
 1. **PR 1 (this phase):** `spec018-public-status-page.md`, `SITEMAP.md`, `CONSTITUTION.md` (`v4.1.0`), `AGENTS.md`, `tests/hooks/test_arch_doc_sync.py`, `docs/platform-architecture.html`, `services/status-page/` Go service + unit tests, and CI build/test wiring (`scripts/ci/select-build-images.py`, `.github/workflows/build-images.yaml`, `.github/workflows/ci.yaml`, `tests/preflight/test_select_build_images.py`). Wait for multi-arch GHCR publish on `main` to capture immutable `@sha256` digest.
 2. **Operator Prerequisite:** Create DNS `A` record `status.nacfson.cloud -> <gke-ingress-ip>` and confirm public resolution (`dig +short status.nacfson.cloud`).
-3. **PR 2:** Add `deploy/platform/status-page/`, boundary RBAC (`proj-*`), `Certificate/status-tls` + `TLSStore/default`, Flux wiring across `gke`/`local-k3s`/`vps-k3s`, `platform-preflight.py` (`check_status_page_contract` + `check_edge_tls`), `render-invariants.py` (unconditional `status-page-data` prune check on `gke`/`local-k3s`), negative contract tests, `CONTRACT_*.md`, `DEPENDENCIES.md`, `ARCHITECTURE.md`, and `docs/platform-architecture.html`.
+3. **PR 2 (Implemented):** Add `deploy/platform/status-page/`, boundary RBAC (`proj-*`), `Certificate/status-tls` + `TLSStore/default`, gke-only Flux wiring + `vps-k3s` `Certificate/status-tls` patch (`local-k3s` deprecated and untouched), `platform-preflight.py` (`check_status_page_contract` + hardened `check_edge_tls`), `render-invariants.py` (gke-only `status-page-data` prune check in `platform` plus unannotated rejection everywhere), offline negative contract tests, `CONTRACT_*.md`, `DEPENDENCIES.md`, `ARCHITECTURE.md`, and `docs/platform-architecture.html`.
 
 ### Split Live Verification & Rollback
 

@@ -35,6 +35,32 @@ def load_yaml_docs(file_path):
 
 
 
+def check_status_page_pvc_prune(environment, rendered_docs):
+    errors = []
+    found_valid_platform = False
+    for doc in rendered_docs or []:
+        if not isinstance(doc, dict) or doc.get("kind") != "PersistentVolumeClaim":
+            continue
+        meta = doc.get("metadata") or {}
+        if meta.get("name") != "status-page-data":
+            continue
+        ns = meta.get("namespace", "")
+        ann = meta.get("annotations") or {}
+        if ann.get("kustomize.toolkit.fluxcd.io/prune") != "disabled":
+            errors.append(
+                f"Invariant 5 violation: Missing required annotation kustomize.toolkit.fluxcd.io/prune: disabled "
+                f"on PersistentVolumeClaim/{ns}/status-page-data"
+            )
+        elif ns == "platform":
+            found_valid_platform = True
+    if environment == "gke" and not found_valid_platform:
+        errors.append(
+            "Invariant 5 violation: Missing required annotation kustomize.toolkit.fluxcd.io/prune: disabled "
+            "on PersistentVolumeClaim/platform/status-page-data"
+        )
+    return errors
+
+
 def check_gke_edge(rendered_docs):
     errors = []
     found_traefik_svc = False
@@ -175,6 +201,8 @@ def main():
     for req in required_annotations:
         if req not in found_annotations:
             errors.append(f"Invariant 5 violation: Missing required annotation {req[2]}: {req[3]} on {req[0]}/{req[1]}")
+
+    errors.extend(check_status_page_pvc_prune(args.environment, rendered_docs))
 
     proj_dir = os.path.join(env_dir, "projects")
     if os.path.isdir(proj_dir):
