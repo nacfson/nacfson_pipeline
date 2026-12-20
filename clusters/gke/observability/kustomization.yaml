@@ -44,69 +44,13 @@ patches:
                 secret:
                   secretName: fluent-bit-kafka-client
                   defaultMode: 0440
-  - target:
-      kind: StatefulSet
-      name: victorialogs
-    patch: |-
-      $patch: delete
-      apiVersion: apps/v1
-      kind: StatefulSet
-      metadata:
-        name: victorialogs
-  - target:
-      kind: Service
-      name: victorialogs
-    patch: |-
-      $patch: delete
-      apiVersion: v1
-      kind: Service
-      metadata:
-        name: victorialogs
-  - target:
-      kind: NetworkPolicy
-      name: victorialogs-ingress
-    patch: |-
-      $patch: delete
-      apiVersion: networking.k8s.io/v1
-      kind: NetworkPolicy
-      metadata:
-        name: victorialogs-ingress
-  - target:
-      kind: Deployment
-      name: error-detector
-    patch: |-
-      $patch: delete
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: error-detector
-  - target:
-      kind: PersistentVolumeClaim
-      name: error-detector-state
-    patch: |-
-      $patch: delete
-      apiVersion: v1
-      kind: PersistentVolumeClaim
-      metadata:
-        name: error-detector-state
-  - target:
-      kind: ServiceAccount
-      name: error-detector
-    patch: |-
-      $patch: delete
-      apiVersion: v1
-      kind: ServiceAccount
-      metadata:
-        name: error-detector
-  - target:
-      kind: NetworkPolicy
-      name: error-detector-egress
-    patch: |-
-      $patch: delete
-      apiVersion: networking.k8s.io/v1
-      kind: NetworkPolicy
-      metadata:
-        name: error-detector-egress
+  - patch: '{$patch: delete, apiVersion: apps/v1, kind: StatefulSet, metadata: {name: victorialogs, namespace: observability}}'
+  - patch: '{$patch: delete, apiVersion: v1, kind: Service, metadata: {name: victorialogs, namespace: observability}}'
+  - patch: '{$patch: delete, apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: victorialogs-ingress, namespace: observability}}'
+  - patch: '{$patch: delete, apiVersion: apps/v1, kind: Deployment, metadata: {name: error-detector, namespace: observability}}'
+  - patch: '{$patch: delete, apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: error-detector-state, namespace: observability}}'
+  - patch: '{$patch: delete, apiVersion: v1, kind: ServiceAccount, metadata: {name: error-detector, namespace: observability}}'
+  - patch: '{$patch: delete, apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: error-detector-egress, namespace: observability}}'
   - target:
       kind: NetworkPolicy
       name: fluent-bit-egress

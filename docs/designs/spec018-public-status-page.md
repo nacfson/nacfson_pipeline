@@ -3,7 +3,7 @@
 - **Status:** Implemented
 - **Date:** 2026-12-17
 - **Author:** nacfson
-- **Primary Components:** `services/status-page/`, `deploy/platform/status-page/`, `deploy/projects/*/boundary/status-reader-rbac.yaml`, `deploy/platform/tls/`, `clusters/*/layers.yaml`, `scripts/ci/platform-preflight.py`, `scripts/ci/render-invariants.py`, `CONSTITUTION.md` (`v4.1.0`)
+- **Primary Components:** `services/status-page/`, `deploy/platform/status-page/`, `deploy/projects/*/boundary/rbac.yaml`, `deploy/platform/tls/`, `clusters/*/layers.yaml`, `scripts/ci/platform-preflight.py`, `scripts/ci/render-invariants.py`, `CONSTITUTION.md` (`v4.1.0`)
 
 ---
 
@@ -81,9 +81,9 @@
   - Ingress: TCP `8080` strictly from `platform/traefik` (`namespaceSelector: kubernetes.io/metadata.name=platform` + `podSelector: app.kubernetes.io/name=traefik`); `kube-system/traefik` is dropped and rejected by preflight (`local-k3s` deprecated).
   - Egress: DNS UDP/TCP `53` (`kube-dns`/`node-local-dns`) + RFC1918 TCP `443`/`6443` (`kube-apiserver`) only (preflight also accepts narrow non-link-local public `/32` on TCP `443`). Zero egress to `proj-*`, OpenBao, Keycloak/Postgres, `169.254.169.254/32`, or `0.0.0.0/0`.
 - **Namespace-scoped pod-reader RBAC (zero `ClusterRole`):**
-  - `deploy/projects/pn/boundary/status-reader-rbac.yaml` (`proj-pn`)
-  - `deploy/projects/health/boundary/status-reader-rbac.yaml` (`proj-health`)
-  - `deploy/projects/blog/boundary/status-reader-rbac.yaml` (`proj-blog`)
+  - `deploy/projects/pn/boundary/rbac.yaml` (`proj-pn`)
+  - `deploy/projects/health/boundary/rbac.yaml` (`proj-health`)
+  - `deploy/projects/blog/boundary/rbac.yaml` (`proj-blog`)
   - Each creates strictly `Role/status-page-pod-reader` (`apiGroups: [""]`, `resources: ["pods"]`, `verbs: ["get", "list"]`) and `RoleBinding/status-page-pod-reader` binding `ServiceAccount/platform/status-page`.
 - **Edge TLS & Flux overlays (`gke-only` runtime rollout; `local-k3s` deprecated):**
   - `deploy/platform/tls/certificates.yaml` (`Certificate/status-tls`, base `status.example.com` + `local-rehearsal-ca`) and `deploy/platform/tls/tls-store.yaml` (`- secretName: status-tls`).

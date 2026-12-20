@@ -1311,6 +1311,130 @@ spec:
         self.assertEqual(rc_headroom, 1)
         self.assertIn("headroom", data_headroom.get("rejectionReason", "").lower())
 
+    def test_35_project_ingress_rejects_kube_system_and_non_platform_peers(self):
+        import yaml
+
+        base_policy = """
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: project-demo-isolation
+  namespace: proj-demo
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              name: platform
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: demo-frontend
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchExpressions:
+              - key: k8s-app
+                operator: In
+                values:
+                  - kube-dns
+                  - node-local-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+"""
+        rc_ok, data_ok = self._run_yaml(base_policy)
+        self.assertEqual(rc_ok, 0, data_ok.get("rejectionReason"))
+
+        bad_rules = {
+            "kube_system_traefik": {
+                "from": [{
+                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
+                }],
+                "ports": [{"protocol": "TCP", "port": 8080}],
+            },
+            "kube_system_name_label": {
+                "from": [{"namespaceSelector": {"matchLabels": {"name": "kube-system"}}}],
+                "ports": [{"protocol": "TCP", "port": 8080}],
+            },
+            "kube_system_match_expr": {
+                "from": [{
+                    "namespaceSelector": {
+                        "matchExpressions": [{"key": "kubernetes.io/metadata.name", "operator": "In", "values": ["kube-system"]}],
+                    },
+                }],
+                "ports": [{"protocol": "TCP", "port": 8080}],
+            },
+            "empty_namespace_selector": {
+                "from": [{"namespaceSelector": {}}],
+                "ports": [{"protocol": "TCP", "port": 8080}],
+            },
+            "omitted_from": {
+                "ports": [{"protocol": "TCP", "port": 8080}],
+            },
+            "empty_from": {
+                "from": [],
+                "ports": [{"protocol": "TCP", "port": 8080}],
+            },
+            "empty_peer": {
+                "from": [{}],
+                "ports": [{"protocol": "TCP", "port": 8080}],
+            },
+            "foreign_namespace": {
+                "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "identity"}}}],
+                "ports": [{"protocol": "TCP", "port": 8080}],
+            },
+            "ip_block_peer": {
+                "from": [{"ipBlock": {"cidr": "10.0.0.0/8"}}],
+                "ports": [{"protocol": "TCP", "port": 8080}],
+            },
+        }
+        for case, bad_rule in bad_rules.items():
+            with self.subTest(case=case):
+                doc = yaml.safe_load(base_policy)
+                doc["spec"]["ingress"].append(bad_rule)
+                rc, data = self._run_yaml(yaml.safe_dump(doc, sort_keys=False))
+                self.assertEqual(rc, 1, data)
+                self.assertEqual(data.get("validationStatus"), "REJECTED_ISOLATION")
+                if "kube_system" in case:
+                    self.assertIn("kube-system", data.get("rejectionReason", ""))
+
+        for slug in ("pn", "health", "blog"):
+            with self.subTest(project=slug):
+                policy_path = os.path.join(BASE_DIR, "deploy", "projects", slug, "boundary", "network-policy.yaml")
+                with open(policy_path, encoding="utf-8") as fh:
+                    policy_text = fh.read()
+                policy_doc = yaml.safe_load(policy_text)
+                self.assertNotIn("kube-system", yaml.safe_dump(policy_doc["spec"]["ingress"]))
+                self.assertNotIn("traefik", yaml.safe_dump(policy_doc["spec"]["ingress"]))
+                self.assertIn("kube-system", yaml.safe_dump(policy_doc["spec"]["egress"]))
+                sign_in_path = os.path.join(BASE_DIR, "deploy", "projects", slug, "boundary", "sign-in.yaml")
+                with open(sign_in_path, encoding="utf-8") as fh:
+                    sign_in_text = fh.read()
+                parts = [policy_text, sign_in_text]
+                if slug == "pn":
+                    te_path = os.path.join(BASE_DIR, "deploy", "projects", "pn", "boundary", "translation-egress.yaml")
+                    with open(te_path, encoding="utf-8") as fh:
+                        parts.append(fh.read())
+                rc_live, data_live = self._run_yaml("\n---\n".join(parts))
+                self.assertEqual(rc_live, 0, data_live.get("rejectionReason"))
+
 
 if __name__ == "__main__":
     unittest.main()

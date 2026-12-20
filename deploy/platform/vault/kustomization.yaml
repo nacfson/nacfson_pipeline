@@ -4,10 +4,8 @@ kind: Kustomization
 namespace: vault
 
 resources:
-  - namespace.yaml
+  - openbao-base.yaml
   - network-policy.yaml
-  - openbao-config.yaml
   - openbao-statefulset.yaml
-  - openbao-service.yaml
   - backup-cronjob.yaml
   - service-accounts.yaml

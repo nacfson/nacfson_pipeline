@@ -174,6 +174,93 @@ def _gateway_or_signin_egress(rule):
     return hits
 
 
+def _is_platform_namespace_selector(ns_selector):
+    if not isinstance(ns_selector, dict) or ns_selector.get("matchExpressions"):
+        return False
+    labels = ns_selector.get("matchLabels")
+    if not isinstance(labels, dict) or not labels:
+        return False
+    allowed_keys = {"name", "kubernetes.io/metadata.name"}
+    return set(labels.keys()).issubset(allowed_keys) and all(v == "platform" for v in labels.values())
+
+
+def _mentions_kube_system(ns_selector):
+    if not isinstance(ns_selector, dict):
+        return False
+    labels = ns_selector.get("matchLabels") or {}
+    if isinstance(labels, dict) and any(str(v) == "kube-system" for v in labels.values()):
+        return True
+    for expr in ns_selector.get("matchExpressions") or []:
+        if isinstance(expr, dict) and "kube-system" in [str(v) for v in (expr.get("values") or [])]:
+            return True
+    return False
+
+
+def _project_ingress_violations(doc, obj, kept):
+    violations = []
+    ingress_rules = (doc.get("spec") or {}).get("ingress")
+    if ingress_rules is None:
+        return violations
+    if not isinstance(ingress_rules, list):
+        violations.append({
+            "rule": 2,
+            "object": obj,
+            "detail": "project NetworkPolicy ingress must be a list of rules" + kept,
+        })
+        return violations
+    for rule in ingress_rules:
+        if not isinstance(rule, dict):
+            violations.append({
+                "rule": 2,
+                "object": obj,
+                "detail": "project NetworkPolicy ingress rule must be an object" + kept,
+            })
+            continue
+        peers = rule.get("from")
+        if not isinstance(peers, list) or not peers:
+            violations.append({
+                "rule": 2,
+                "object": obj,
+                "detail": "project NetworkPolicy ingress rule must declare explicit non-empty 'from' peers (unrestricted ingress including kube-system is prohibited)" + kept,
+            })
+            continue
+        for peer in peers:
+            if not isinstance(peer, dict) or not peer:
+                violations.append({
+                    "rule": 2,
+                    "object": obj,
+                    "detail": "project NetworkPolicy ingress peer must not be empty (unrestricted ingress including kube-system is prohibited)" + kept,
+                })
+                continue
+            if "ipBlock" in peer and peer["ipBlock"] is not None:
+                violations.append({
+                    "rule": 2,
+                    "object": obj,
+                    "detail": "project NetworkPolicy ingress must not allow ipBlock peers (only platform namespace or intra-namespace podSelector allowed)" + kept,
+                })
+                continue
+            if "namespaceSelector" in peer:
+                ns_selector = peer.get("namespaceSelector")
+                if not _is_platform_namespace_selector(ns_selector):
+                    if _mentions_kube_system(ns_selector):
+                        detail = "project NetworkPolicy ingress must not allow kube-system peers (platform-only cross-namespace ingress)"
+                    else:
+                        detail = "project NetworkPolicy cross-namespace ingress must select strictly the platform namespace (kube-system and other foreign namespaces are prohibited)"
+                    violations.append({
+                        "rule": 2,
+                        "object": obj,
+                        "detail": detail + kept,
+                    })
+                continue
+            if "podSelector" not in peer or not isinstance(peer.get("podSelector"), dict):
+                violations.append({
+                    "rule": 2,
+                    "object": obj,
+                    "detail": "project NetworkPolicy ingress peer must declare platform namespaceSelector or intra-namespace podSelector" + kept,
+                })
+    return violations
+
+
 def check_project_doors(projects_dict):
     violations = []
     kept = "; last accepted door is not replaced"
@@ -192,6 +279,7 @@ def check_project_doors(projects_dict):
             if doc.get("kind") != "NetworkPolicy":
                 continue
             obj = f"{proj_id}/NetworkPolicy/{(doc.get('metadata') or {}).get('name', '')}"
+            violations.extend(_project_ingress_violations(doc, obj, kept))
             for rule in (doc.get("spec") or {}).get("egress") or []:
                 for name, ports in _gateway_or_signin_egress(rule):
                     gateway_confirm = name == "gateway" and ports == [8080]

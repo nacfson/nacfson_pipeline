@@ -6,8 +6,6 @@ namespace: oci-link
 resources:
   - namespace.yaml
   - rbac.yaml
-  - runner-rbac.yaml
-  - ops-relay-rbac.yaml
   - certificaterequest-policy.yaml
   - network-policy.yaml
   - keygen-job.yaml
