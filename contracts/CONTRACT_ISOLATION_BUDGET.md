@@ -29,7 +29,7 @@ Every project namespace (`deploy/projects/<slug>/boundary/`) and workload (`depl
 
 Zero CNI-specific `cilium.io/v2` `CiliumNetworkPolicy` manifests exist in `deploy/` or `clusters/{local-k3s,gke}/`. Each project namespace enforces standard `networking.k8s.io/v1` default-deny `Ingress` + `Egress` policies identically on `local-k3s` (Cilium with `policy-cidr-match-mode: "nodes"`) and `gke` (GKE Dataplane V2):
 - **Ingress**:
-  - From `platform` namespace (`Deployment/traefik` on GKE) and `kube-system` (`app.kubernetes.io/name: traefik` on K3s) on declared door ports (`80`, `8080`).
+  - Cross-namespace ingress strictly from the `platform` namespace (`Deployment/traefik` on GKE) on declared door ports (`80`, `8080`). Legacy `kube-system` (`traefik`), other foreign namespaces, `ipBlock`, and unrestricted (`from: []` / `namespaceSelector: {}`) ingress peers into `proj-*` are rejected by [`scripts/ci/platform-preflight.py`](../scripts/ci/platform-preflight.py).
   - Intra-namespace from `<slug>-frontend` to `<slug>-backend` on port `8080`.
 - **Egress**:
   - To `kube-system` pods matching `k8s-app In [kube-dns, node-local-dns]` on UDP/TCP port `53` (covering K3s CoreDNS and GKE Dataplane V2 NodeLocal DNSCache), enforced across all non-`flux-system` `NetworkPolicy` manifests by [`scripts/ci/platform-preflight.py`](../scripts/ci/platform-preflight.py).

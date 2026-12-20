@@ -1917,7 +1917,7 @@
           from: 'eBPF Policy Engine',
           to: 'Namespace proj-pn',
           proto: 'Default-Deny + PortableEgressPolicy (TCP :443 minus private/metadata)',
-          desc: 'Ingress is allowed only from Traefik and intra-namespace pods. In-cluster egress is kube-dns / node-local-dns, vault-db-proxy, vault-ai-proxy, and gateway. pn-backend adds portable TCP :443 egress (api.wiktapi.dev) excluding RFC1918, 169.254.169.254/32, and 100.64.0.0/10, while vault/vault-ai-proxy owns generativelanguage.googleapis.com:443.',
+          desc: 'Cross-namespace ingress is allowed strictly from the platform namespace (legacy kube-system/traefik and other foreign namespaces are rejected by preflight), plus intra-namespace frontend pods. In-cluster egress is kube-dns / node-local-dns, vault-db-proxy, vault-ai-proxy, and gateway. pn-backend adds portable TCP :443 egress (api.wiktapi.dev) excluding RFC1918, 169.254.169.254/32, and 100.64.0.0/10, while vault/vault-ai-proxy owns generativelanguage.googleapis.com:443.',
           code: `# Allowed egress from proj-pn:\n1. kube-system kube-dns / node-local-dns (UDP/TCP 53)\n2. vault/vault-db-proxy (:5432) & vault/vault-ai-proxy (:8080)\n3. identity/gateway (:8080)\n4. pn-backend TCP :443 minus [10/8, 172.16/12, 192.168/16, 169.254.169.254/32, 100.64/10]`,
           guard: 'Blocks lateral movement to PostgreSQL, OpenBao, cloud metadata, and private networks.'
         },
@@ -2144,7 +2144,7 @@
         title: '2c. project-boundaries (Tenant Sandbox — proj-pn)',
         path: './deploy/projects/pn/boundary',
         deps: 'governance (plus cni on K3s)',
-        desc: 'Creates namespace proj-pn with Pod Security Restricted labels, ResourceQuota (416Mi on GKE / 1536Mi on K3s, 0 NodePorts/LBs), strict NetworkPolicy, and portable pn-backend-translation-egress NetworkPolicy.',
+        desc: 'Creates namespace proj-pn with Pod Security Restricted labels, ResourceQuota (416Mi on GKE / 1536Mi on K3s, 0 NodePorts/LBs), strict NetworkPolicy (platform-only cross-namespace ingress; kube-system/traefik rejected by preflight), and portable pn-backend-translation-egress NetworkPolicy.',
         yaml: {
           'gke': `dependsOn: [governance]\npatches:\n  - ResourceQuota/project-pn-quota: requests.memory=416Mi, limits.memory=416Mi\nobjects:\n  - NetworkPolicy project-pn-isolation & pn-backend-translation-egress (networking.k8s.io/v1)`,
           'vps-k3s': `dependsOn: [cni, governance]\nobjects:\n  - ResourceQuota project-pn-quota (850m / 1536Mi)\n  - NetworkPolicy project-pn-isolation & pn-backend-translation-egress`,
@@ -2155,7 +2155,7 @@
         title: '2d. project-boundaries-health (Tenant Sandbox — proj-health)',
         path: './deploy/projects/health/boundary',
         deps: 'governance',
-        desc: 'Creates namespace proj-health with Pod Security Restricted labels, ResourceQuota (0 NodePorts/LBs), strict NetworkPolicy, health-workload-sa (no token mount), and health-reconciler RBAC.',
+        desc: 'Creates namespace proj-health with Pod Security Restricted labels, ResourceQuota (0 NodePorts/LBs), strict NetworkPolicy (platform-only cross-namespace ingress; kube-system/traefik rejected by preflight), health-workload-sa (no token mount), and health-reconciler + status-page pod-reader RBAC.',
         yaml: {
           'gke': `dependsOn: [governance]\npath: ./deploy/projects/health/boundary`,
           'vps-k3s': `dependsOn: [governance]\npath: ./deploy/projects/health/boundary (ResourceQuota 700m / 768Mi)`,
@@ -2166,7 +2166,7 @@
         title: '2e. project-boundaries-blog (Tenant Sandbox — proj-blog)',
         path: './deploy/projects/blog/boundary',
         deps: 'governance (plus cni on K3s)',
-        desc: 'Creates namespace proj-blog with Pod Security Restricted labels, ResourceQuota (0 NodePorts/LBs), strict NetworkPolicy (egress only to DNS and flux-system/blog-content-mirror :9090; no kube-apiserver or source-controller egress), blog-workload-sa (automount off, no projected token, no Kubernetes API RBAC), and blog-reconciler RBAC.',
+        desc: 'Creates namespace proj-blog with Pod Security Restricted labels, ResourceQuota (0 NodePorts/LBs), strict NetworkPolicy (platform-only cross-namespace ingress; kube-system/traefik rejected by preflight; egress only to DNS and flux-system/blog-content-mirror :9090; no kube-apiserver or source-controller egress), blog-workload-sa (automount off, no projected token, no Kubernetes API RBAC), and blog-reconciler + status-page pod-reader RBAC.',
         yaml: {
           'gke': `dependsOn: [governance]\npath: ./deploy/projects/blog/boundary`,
           'vps-k3s': `dependsOn: [cni, governance]\npath: ./deploy/projects/blog/boundary (ResourceQuota 600m / 512Mi)`,

@@ -7,8 +7,6 @@ resources:
   - namespace.yaml
   - network-policy.yaml
   - victorialogs-statefulset.yaml
-  - victorialogs-service.yaml
-  - fluent-bit-serviceaccount.yaml
   - fluent-bit-daemonset.yaml
   - error-detector.yaml
 

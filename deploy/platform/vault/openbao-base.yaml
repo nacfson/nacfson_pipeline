@@ -1,0 +1,79 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vault
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    app.kubernetes.io/name: vault
+    app.kubernetes.io/part-of: platform-vault
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-config
+  namespace: vault
+  labels:
+    app.kubernetes.io/name: openbao
+    app.kubernetes.io/part-of: platform-vault
+data:
+  openbao.hcl: |
+    ui = false
+
+    storage "raft" {
+      path = "/var/lib/openbao/data"
+      node_id = "openbao-0"
+    }
+
+    listener "tcp" {
+      address = "0.0.0.0:8200"
+      cluster_address = "0.0.0.0:8201"
+      tls_disable = 1
+    }
+
+    api_addr = "http://openbao-service.vault.svc:8200"
+    cluster_addr = "http://openbao-0.openbao-internal.vault.svc:8201"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openbao-internal
+  namespace: vault
+  labels:
+    app.kubernetes.io/name: openbao
+    app.kubernetes.io/part-of: platform-vault
+spec:
+  clusterIP: None
+  ports:
+    - name: cluster
+      port: 8201
+      targetPort: 8201
+      protocol: TCP
+    - name: http
+      port: 8200
+      targetPort: 8200
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: openbao
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openbao-service
+  namespace: vault
+  labels:
+    app.kubernetes.io/name: openbao
+    app.kubernetes.io/part-of: platform-vault
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8200
+      targetPort: 8200
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: openbao

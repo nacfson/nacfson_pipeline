@@ -7,6 +7,5 @@ resources:
   - resource-quota.yaml
   - network-policy.yaml
   - translation-egress.yaml
-  - reconciler-rbac.yaml
-  - status-reader-rbac.yaml
+  - rbac.yaml
   - sign-in.yaml

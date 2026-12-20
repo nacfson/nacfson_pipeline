@@ -23,19 +23,6 @@ spec:
           port: 8080
 
     - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: traefik
-      ports:
-        - protocol: TCP
-          port: 80
-        - protocol: TCP
-          port: 8080
-
-    - from:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: pn-frontend
