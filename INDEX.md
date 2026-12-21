@@ -33,7 +33,7 @@ This file is the master navigation index for **`nacfson_pipeline`**. For AI agen
 | [`docs/ghcr-token-rotation-runbook.md`](docs/ghcr-token-rotation-runbook.md) | Historical runbook for `kv/platform/ghcr-pull-token` prior to `vault-registry-proxy` retirement in Spec 012. |
 | [`docs/bootstrap-scope.md`](docs/bootstrap-scope.md) | Scope and input contract for single-VM Ansible host preparation and K3s installation (`bootstrap/`). |
 
-### Interactive Visual Artifacts (`docs/*.html` & `agy_plan/html/`)
+### Interactive Visual Artifacts (`docs/*.html` & `agy_plan/`)
 
 | File | Description |
 | :--- | :--- |
