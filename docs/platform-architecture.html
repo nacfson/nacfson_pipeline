@@ -2627,7 +2627,7 @@
         vbox.className = 'rounded-xl p-4 border bg-rose-950/40 border-rose-500/50';
         vtitle.className = 'text-xs font-mono font-bold uppercase text-rose-300';
         vtitle.textContent = '✗ platform-preflight.py: REJECTED (Memory Envelope Shrink)';
-        vdesc.textContent = `Candidate peak memory (${candMem} MiB) is below deployed peak memory envelope (${deployedPeakMem} MiB). SPEC.md §6 RESOURCE-02 forbids shrinking deployed memory limits.`;
+        vdesc.textContent = `Candidate peak memory (${candMem} MiB) is below deployed peak memory envelope (${deployedPeakMem} MiB). CONSTITUTION.md Rule 3 / CONTRACT_ISOLATION_BUDGET.md §3.4 (Interim Memory Freeze) forbids shrinking deployed memory limits.`;
       } else if (candCpu > sliceCpu || candMem > sliceMem) {
         vbox.className = 'rounded-xl p-4 border bg-rose-950/40 border-rose-500/50';
         vtitle.className = 'text-xs font-mono font-bold uppercase text-rose-300';

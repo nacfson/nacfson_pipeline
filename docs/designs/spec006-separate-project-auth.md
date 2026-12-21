@@ -183,7 +183,6 @@ door serves the project
 - **Canonical Contract & Architecture Docs:**
   - [`contracts/CONTRACT_AUTH_DOOR.md`](../../contracts/CONTRACT_AUTH_DOOR.md)
   - [`CONSTITUTION.md`](../../CONSTITUTION.md) (Principle III & Amendment `2.0.0`)
-  - [`SPEC.md`](../../SPEC.md)
   - [`docs/architecture-auth-routing.md`](../architecture-auth-routing.md), [`docs/auth-gitops-faq.md`](../auth-gitops-faq.md), [`docs/project-auth-verification.md`](../project-auth-verification.md)
 - **Manifests & Gateway Code:**
   - [`deploy/projects/pn/sign-in.yaml`](../../deploy/projects/pn/sign-in.yaml)
