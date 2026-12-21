@@ -13,7 +13,7 @@ resource "google_billing_budget" "monthly" {
   amount {
     specified_amount {
       currency_code = "USD"
-      units         = "110"
+      units         = "89"
     }
   }
 

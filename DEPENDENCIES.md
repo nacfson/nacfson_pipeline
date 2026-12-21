@@ -27,7 +27,7 @@ Per [Constitution Principle I](CONSTITUTION.md), third-party images MUST be pinn
 
 | Component | Pinned Version / Image | Where Declared |
 | :--- | :--- | :--- |
-| **Kubernetes (GKE Standard)** | Zonal Standard (`nacfson-pipeline`, `asia-northeast3-a`, `1 × e2-standard-2` On-Demand + `1 × e2-small` Spot, `--logging=NONE --monitoring=NONE`) | [`clusters/gke/capacity.yaml`](clusters/gke/capacity.yaml), [`clusters/gke/layers.yaml`](clusters/gke/layers.yaml) |
+| **Kubernetes (GKE Standard)** | Zonal Standard (`nacfson-pipeline`, `asia-northeast3-a`, `1 × e2-standard-2` On-Demand `ondemand-core`, Spec 017, `--logging=NONE --monitoring=NONE`) | [`clusters/gke/capacity.yaml`](clusters/gke/capacity.yaml), [`clusters/gke/layers.yaml`](clusters/gke/layers.yaml) |
 | **Kubernetes (K3s)** | `v1.35.9+k3s1` (Traefik bundled on `local-k3s` / legacy `vps-k3s`) | [`bootstrap/bootstrap.yml`](bootstrap/bootstrap.yml) (`accepted_k3s_versions`) |
 | **Traefik Edge Ingress (GKE)** | `traefik:v3.3.4` (behind one GKE L4 pass-through `LoadBalancer` Service, no `hostPort`, non-root `UID 65532`) | [`deploy/platform/traefik/deployment.yaml`](deploy/platform/traefik/deployment.yaml) |
 | **FluxCD CLI / Distribution** | `2.9.5` | [`.github/workflows/gitops.yaml`](.github/workflows/gitops.yaml), [`clusters/*/flux-system/`](clusters/gke/flux-system/gotk-components.yaml) |
@@ -76,7 +76,7 @@ Per [Constitution Principle I](CONSTITUTION.md), third-party images MUST be pinn
 
 | Environment | Node Allocatable | System Reserved | Platform Reservation (Exact Preflight Output) | Per-Project $1/n$ Slice ($n = 3$) | Capacity File |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`gke`** (`1 × e2-standard-2` On-Demand + `1 × e2-small` Spot, `nodeCount: 2`) | `2870m` CPU / `7158 MiB` RAM (`1930m/5800Mi` + `940m/1358Mi`) | `1280m` CPU / `2136 MiB` RAM (`880m/1400Mi` + `150m/256Mi`) | **`1815m` CPU / `4392 MiB` RAM** (Spec 017 Stage 1 drain onto `ondemand-core`, `oci-link`, `ops-relay` `10m/64Mi`, `blog-content-mirror` `10m/64Mi`, `status-page` `10m/32Mi`, `keycloak` `832Mi`, `Traefik` `30m/96Mi`; GKE `error-detector` deleted) | **`351m` CPU / `922 MiB` RAM** (`proj-pn` `150m/384Mi`, `proj-health` `150m/320Mi`, `proj-blog` `50m/128Mi`) | [`clusters/gke/capacity.yaml`](clusters/gke/capacity.yaml) |
+| **`gke`** (`1 × e2-standard-2` On-Demand, `nodeCount: 1`) | `1930m` CPU / `5800 MiB` RAM (`ondemand-core`) | `880m` CPU / `1400 MiB` RAM | **`1405m` CPU / `3624 MiB` RAM** (Spec 017 1-node pre-Spec-018 baseline; active workloads include `oci-link`, `ops-relay` `10m/64Mi`, `blog-content-mirror` `10m/64Mi`, `status-page` `10m/32Mi` per Spec 018, `keycloak` `832Mi`, `Traefik` `30m/96Mi`; GKE `error-detector` deleted) | **`175m` CPU / `725 MiB` RAM** (Spec 017 baseline; `proj-pn` `150m/384Mi`, `proj-health` `150m/320Mi`, `proj-blog` `50m/128Mi`) | [`clusters/gke/capacity.yaml`](clusters/gke/capacity.yaml) |
 | **`local-k3s`** (`nodeCount: 1`) | `4000m` CPU / `8192 MiB` RAM | `200m` CPU / `512 MiB` RAM | **`1380m` CPU / `5920 MiB` RAM** (includes `blog-content-mirror` `10m/64Mi`) | **`873m` CPU / `757 MiB` RAM** | [`clusters/local-k3s/capacity.yaml`](clusters/local-k3s/capacity.yaml) |
 | **`vps-k3s`** *(transitional until Gate 4 cutover)* | `2000m` CPU / `10898 MiB` RAM | `200m` CPU / `512 MiB` RAM | **`1380m` CPU / `5920 MiB` RAM** (`1370m / 5856 MiB` after retiring `vault-registry-proxy`, plus `blog-content-mirror` `10m/64Mi`) | **`207m` CPU / `1659 MiB` RAM** | [`clusters/vps-k3s/capacity.yaml`](clusters/vps-k3s/capacity.yaml) |
 

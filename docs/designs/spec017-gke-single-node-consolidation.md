@@ -1,6 +1,8 @@
-# Draft Lite: GKE Single-Node On-Demand Consolidation (Spec 017 Candidate)
+# Spec 017: GKE Single-Node On-Demand Consolidation
 
-Status: **Draft Lite (Decisions Locked)** — Operator revised Spec 017 to retain the GCP Regional External Passthrough L4 Load Balancer (`Service/platform/traefik` `type: LoadBalancer` + `gke-ingress-ip`), closed `PR #239` (`feat/spec017-kubeip-stage-b`), and scoped Spec 017 exclusively to retiring `spot-controllers` (`1 x e2-small` Spot) and consolidating onto 1 `ondemand-core` (`e2-standard-2`) node. Unused Stage A `kubeip` prep (`PR #234`, `d44d803`, never applied live on GCP) will be reverted cleanly in Implementation PR 1, followed by Stage 1 manifest drain (`PR 2`) and Stage 2 `spot-controllers` retirement + promotion to `docs/designs/spec017-gke-single-node-consolidation.md` (`PR 3`).
+- **Author:** nacfson
+- **Date:** 2026-12-20
+- **Status:** **Implemented** — Operator revised Spec 017 to retain the GCP Regional External Passthrough L4 Load Balancer (`Service/platform/traefik` `type: LoadBalancer` + `gke-ingress-ip`), closed `PR #239` (`feat/spec017-kubeip-stage-b`), and scoped Spec 017 exclusively to retiring `spot-controllers` (`1 x e2-small` Spot) and consolidating onto 1 `ondemand-core` (`e2-standard-2`) node. PR 1 reverted unused Stage A `kubeip` prep (`PR #234`, `d44d803`), PR 2 (`#242`) drained workloads onto `ondemand-core` (verified live `2026-12-20`), and PR 3 retired `spot-controllers` in repo config, lowered `infra/gcp/project/budget.tf` to `$89/mo`, and promoted this spec (live `terraform apply` cutover pending operator OK after merge).
 
 ---
 
@@ -10,7 +12,7 @@ Spec 017 retires the secondary Spot node pool (`spot-controllers`) on `nacfson-g
 
 1. **Retire `spot-controllers` (`1 x e2-small` Spot VM + `30 GB pd-balanced` boot disk + Spot external IPv4)**: Moves `flux-system` (`source-controller`, `kustomize-controller`) and `cert-manager` (`cert-manager`, `cert-manager-cainjector`, `cert-manager-webhook`) onto `ondemand-core` (`1 x e2-standard-2`) and removes duplicate Spot-node DaemonSet pods (`fluent-bit`, `wg-slot-agent`).
 
-2. **Cut idle compute spend while keeping cloud edge isolation**: Saves approx. **`11.6–14.3 USD/mo`** (runbook steady-state approx. `$96/mo` -> **`$82–84/mo`**, gross `$104–107/mo` -> `$90–95/mo`), keeps the `~$18.25/mo` GCP L4 NLB for edge/node separation and Maglev L4 DDoS buffering, and eliminates Spot preemptions for Flux and `cert-manager` while leaving platform-owned Let's Encrypt TLS termination ([CONTRACT_TLS_INGRESS.md](../../contracts/CONTRACT_TLS_INGRESS.md)), real visitor client IPs, and DNS `A` records untouched.
+2. **Cut idle compute spend while keeping cloud edge isolation**: Saves approx. **`11.6–14.3 USD/mo`** (runbook steady-state approx. `$96/mo` -> **`$82–84/mo`**, gross `$104–107/mo` -> `$90–95/mo`), lowers the GCP monthly billing budget alert from `$110/mo` to **`$89/mo`** (`$44.50 / $80.10 / $89`), keeps the `~$18.25/mo` GCP L4 NLB for edge/node separation and Maglev L4 DDoS buffering, and eliminates Spot preemptions for Flux and `cert-manager` while leaving platform-owned Let's Encrypt TLS termination ([CONTRACT_TLS_INGRESS.md](../../contracts/CONTRACT_TLS_INGRESS.md)), real visitor client IPs, and DNS `A` records untouched.
 
 ### In-Scope
 
@@ -40,11 +42,11 @@ Spec 017 retires the secondary Spot node pool (`spot-controllers`) on `nacfson-g
 
    - Update [test_platform_preflight.py](../../tests/preflight/test_platform_preflight.py) (F-05 assertions), [test_observability_manifests.py](../../tests/observability/test_observability_manifests.py) (drop `fluent-bit` Spot toleration assertion), and [docs/platform-architecture.html](../platform-architecture.html).
 
-3. **PR 3 (Stage 2 — `spot-controllers` Retirement, 1-Node Capacity & Spec Promotion, after live drain gate)**:
+3. **PR 3 (Stage 2 — `spot-controllers` Retirement, 1-Node Capacity, `$89/mo` Budget Alert & Spec Promotion, after live drain gate)**:
 
-   - Remove `spot-controllers` from [capacity.yaml](../../clusters/gke/capacity.yaml) (`nodeCount: 1`, `allocatable: 1930m / 5800Mi`, `systemReserved: 880m / 1400Mi`, single pool `ondemand-core`) and [shared-values.json](../../infra/gcp/shared-values.json).
+   - Remove `spot-controllers` from [capacity.yaml](../../clusters/gke/capacity.yaml) (`nodeCount: 1`, `allocatable: 1930m / 5800Mi`, `systemReserved: 880m / 1400Mi`, single pool `ondemand-core`) and [shared-values.json](../../infra/gcp/shared-values.json), and lower [budget.tf](../../infra/gcp/project/budget.tf) from `$110/mo` to **`$89/mo`** (`$44.50 / $80.10 / $89`).
 
-   - Update [gke-terraform.md](../runbooks/gke-terraform.md) (remove `spot-controllers` teardown target while keeping 8 valid targets for `RunbookTargetTests.test_removal_targets_exist`, update expected cost to `~$82–84/month`), [gke-deploy.md](../runbooks/gke-deploy.md), [CONTRACT_ISOLATION_BUDGET.md](../../contracts/CONTRACT_ISOLATION_BUDGET.md) (§1.4, §2, §3.1 updated to `1405m / 3624Mi` and `175m / 725Mi`), [spec015-gke-terraform-infra.md](./spec015-gke-terraform-infra.md), [SITEMAP.md](./SITEMAP.md), [ARCHITECTURE.md](../../ARCHITECTURE.md), [DEPENDENCIES.md](../../DEPENDENCIES.md), [CONSTITUTION.md](../../CONSTITUTION.md) Dependencies metadata (keep `**Version**: 4.0.0`), [docs/platform-architecture.html](../platform-architecture.html), [test_platform_preflight.py](../../tests/preflight/test_platform_preflight.py) (`test_29`, `test_32a`), and [test_check_gcp_shared_values.py](../../tests/infra/test_check_gcp_shared_values.py) (`test_json_output`, `test_check_1`, `test_check_2`).
+   - Update [gke-terraform.md](../runbooks/gke-terraform.md) (remove `spot-controllers` teardown target while keeping 8 valid targets for `RunbookTargetTests.test_removal_targets_exist`, update quota preflight to `>= 4` vCPUs and expected cost to `~$82–84/month`), [gke-deploy.md](../runbooks/gke-deploy.md), [CONTRACT_ISOLATION_BUDGET.md](../../contracts/CONTRACT_ISOLATION_BUDGET.md) (§3.1 updated to `1405m / 3624Mi` and `175m / 725Mi`), [spec015-gke-terraform-infra.md](./spec015-gke-terraform-infra.md), [SITEMAP.md](./SITEMAP.md), [ARCHITECTURE.md](../../ARCHITECTURE.md), [DEPENDENCIES.md](../../DEPENDENCIES.md), [README.md](../../README.md), [INDEX.md](../../INDEX.md), [operations-runbook.md](../operations-runbook.md), [CONSTITUTION.md](../../CONSTITUTION.md) Dependencies metadata (keep `**Version**: 4.1.0`), [docs/platform-architecture.html](../platform-architecture.html), [test_platform_preflight.py](../../tests/preflight/test_platform_preflight.py) (`test_29`, `test_32a`), and [test_check_gcp_shared_values.py](../../tests/infra/test_check_gcp_shared_values.py) (`test_json_output`, `test_check_1`, `test_check_2`).
 
    - Promote `docs/designs/spec017-gke-single-node-consolidation-draft.md` to `docs/designs/spec017-gke-single-node-consolidation.md`.
 
@@ -72,7 +74,7 @@ Spec 017 retires the secondary Spot node pool (`spot-controllers`) on `nacfson-g
 
 2. **Surge Upgrades Preserved (`max_surge = 1`, `max_unavailable = 0`)**:
 
-   - Restoring `max_surge = 1` and `max_unavailable = 0` on `ondemand-core` (4 vCPU surge peak within the runbook's `>= 6` vCPU quota preflight) eliminates the 6–10 minute in-place VM recreate blackout required by `kubeip`.
+   - Restoring `max_surge = 1` and `max_unavailable = 0` on `ondemand-core` (4 vCPU surge peak matching the runbook's `>= 4` vCPU quota preflight) eliminates the 6–10 minute in-place VM recreate blackout required by `kubeip`.
 
    - Node upgrades surge a new `ondemand-core` VM while keeping L4 NLB forwarding healthy, leaving only brief RWO PVC re-attach transitions for stateful pods (`openbao-0`, `postgres-0`).
 
@@ -126,7 +128,7 @@ Retiring `spot-controllers` (`1 x e2-small` Spot) brings all 22 steady-state pod
 | **`ondemand-core` Steady-State** (`1050m` / `4400Mi` avail) | `680m` req / `2432Mi` req / `2560Mi` lim | `875m` req / `2752Mi` req / `3056Mi` lim | `175m` CPU and `1648Mi` req / `1344Mi` lim RAM free (`50m` / `192Mi` backup headroom; `3305m` CPU lim = `1.65x` burst on 2 vCPU; 22 steady-state pods) |
 | **`spot-controllers` Steady-State** (`540m` / `622Mi` avail) | `230m` req / `416Mi` req / `592Mi` lim | Retired (`0` nodes) | Pool destroyed in PR 3 Terraform apply after PR 2 drains pods |
 
-No [CONSTITUTION.md](../../CONSTITUTION.md) amendment is required (`**Version**: 4.0.0` remains unchanged, and [spec015-gke-terraform-infra.md](./spec015-gke-terraform-infra.md)'s L4 Pass-Through LoadBalancer edge rule stays intact).
+No [CONSTITUTION.md](../../CONSTITUTION.md) amendment is required (`**Version**: 4.1.0` remains unchanged, and [spec015-gke-terraform-infra.md](./spec015-gke-terraform-infra.md)'s L4 Pass-Through LoadBalancer edge rule stays intact).
 
 ---
 
@@ -135,7 +137,7 @@ No [CONSTITUTION.md](../../CONSTITUTION.md) amendment is required (`**Version**:
 | ID | Decision | Chosen Option | Summary & Key Rationale |
 | :--- | :--- | :--- | :--- |
 | **D1** | **Edge ingress architecture** | **Retain GCP Regional External Passthrough L4 Load Balancer (`gke-ingress-ip`)** | Preserves cloud edge/node separation, Maglev L4 DDoS absorption, narrow `destination_ranges` firewall, zero `hostPort` on GKE, and zero cluster GCP IAM pods (`PR #239` closed). |
-| **D2** | **Node pools, controllers & disks** | **Retire `spot-controllers`; consolidate onto 1-node `ondemand-core` (keep `30 GB pd-balanced` & 4 PVCs)** | Saves approx. `11.6–14.3 USD/mo` (`~$96/mo` -> `~$82–84/mo`), eliminates Spot preemptions for Flux and `cert-manager`, drops duplicate Spot DaemonSets, and isolates disk/PVC changes out of Spec 017. |
+| **D2** | **Node pools, controllers & disks** | **Retire `spot-controllers`; consolidate onto 1-node `ondemand-core` (keep `30 GB pd-balanced` & 4 PVCs)** | Saves approx. `11.6–14.3 USD/mo` (`~$96/mo` -> `~$82–84/mo`, budget alert lowered `$110 -> $89/mo`), eliminates Spot preemptions for Flux and `cert-manager`, drops duplicate Spot DaemonSets, and isolates disk/PVC changes out of Spec 017. |
 | **D3** | **Unused Stage A `kubeip` prep cleanup** | **Revert `PR #234` (`d44d803`) via dedicated PR 1** | Restores `destination_ranges` on `nacfson-gke-allow-web`, restores `max_surge = 1, max_unavailable = 0`, and deletes unused `kubeip` IAM/SA/lease allowlist entries before Stage 1 drain begins. |
 | **D4** | **Rollout sequencing** | **Three staged PRs (`PR 1` Stage A revert -> `PR 2` manifest drain -> `PR 3` Spot pool retirement & spec promotion)** | Keeps CI green at every PR boundary and isolates Flux/`cert-manager` drain from `spot-controllers` pool deletion so `source-controller` (`strategy: type: Recreate`) is never stranded `0/1 Pending`. |
 | **D5** | **Preflight ephemeral Job accounting & 1-node rollout guards** | **Exclude `Job`/`CronJob` inside `if pools is not None:` + `kustomize-controller` `maxSurge: 0` + staggered backups (`00:15 UTC`)** | Unlocks the `85m / 416Mi` F-05 double-count on multi-pool clusters without altering `local-k3s`/`vps-k3s` totals, preserves the `50m / 192Mi` headroom check, and prevents rollout surge stalls or overlapping backup CPU contention. |
@@ -156,18 +158,18 @@ No [CONSTITUTION.md](../../CONSTITUTION.md) amendment is required (`**Version**:
 
    - Keeps [capacity.yaml](../../clusters/gke/capacity.yaml), [shared-values.json](../../infra/gcp/shared-values.json), and Terraform untouched so `spot-controllers` stays `Ready` and `check-gcp-shared-values.py` stays green throughout pod drain.
 
-   - **Live Drain & 1-Node Verification Gate before PR 3**: Confirm Flux reschedules all 5 `flux-system`/`cert-manager` pods onto `ondemand-core`, `0` non-`kube-system` pods remain on `spot-controllers`, measure live `kube-system` resource requests on a single `ondemand-core` node (`kubectl cordon` on Spot first), and verify Flux, `cert-manager`, L4 NLB edge TLS, and auth smoke tests (`./scripts/optional/verify/smoke-auth-chain.sh`) pass before opening PR 3.
+   - **Live Drain & 1-Node Verification Gate before PR 3 (Verified `2026-12-20`)**: Confirmed Flux rescheduled all `flux-system` and `cert-manager` pods onto `ondemand-core`, `spot-controllers` runs only GKE system DaemonSets (`0` non-system pods, `0` `Pending` pods), and live `ondemand-core` CPU requested is `1731m / 1930m`.
 
-3. **PR 3 (Stage 2 — `spot-controllers` Retirement, 1-Node Capacity & Spec Promotion)**:
+3. **PR 3 (Stage 2 — `spot-controllers` Retirement, 1-Node Capacity, `$89/mo` Budget Alert & Spec Promotion)**:
 
-   - Prerequisite: PR 2 merged, reconciled, and verified with `0` non-`kube-system` pods on `spot-controllers`.
+   - Prerequisite: PR 2 (`#242`) merged, reconciled, and verified with `0` non-system pods on `spot-controllers`.
 
-   - Removes `spot-controllers` from [capacity.yaml](../../clusters/gke/capacity.yaml) and [shared-values.json](../../infra/gcp/shared-values.json), updates [CONTRACT_ISOLATION_BUDGET.md](../../contracts/CONTRACT_ISOLATION_BUDGET.md), [gke-terraform.md](../runbooks/gke-terraform.md), [gke-deploy.md](../runbooks/gke-deploy.md), [spec015-gke-terraform-infra.md](./spec015-gke-terraform-infra.md), [SITEMAP.md](./SITEMAP.md), [ARCHITECTURE.md](../../ARCHITECTURE.md), [DEPENDENCIES.md](../../DEPENDENCIES.md), [CONSTITUTION.md](../../CONSTITUTION.md), [docs/platform-architecture.html](../platform-architecture.html), and unit tests ([test_platform_preflight.py](../../tests/preflight/test_platform_preflight.py), [test_check_gcp_shared_values.py](../../tests/infra/test_check_gcp_shared_values.py)), and promotes this draft to `docs/designs/spec017-gke-single-node-consolidation.md`.
+   - Removes `spot-controllers` from [capacity.yaml](../../clusters/gke/capacity.yaml) and [shared-values.json](../../infra/gcp/shared-values.json), lowers [budget.tf](../../infra/gcp/project/budget.tf) from `$110/mo` to **`$89/mo`** (`$44.50 / $80.10 / $89`), updates [CONTRACT_ISOLATION_BUDGET.md](../../contracts/CONTRACT_ISOLATION_BUDGET.md), [gke-terraform.md](../runbooks/gke-terraform.md), [gke-deploy.md](../runbooks/gke-deploy.md), [spec015-gke-terraform-infra.md](./spec015-gke-terraform-infra.md), [SITEMAP.md](./SITEMAP.md), [ARCHITECTURE.md](../../ARCHITECTURE.md), [DEPENDENCIES.md](../../DEPENDENCIES.md), [README.md](../../README.md), [INDEX.md](../../INDEX.md), [operations-runbook.md](../operations-runbook.md), [CONSTITUTION.md](../../CONSTITUTION.md), [docs/platform-architecture.html](../platform-architecture.html), and unit tests ([test_platform_preflight.py](../../tests/preflight/test_platform_preflight.py), [test_check_gcp_shared_values.py](../../tests/infra/test_check_gcp_shared_values.py)), and promotes this spec to `docs/designs/spec017-gke-single-node-consolidation.md`.
 
-   - **Live Cutover after PR 3 Merges**: Run `terraform plan` and `terraform apply` in `infra/gcp/gke/`, confirming **only** `google_container_node_pool.pools["spot-controllers"]` is destroyed (`ondemand-core` and L4 NLB untouched).
+   - **Live Cutover after PR 3 Merges (Pending Operator OK)**: Run `terraform plan` and `terraform apply` in `infra/gcp/gke/` confirming **only** `google_container_node_pool.pools["spot-controllers"]` is destroyed (`ondemand-core` and L4 NLB untouched), and in `infra/gcp/project/` (with transient `TF_VAR_billing_account`) confirming **only** `google_billing_budget.monthly` changes in place (`$110 -> $89`).
 
    - **Safe 2-Step Rollback** (mandatory because `source-controller` uses `strategy: type: Recreate`):
 
-     1. Revert **PR 3** first and run `terraform apply` to recreate `spot-controllers` (~`3 min`), waiting until `kubectl get nodes` shows `spot-controllers` `Ready` (if `asia-northeast3-a` has a Spot stockout, stop and wait before step 2).
+     1. Revert **PR 3** first and run `terraform apply` in `infra/gcp/gke/` (and `infra/gcp/project/` to restore `$110` budget if desired) to recreate `spot-controllers` (~`3 min`), waiting until `kubectl get nodes` shows `spot-controllers` `Ready` (if `asia-northeast3-a` has a Spot stockout, stop and wait before step 2).
 
-     2. Only after `spot-controllers` is `Ready`, revert **PR 2** so Flux reschedules `flux-system` and `cert-manager` back onto the existing Spot node without stranding `source-controller` `0/1 Pending`.
+     2. Only after `spot-controllers` is `Ready`, revert **PR 2** (`#242`) so Flux reschedules `flux-system` and `cert-manager` back onto the existing Spot node without stranding `source-controller` `0/1 Pending`.
