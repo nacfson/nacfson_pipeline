@@ -46,7 +46,7 @@ Spec 017 retires the secondary Spot node pool (`spot-controllers`) on `nacfson-g
 
    - Remove `spot-controllers` from [capacity.yaml](../../clusters/gke/capacity.yaml) (`nodeCount: 1`, `allocatable: 1930m / 5800Mi`, `systemReserved: 880m / 1400Mi`, single pool `ondemand-core`) and [shared-values.json](../../infra/gcp/shared-values.json), and lower [budget.tf](../../infra/gcp/project/budget.tf) from `$110/mo` to **`$89/mo`** (`$44.50 / $80.10 / $89`).
 
-   - Update [gke-terraform.md](../runbooks/gke-terraform.md) (remove `spot-controllers` teardown target while keeping 8 valid targets for `RunbookTargetTests.test_removal_targets_exist`, update quota preflight to `>= 4` vCPUs and expected cost to `~$82–84/month`), [gke-deploy.md](../runbooks/gke-deploy.md), [CONTRACT_ISOLATION_BUDGET.md](../../contracts/CONTRACT_ISOLATION_BUDGET.md) (§3.1 updated to `1405m / 3624Mi` and `175m / 725Mi`), [spec015-gke-terraform-infra.md](./spec015-gke-terraform-infra.md), [SITEMAP.md](./SITEMAP.md), [ARCHITECTURE.md](../../ARCHITECTURE.md), [DEPENDENCIES.md](../../DEPENDENCIES.md), [README.md](../../README.md), [INDEX.md](../../INDEX.md), [operations-runbook.md](../operations-runbook.md), [CONSTITUTION.md](../../CONSTITUTION.md) Dependencies metadata (keep `**Version**: 4.1.0`), [docs/platform-architecture.html](../platform-architecture.html), [test_platform_preflight.py](../../tests/preflight/test_platform_preflight.py) (`test_29`, `test_32a`), and [test_check_gcp_shared_values.py](../../tests/infra/test_check_gcp_shared_values.py) (`test_json_output`, `test_check_1`, `test_check_2`).
+   - Update [gke-terraform.md](../runbooks/gke-terraform.md) (remove `spot-controllers` teardown target while keeping 8 valid targets for `RunbookTargetTests.test_removal_targets_exist`, update quota preflight to `>= 4` vCPUs and expected cost to `~$82–84/month`), [gke-deploy.md](../runbooks/gke-deploy.md), [CONTRACT_ISOLATION_BUDGET.md](../../contracts/CONTRACT_ISOLATION_BUDGET.md) (§3.1 updated to `1415m / 3656Mi` and `171m / 714Mi` with active `status-page`), [spec015-gke-terraform-infra.md](./spec015-gke-terraform-infra.md), [SITEMAP.md](./SITEMAP.md), [ARCHITECTURE.md](../../ARCHITECTURE.md), [DEPENDENCIES.md](../../DEPENDENCIES.md), [README.md](../../README.md), [INDEX.md](../../INDEX.md), [operations-runbook.md](../operations-runbook.md), [CONSTITUTION.md](../../CONSTITUTION.md) Dependencies metadata (keep `**Version**: 4.1.0`), [docs/platform-architecture.html](../platform-architecture.html), [test_platform_preflight.py](../../tests/preflight/test_platform_preflight.py) (`test_29`, `test_32a`), and [test_check_gcp_shared_values.py](../../tests/infra/test_check_gcp_shared_values.py) (`test_json_output`, `test_check_1`, `test_check_2`).
 
    - Promote `docs/designs/spec017-gke-single-node-consolidation-draft.md` to `docs/designs/spec017-gke-single-node-consolidation.md`.
 
@@ -82,7 +82,7 @@ Spec 017 retires the secondary Spot node pool (`spot-controllers`) on `nacfson-g
 
    - [platform-preflight.py](../../scripts/ci/platform-preflight.py) excludes `kind in ("Job", "CronJob")` (`85m` CPU / `416Mi` RAM) strictly inside the multi-pool path while preserving the explicit `50m / 192Mi` backup headroom gate on `ondemand-core`.
 
-   - `kustomize-controller` enforces `strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}`, matching Keycloak and all project Deployments so upgrades never surge-stall against the `175m` free CPU window.
+   - `kustomize-controller` enforces `strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}`, matching Keycloak and all project Deployments so upgrades never surge-stall against the `165m` free CPU window on `ondemand-core`.
 
    - `source-controller` uses `strategy: type: Recreate`, so Stage 2 splits cleanly into `PR 2` (manifest drain while `spot-controllers` stays `Ready`) and `PR 3` (`spot-controllers` removal in [capacity.yaml](../../clusters/gke/capacity.yaml) and Terraform) so neither forward migration nor rollback can strand Flux `0/1 Pending`.
 
@@ -90,7 +90,7 @@ Spec 017 retires the secondary Spot node pool (`spot-controllers`) on `nacfson-g
 
 4. **4th-Project CPU Ceiling Guardrail**:
 
-   - With `525m` application CPU capacity on 1-node `ondemand-core`, the future `1/4` slice is `131m` (`< 150m` floor required by `proj-pn` and `proj-health`). Onboarding a 4th tenant project requires trimming Flux/project CPU requests or adding compute before preflight admits it.
+   - With `515m` application CPU capacity on 1-node `ondemand-core` (including active Spec 018 `status-page`), the future `1/4` slice is `128m` (`< 150m` floor required by `proj-pn` and `proj-health`). Onboarding a 4th tenant project requires trimming Flux/project CPU requests or adding compute before preflight admits it.
 
 ---
 
@@ -103,7 +103,7 @@ flowchart LR
   Svc --> Traefik["Deployment/platform/traefik"]
   Traefik -->|"TLSStore/default + IngressRoute"| Apps["proj-pn, proj-health & proj-blog"]
 
-  subgraph OnDemand["ondemand-core (1 x e2-standard-2, Standard — 22 Steady-State Pods)"]
+  subgraph OnDemand["ondemand-core (1 x e2-standard-2, Standard — 23 Steady-State Pods)"]
     Traefik
     Apps
     Platform["identity, database, vault, observability & oci-link"]
@@ -115,17 +115,17 @@ flowchart LR
 
 ## 4. GKE Budget, Preflight Math & Constitution Alignment
 
-Retiring `spot-controllers` (`1 x e2-small` Spot) brings all 22 steady-state pods (zero `kubeip`, zero Spot DaemonSets) onto `ondemand-core` while dropping `400m / 736Mi` of Spot `systemReserved` overhead and 2 redundant Spot-node DaemonSet pods (`fluent-bit` `25m/64Mi` + `wg-slot-agent` `10m/32Mi`). Fixing F-05 in [platform-preflight.py](../../scripts/ci/platform-preflight.py) (excluding `85m / 416Mi` of ephemeral Jobs/CronJobs from steady-state platform reservations in the multi-pool path) leaves `1405m / 3624Mi` platform reservations and `525m / 2176Mi` application capacity, setting the `n = 3` slice to `175m / 725Mi` with `25m` CPU and `341Mi` RAM margin above `proj-pn`/`proj-health` (`150m / 384Mi` peak).
+Retiring `spot-controllers` (`1 x e2-small` Spot) brings all 23 steady-state pods (including active Spec 018 `platform/status-page` `10m / 32Mi`; zero `kubeip`, zero Spot DaemonSets) onto `ondemand-core` while dropping `400m / 736Mi` of Spot `systemReserved` overhead and 2 redundant Spot-node DaemonSet pods (`fluent-bit` `25m/64Mi` + `wg-slot-agent` `10m/32Mi`). Fixing F-05 in [platform-preflight.py](../../scripts/ci/platform-preflight.py) (excluding `85m / 416Mi` of ephemeral Jobs/CronJobs from steady-state platform reservations in the multi-pool path) leaves `1415m / 3656Mi` platform reservations and `515m / 2144Mi` application capacity, setting the `n = 3` slice to `171m / 714Mi` with `21m` CPU and `330Mi` RAM margin above `proj-pn`/`proj-health` (`150m / 384Mi` peak).
 
-| Metric | Current Baseline (2-Node + L4 NLB) | 1-Node Target (`ondemand-core` + L4 NLB, F-05 Fixed) | Delta / Contract Headroom |
+| Metric | Current Baseline (2-Node + L4 NLB) | 1-Node Target (`ondemand-core` + L4 NLB, F-05 Fixed + Spec 018) | Delta / Contract Headroom |
 | :--- | :--- | :--- | :--- |
 | **Cluster Allocatable** | `2870m` / `7158Mi` | `1930m` / `5800Mi` | Matches [capacity.yaml](../../clusters/gke/capacity.yaml) (`nodeCount: 1`) |
 | **System Reserved** | `1280m` / `2136Mi` | `880m` / `1400Mi` | Drops `400m` / `736Mi` Spot node system overhead |
-| **Platform Reservations** | `1925m` / `4872Mi` | `1405m` / `3624Mi` | Drops `400m` / `736Mi` Spot `systemReserved`, `35m` / `96Mi` Spot DaemonSets, and `85m` / `416Mi` ephemeral Jobs/CronJobs (F-05); zero `kubeip` |
-| **Application Capacity** | `945m` / `2286Mi` | `525m` / `2176Mi` | `allocatable - platformReservations` |
-| **1/3 Project Slice (`n = 3`)** | `315m` / `762Mi` | `175m` / `725Mi` | `25m` CPU / `341Mi` RAM margin above `150m` / `384Mi` peak |
-| **1/4 Project Slice (`n = 4`, Future)** | `236m` / `571Mi` | `131m` / `544Mi` | Exceeded by `150m` floor; requires CPU trim or compute scale-up before adding a 4th project |
-| **`ondemand-core` Steady-State** (`1050m` / `4400Mi` avail) | `680m` req / `2432Mi` req / `2560Mi` lim | `875m` req / `2752Mi` req / `3056Mi` lim | `175m` CPU and `1648Mi` req / `1344Mi` lim RAM free (`50m` / `192Mi` backup headroom; `3305m` CPU lim = `1.65x` burst on 2 vCPU; 22 steady-state pods) |
+| **Platform Reservations** | `1925m` / `4872Mi` | `1415m` / `3656Mi` | Drops `400m` / `736Mi` Spot `systemReserved`, `35m` / `96Mi` Spot DaemonSets, and `85m` / `416Mi` ephemeral Jobs/CronJobs (F-05), and includes active `status-page` (`10m` / `32Mi`); zero `kubeip` |
+| **Application Capacity** | `945m` / `2286Mi` | `515m` / `2144Mi` | `allocatable - platformReservations` |
+| **1/3 Project Slice (`n = 3`)** | `315m` / `762Mi` | `171m` / `714Mi` | `21m` CPU / `330Mi` RAM margin above `150m` / `384Mi` peak |
+| **1/4 Project Slice (`n = 4`, Future)** | `236m` / `571Mi` | `128m` / `536Mi` | Exceeded by `150m` floor; requires CPU trim or compute scale-up before adding a 4th project |
+| **`ondemand-core` Steady-State** (`1050m` / `4400Mi` avail) | `680m` req / `2432Mi` req / `2560Mi` lim | `885m` req / `2784Mi` req / `3088Mi` lim | `165m` CPU and `1616Mi` req / `1312Mi` lim RAM free (`50m` / `192Mi` backup headroom; `3315m` CPU lim = `1.66x` burst on 2 vCPU; 23 steady-state pods) |
 | **`spot-controllers` Steady-State** (`540m` / `622Mi` avail) | `230m` req / `416Mi` req / `592Mi` lim | Retired (`0` nodes) | Pool destroyed in PR 3 Terraform apply after PR 2 drains pods |
 
 No [CONSTITUTION.md](../../CONSTITUTION.md) amendment is required (`**Version**: 4.1.0` remains unchanged, and [spec015-gke-terraform-infra.md](./spec015-gke-terraform-infra.md)'s L4 Pass-Through LoadBalancer edge rule stays intact).
