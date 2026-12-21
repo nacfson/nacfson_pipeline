@@ -9,7 +9,7 @@
 - [ ] `python3 -m unittest discover tests/preflight`
 - [ ] `python3 -m unittest discover tests/review_cycle`
 - [ ] `python3 scripts/hooks/check-arch-doc-sync.py --worktree`
-- [ ] `./scripts/ci/render-validate.sh local-k3s && ./scripts/ci/render-validate.sh vps-k3s` (if `deploy/` or `clusters/` changed)
+- [ ] `./scripts/ci/render-validate.sh gke` (if `deploy/` or `clusters/` changed)
 
 ## Risk Tier
 

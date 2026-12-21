@@ -18,7 +18,6 @@ ARCH_WATCH_PREFIXES = (
     "clusters/",
     "gateway/",
     "services/",
-    "bootstrap/",
     "contracts/",
     "docs/designs/",
     "CONSTITUTION.md",
@@ -73,7 +72,7 @@ def get_spec_numbers() -> list[str]:
 
 
 def get_flux_layer_names() -> list[str]:
-    layers_file = REPO_ROOT / "clusters/vps-k3s/layers.yaml"
+    layers_file = REPO_ROOT / "clusters/gke/layers.yaml"
     if not layers_file.exists():
         return []
     text = layers_file.read_text(encoding="utf-8")
@@ -110,7 +109,7 @@ def check_static_invariants() -> list[str]:
         if f"'{layer}'" not in html and f"selectDagLayer('{layer}')" not in html:
             errors.append(
                 f"{HTML_REL_PATH} DAG_LAYERS is missing Flux Kustomization layer '{layer}' "
-                f"(defined in clusters/vps-k3s/layers.yaml)."
+                f"(defined in clusters/gke/layers.yaml)."
             )
 
     for tab_marker in REQUIRED_TABS:

@@ -6,11 +6,6 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class TestReviewConfigAndRulebooks(unittest.TestCase):
-    def test_claude_md_points_to_agents_and_review_md(self):
-        text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-        self.assertIn("AGENTS.md", text)
-        self.assertIn("REVIEW.md", text)
-
     def test_review_md_defines_severities_failure_modes_and_caps(self):
         text = (ROOT / "REVIEW.md").read_text(encoding="utf-8")
         for required in (

@@ -1052,7 +1052,7 @@
               <span>Per-Project 1/n Slice (<code class="text-cyan-300">Pool / n</code>):</span>
               <span id="calc-slice" class="text-emerald-300 font-bold">351m CPU · 922 MiB</span>
             </div>
-            <p class="text-[11px] text-amber-300/90 border-t border-slate-800 pt-2">ℹ Spec 017 Stage 1 + Spec 018 PR 2 GKE (2-node transition: 1 × e2-standard-2 On-Demand + drained 1 × e2-small Spot pending Stage 2 retirement): platform reservation is 1815m / 4392 MiB (controllers, fluent-bit, wg-slot-agent, and status-page 10m / 32 MiB on ondemand-core, kustomize-controller maxSurge=0, openbao-daily-snapshot staggered to 00:15 UTC, and ephemeral Jobs/CronJobs excluded in multi-pool accounting while enforcing >= 50m / 192 MiB backup headroom on ondemand-core), yielding a 351m / 922 MiB slice at n=3 (proj-pn peak 150m / 384 MiB, quota 416Mi). On local-k3s (deprecated) / vps-k3s (TLS patch only), retiring vault-registry-proxy (-25m / -64Mi) lowered platform reservation from 1395m / 5920 MiB to 1370m / 5856 MiB, and blog-content-mirror (+10m / +64Mi) brings it to 1380m / 5920 MiB.</p>
+            <p class="text-[11px] text-amber-300/90 border-t border-slate-800 pt-2">ℹ Spec 017 Stage 1 + Spec 018 PR 2 GKE (2-node transition: 1 × e2-standard-2 On-Demand + drained 1 × e2-small Spot pending Stage 2 retirement): platform reservation is 1815m / 4392 MiB (controllers, fluent-bit, wg-slot-agent, and status-page 10m / 32 MiB on ondemand-core, kustomize-controller maxSurge=0, openbao-daily-snapshot staggered to 00:15 UTC, and ephemeral Jobs/CronJobs excluded in multi-pool accounting while enforcing >= 50m / 192 MiB backup headroom on ondemand-core), yielding a 351m / 922 MiB slice at n=3 (proj-pn peak 150m / 384 MiB, quota 416Mi). Legacy K3s overlays (local-k3s, vps-k3s, bootstrap/, and deploy/platform/cni/) have been retired; historically, retiring vault-registry-proxy (-25m / -64Mi) lowered K3s platform reservation from 1395m / 5920 MiB to 1370m / 5856 MiB, and blog-content-mirror (+10m / +64Mi) brought it to 1380m / 5920 MiB.</p>
           </div>
 
           <!-- Preflight Gate Verdict -->
@@ -2182,6 +2182,24 @@
           'gke': `dependsOn: [governance]\npath: ./deploy/platform/blog-content-mirror\nwait: true  # /readyz turns 200 after the first verified artifact`,
           'vps-k3s': `dependsOn: [governance]\npath: ./deploy/platform/blog-content-mirror`,
           'local-k3s': `dependsOn: [governance]\npath: ./deploy/platform/blog-content-mirror (identical on all clusters)`
+        }
+      },
+      'kafka-ca': {
+        title: '2d. kafka-ca (OCI Kafka mTLS CA & Issuers)',
+        path: './clusters/gke/cert-manager',
+        deps: 'cert-manager',
+        desc: 'Provisions ClusterIssuer/kafka-mtls-selfsigned, Certificate/kafka-mtls-ca (in cert-manager), and ClusterIssuer/kafka-mtls-ca for OCI Kafka mTLS client certificates on GKE.',
+        yaml: {
+          'gke': `dependsOn: [cert-manager]\npath: ./clusters/gke/cert-manager\n# clusters/gke/cert-manager/kafka-mtls-ca.yaml`
+        }
+      },
+      'oci-link': {
+        title: '2e. oci-link (WireGuard Slot Agent & OCI Runner)',
+        path: './clusters/gke/oci-link',
+        deps: 'governance',
+        desc: 'Runs DaemonSet/wg-slot-agent (10m/32Mi, WireGuard tunnel to OCI Kafka brokers 10.200.0.11..13) and OCI ops RBAC on GKE.',
+        yaml: {
+          'gke': `dependsOn: [governance]\npath: ./clusters/gke/oci-link\n# DaemonSet/wg-slot-agent + wg-peers.json`
         }
       },
       'vault-proxies': {
