@@ -41,7 +41,7 @@ This file is the master navigation index for **`nacfson_pipeline`**. For AI agen
 | [`docs/ghcr-token-lifecycle.html`](docs/ghcr-token-lifecycle.html) | Historical diagram of the GHCR image pull token lifecycle prior to public GAR migration in Spec 012. |
 | [`docs/internal-login-variations.html`](docs/internal-login-variations.html) | Visual comparison of browser login, redirect, and session cookie flows across projects and the auth gateway. |
 | [`docs/internal-ai-gateway.html`](docs/internal-ai-gateway.html) | Interactive architecture guide and simulator for `vault-ai-proxy`, loopback (`127.0.0.1:8081`) direct RAM kill-switch access, Kubernetes pod identity verification, and GitOps verification gates. |
-| [`agy_plan/html/`](agy_plan/html/) | Self-contained HTML implementation plans generated during Spec-Driven Development (including [`012-gke-platform-migration.html`](agy_plan/html/012-gke-platform-migration.html)). |
+| [`agy_plan/`](agy_plan/README.md) | Self-contained HTML implementation plans generated during Spec-Driven Development: active plans in `agy_plan/html/` and completed historical plans in [`agy_plan/html/archive/`](agy_plan/html/archive/) (including [`012-gke-platform-migration.html`](agy_plan/html/archive/012-gke-platform-migration.html)). |
 
 ---
 
