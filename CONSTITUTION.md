@@ -6,8 +6,8 @@ Architecture definitions and platform exceptions live in [`docs/designs/SITEMAP.
 
 ## Dependencies
 
-- **Architecture Designs**: [`docs/designs/SITEMAP.md`](docs/designs/SITEMAP.md) (`Spec 001`–`Spec 015`, `Spec 018`)
-- **Isolation & 1/n Budgets**: [`contracts/CONTRACT_ISOLATION_BUDGET.md`](contracts/CONTRACT_ISOLATION_BUDGET.md) (`Spec 001`, `004`, `012`)
+- **Architecture Designs**: [`docs/designs/SITEMAP.md`](docs/designs/SITEMAP.md) (`Spec 001`–`Spec 015`, `Spec 017`, `Spec 018`)
+- **Isolation & 1/n Budgets**: [`contracts/CONTRACT_ISOLATION_BUDGET.md`](contracts/CONTRACT_ISOLATION_BUDGET.md) (`Spec 001`, `004`, `012`, `017`)
 - **Auth Door & Private LAN Dashboards**: [`contracts/CONTRACT_AUTH_DOOR.md`](contracts/CONTRACT_AUTH_DOOR.md) (`Spec 001`, `006`, `009`)
 - **Edge TLS & Public Ingress**: [`contracts/CONTRACT_TLS_INGRESS.md`](contracts/CONTRACT_TLS_INGRESS.md) (`Spec 008`, `015`, `018`)
 - **Database & OpenBao Vault**: [`contracts/CONTRACT_DATABASE.md`](contracts/CONTRACT_DATABASE.md) (`Spec 002`, `005`, `012`)

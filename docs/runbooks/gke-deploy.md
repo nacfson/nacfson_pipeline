@@ -14,7 +14,7 @@ reads `main` from GitHub, so both must be the reviewed, merged `main`.
 
 > **Start only after Spec 012 Gates 2 and 3 have passed** (see
 > [`docs/designs/spec012-gke-platform-migration.md`](../designs/spec012-gke-platform-migration.md)).
-> Step 4 starts billing, about $65 a month.
+> Step 4 starts billing, about $82–84 a month.
 
 ---
 
@@ -68,7 +68,7 @@ gcloud compute project-info describe --flatten=quotas \
   --format="table(quotas.metric,quotas.limit,quotas.usage)" | grep -E "^CPUS_ALL_REGIONS "
 ```
 
-✅ **Check:** `CPUS` and `CPUS_ALL_REGIONS` each have at least **6** free (limit − usage), and
+✅ **Check:** `CPUS` and `CPUS_ALL_REGIONS` each have at least **4** free (limit − usage: one `e2-standard-2` node plus one surge node during upgrades), and
 `STATIC_ADDRESSES` has at least **1** free.
 If not, request more quota in the console (IAM & Admin → Quotas) and wait.
 
@@ -85,12 +85,12 @@ terraform -chdir=infra/gcp/bootstrap plan -out=bootstrap.tfplan
 terraform -chdir=infra/gcp/bootstrap apply bootstrap.tfplan
 ```
 
-**4b. APIs and the $110 budget**
+**4b. APIs and the $89 budget**
 
 Turns on the Google services the cluster needs and adds a **budget alert**. The budget is **not a
-spending limit**: Google emails you at $55, $99 and $110 of spending in a month, and charges keep going
-past $110. Charges go to the card on the billing account linked to the project, once a month. Expected
-cost is about **$96/month** (servers ~$70, load balancer ~$18, disks and traffic ~$8), starting at 4c.
+spending limit**: Google emails you at $44.50, $80.10 and $89 of spending in a month, and charges keep going
+past $89. Charges go to the card on the billing account linked to the project, once a month. Expected
+cost is about **$82–84/month** (`ondemand-core` server ~$56–58, load balancer ~$18, disks and traffic ~$8), starting at 4c.
 Current spending: console → Billing → Reports.
 
 ```bash
@@ -123,7 +123,7 @@ terraform -chdir=infra/gcp/gke output ingress_ip
 kubectl get endpoints kubernetes -n default
 ```
 
-✅ **Check:** two nodes are `Ready` (`ondemand-core` and `spot-controllers`), and `ingress_ip`
+✅ **Check:** one node is `Ready` (`ondemand-core`), and `ingress_ip`
 prints an IP.
 
 `kubectl` now talks to GKE. To switch: `kubectl config use-context default` (local-k3s) or
