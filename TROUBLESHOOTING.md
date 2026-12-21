@@ -226,7 +226,7 @@ ssh oracleCloud "sudo k3s kubectl describe node | grep -A8 'Allocated resources'
 - Rotating the token in OpenBao cannot help, for two reasons:
   1. The node never reads OpenBao.
   2. `vault-registry-proxy` never reads OpenBao either. [`services/vault-proxies/cmd/registry-proxy/main.go`](services/vault-proxies/cmd/registry-proxy/main.go) loads `VAULT_ADDR` but never uses it. Its upstream token comes only from the `GHCR_PULL_TOKEN` env var, which [`deploy/platform/vault-proxies/registry-proxy.yaml`](deploy/platform/vault-proxies/registry-proxy.yaml) does not set, or from an in-memory `/admin/adoption-check` promotion.
-- [`deploy/platform/vault/registries.yaml.template`](deploy/platform/vault/registries.yaml.template), spec 002 and [`docs/ghcr-token-rotation-runbook.md`](docs/ghcr-token-rotation-runbook.md) all describe an OpenBao → proxy → containerd mirror path. That path is not deployed on this node.
+- [`deploy/platform/vault/registries.yaml.template`](deploy/platform/vault/registries.yaml.template) and spec 002 describe an OpenBao → proxy → containerd mirror path. That path is not deployed on this node.
 
 ### Diagnostic Commands
 Run these on the VPS host. They are read-only and redact secrets:

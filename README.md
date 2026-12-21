@@ -18,7 +18,6 @@ To maintain consistency across human engineers and AI coding agents, this reposi
 ```
 nacfson_pipeline/
 ├── README.md                                    # Tier 2: Master System Portal & Index
-├── SPEC.md                                      # Tier 2: Initial Platform Specification Baseline
 ├── TROUBLESHOOTING.md                           # Tier 4: Incident Runbook (CPU budget, OpenBao, GHCR pulls, OAuth callback)
 ├── CONSTITUTION.md                              # Tier 1: Authoritative Invariants & Governance Rules
 │
@@ -29,8 +28,7 @@ nacfson_pipeline/
     ├── platform-architecture.html               #   ├── Canonical Interactive Architecture Handbook (Hook-Synced)
     ├── operations-runbook.md                    #   ├── Production deployment sequence & incident triage
     ├── spec002-vault-guide.md                   #   ├── Internal Cluster Vault concepts & rotation lifecycle
-    ├── bootstrap-scope.md                       #   ├── Ansible VM bootstrap prerequisites and boundaries
-    └── ghcr-token-lifecycle.html                #   └── Interactive visual diagram of GHCR token lifecycle
+    └── bootstrap-scope.md                       #   └── Ansible VM bootstrap prerequisites and boundaries
 ```
 
 ### Documentation Tiers & Governing Rules
@@ -38,7 +36,7 @@ nacfson_pipeline/
 | Tier | Category | Scope & Purpose | Precedence & Rules |
 | :--- | :--- | :--- | :--- |
 | **Tier 1** | **Constitution & Invariants** | Immutable architectural laws, security boundaries, and QoS invariants. | **Supreme Authority**: Any manifest, spec, or code change that contradicts [`CONSTITUTION.md`](CONSTITUTION.md) MUST fail review. |
-| **Tier 2** | **System Architecture & Navigation** | Global mental model, canonical contracts, and master index. | High-level system orientation ([`README.md`](README.md), [`INDEX.md`](INDEX.md), [`ARCHITECTURE.md`](ARCHITECTURE.md), [`contracts/README.md`](contracts/README.md), and [`SPEC.md`](SPEC.md)). |
+| **Tier 2** | **System Architecture & Navigation** | Global mental model, canonical contracts, and master index. | High-level system orientation ([`README.md`](README.md), [`INDEX.md`](INDEX.md), [`ARCHITECTURE.md`](ARCHITECTURE.md), and [`contracts/README.md`](contracts/README.md)). |
 | **Tier 3** | **Design Specifications (`docs/designs/`)** | EGM single-file feature specifications (`specNNN-*.md` & `SITEMAP.md`). | Formal architecture specs: goals, CUJs, contracts, alternatives considered, and implementation references. |
 | **Tier 4** | **Operations & Runbooks (`docs/`)** | Day-2 operations, disaster recovery drills, and procedural runbooks. | Practical guidance for human operators executing deployment scripts and incident triage. |
 
@@ -229,7 +227,7 @@ All features follow the Elephant-Goldfish Model (EGM) design workflow. See [`doc
 
 ### Phase 2: Zero-Plaintext Internal Cluster Vault
 * **Design Specification**: [`docs/designs/spec002-internal-cluster-vault.md`](docs/designs/spec002-internal-cluster-vault.md) — Database proxy, database provisioning/backup, Google OAuth broker, Transit signing, and historical `registry-proxy` (retired in Spec 012).
-* **Live Contract, Guide & Visualizer**: [`contracts/CONTRACT_DATABASE.md`](contracts/CONTRACT_DATABASE.md) | [`docs/spec002-vault-guide.md`](docs/spec002-vault-guide.md) | [`docs/ghcr-token-lifecycle.html`](docs/ghcr-token-lifecycle.html)
+* **Live Contract & Guide**: [`contracts/CONTRACT_DATABASE.md`](contracts/CONTRACT_DATABASE.md) | [`docs/spec002-vault-guide.md`](docs/spec002-vault-guide.md)
 
 ---
 
