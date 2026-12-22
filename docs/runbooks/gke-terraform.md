@@ -66,8 +66,8 @@ gcloud compute regions describe asia-northeast3 --flatten=quotas \
   --format="table(quotas.metric,quotas.limit,quotas.usage)" | grep -E "^(CPUS|STATIC_ADDRESSES|IN_USE_ADDRESSES) "
 ```
 
-**Success:** for `CPUS`, limit minus usage is **at least 6** (two nodes plus one extra during an
-upgrade: 2 + 2 + 2 vCPUs), and `STATIC_ADDRESSES` has at least 1 free.
+**Success:** for `CPUS`, limit minus usage is **at least 4** (one `e2-standard-2` node plus one extra during an
+upgrade: 2 + 2 vCPUs), and `STATIC_ADDRESSES` has at least 1 free.
 **If not:** stop. Request a quota increase in the console (IAM & Admin → Quotas) and wait for approval.
 
 ### 1.2 Bootstrap: the state bucket
@@ -86,7 +86,7 @@ Terraform instead of creating it:
 `infra/gcp/bootstrap/terraform.tfstate` is a local file. It is gitignored. It only describes the
 bucket, so losing it is harmless (re-import with the command above).
 
-### 1.3 Project: APIs and the $80 budget
+### 1.3 Project: APIs and the $89 budget
 
 ```bash
 export TF_VAR_billing_account="$(gcloud billing projects describe nacfson-pipeline --format='value(billingAccountName)' | sed 's|billingAccounts/||')"
@@ -139,13 +139,12 @@ terraform -chdir=infra/gcp/gke apply gke.tfplan       # about 10–15 minutes
 - **"Quota exceeded" for CPUS.** Go back to 1.1.
 - **"Identity Pool does not exist"** on the Workload Identity binding. The cluster was still being
   created. Run `plan -out=gke.tfplan` and `apply gke.tfplan` again.
-- **Spot capacity unavailable** for `spot-controllers`. GKE keeps retrying; run `plan`/`apply` again later.
 
 ### 1.5 Checkpoint "ready for Flux"
 
 ```bash
 $(terraform -chdir=infra/gcp/gke output -raw get_credentials_command)
-kubectl get nodes -L cloud.google.com/gke-nodepool,cloud.google.com/gke-spot,cloud.google.com/gke-provisioning
+kubectl get nodes -L cloud.google.com/gke-nodepool,cloud.google.com/gke-provisioning
 kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints
 kubectl get endpoints kubernetes -n default
 terraform -chdir=infra/gcp/gke output ingress_ip
@@ -153,8 +152,7 @@ terraform -chdir=infra/gcp/gke output ingress_ip
 
 **Success:**
 
-- two nodes `Ready`: one `ondemand-core` (provisioning `standard`, no taint) and one `spot-controllers`
-  (spot `true`, taint `cloud.google.com/gke-spot=true:NoSchedule`)
+- one node `Ready`: `ondemand-core` (provisioning `standard`, no taint)
 - an IP printed for `ingress_ip` (nothing uses it yet)
 
 **Spec 012 API endpoint check:** look at the address in `kubectl get endpoints kubernetes -n default`.
@@ -353,7 +351,6 @@ Use this to tear down a rehearsal. After DNS points at GKE, removal is an outage
    ```bash
    terraform -chdir=infra/gcp/gke plan -destroy -out=remove.tfplan \
      -target='google_container_node_pool.pools["ondemand-core"]' \
-     -target='google_container_node_pool.pools["spot-controllers"]' \
      -target='google_container_cluster.this' \
      -target='google_compute_address.ingress' \
      -target='google_compute_firewall.web_ingress' \
@@ -389,8 +386,7 @@ Use this to tear down a rehearsal. After DNS points at GKE, removal is an outage
 
 ## Cost
 
-Expected steady state: about $96/month (two nodes about $70, load balancer about $18, disks, address and
-traffic about $8). The budget alerts at $55, $99 and $110.
+Expected steady state: about $82–84/month (one `e2-standard-2` node about $56–58, load balancer about $18, disks, address and traffic about $8). The budget alerts at $44.50, $80.10 and $89.
 *To be recorded after one month of running (Spec 015 T045).*
 
 ## Offline check (no credentials, any machine)

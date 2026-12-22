@@ -716,6 +716,50 @@ spec:
         self.assertEqual(rc_bad, 1)
         self.assertEqual(data_bad.get("validationStatus"), "REJECTED_NO_MEASUREMENT")
 
+    GKE_TWO_POOL_CAPACITY = """
+environment: gke
+nodeName: gke-zonal-standard
+observedAt: "2026-11-15T00:00:00Z"
+nodeCount: 2
+allocatable:
+  cpuMillicores: 2870
+  memoryMib: 7158
+systemReserved:
+  cpuMillicores: 1280
+  memoryMib: 2136
+pools:
+  - name: ondemand-core
+    machineType: e2-standard-2
+    nodeCount: 1
+    provisioning: standard
+    allocatable:
+      cpuMillicores: 1930
+      memoryMib: 5800
+    systemReserved:
+      cpuMillicores: 880
+      memoryMib: 1400
+    labels:
+      kubernetes.io/os: "linux"
+      cloud.google.com/gke-provisioning: "standard"
+    taints: []
+  - name: spot-controllers
+    machineType: e2-small
+    nodeCount: 1
+    provisioning: spot
+    allocatable:
+      cpuMillicores: 940
+      memoryMib: 1358
+    systemReserved:
+      cpuMillicores: 400
+      memoryMib: 736
+    labels:
+      kubernetes.io/os: "linux"
+      cloud.google.com/gke-spot: "true"
+      cloud.google.com/gke-provisioning: "spot"
+    taints:
+      - "cloud.google.com/gke-spot=true:NoSchedule"
+"""
+
     def test_29_spot_pool_forbids_rwo_pvc_keycloak_and_tenant_pods(self):
         with open(os.path.join(BASE_DIR, "clusters", "gke", "capacity.yaml"), encoding="utf-8") as fh:
             gke_cap = fh.read()
@@ -748,7 +792,7 @@ spec:
               cpu: 500m
               memory: 256Mi
 """
-        rc1, data1 = self._run_with_custom_capacity(bad_keycloak_on_spot, gke_cap)
+        rc1, data1 = self._run_with_custom_capacity(bad_keycloak_on_spot, self.GKE_TWO_POOL_CAPACITY)
         self.assertEqual(rc1, 1)
         self.assertIn("spot", data1.get("rejectionReason", "").lower())
 
@@ -784,9 +828,42 @@ spec:
               cpu: 100m
               memory: 128Mi
 """
-        rc2, data2 = self._run_with_custom_capacity(bad_pvc_on_spot, gke_cap)
+        rc2, data2 = self._run_with_custom_capacity(bad_pvc_on_spot, self.GKE_TWO_POOL_CAPACITY)
         self.assertEqual(rc2, 1)
         self.assertIn("spot", data2.get("rejectionReason", "").lower())
+
+        spot_pinned_on_one_node = """
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cert-manager
+  namespace: cert-manager
+spec:
+  replicas: 1
+  template:
+    spec:
+      nodeSelector:
+        cloud.google.com/gke-spot: "true"
+      tolerations:
+        - key: cloud.google.com/gke-spot
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      containers:
+        - name: cert-manager
+          image: quay.io/jetstack/cert-manager-controller:v1.21.2
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+"""
+        rc3, data3 = self._run_with_custom_capacity(spot_pinned_on_one_node, gke_cap)
+        self.assertEqual(rc3, 1)
+        self.assertEqual(data3.get("validationStatus"), "REJECTED_ISOLATION")
+        self.assertIn("do not match any declared capacity pool", data3.get("rejectionReason", ""))
 
     def test_30_ondemand_backup_headroom_and_loadbalancer_rejected_on_gke(self):
         with open(os.path.join(BASE_DIR, "clusters", "gke", "capacity.yaml"), encoding="utf-8") as fh:
@@ -1081,13 +1158,11 @@ spec:
         self.assertEqual(data["validationStatus"], "PASSED")
 
     def test_32a_slot_agent_runs_on_spot_nodes_too(self):
-        with open(os.path.join(BASE_DIR, "clusters", "gke", "capacity.yaml"), encoding="utf-8") as fh:
-            gke_cap = fh.read()
         spot = self.WG_SLOT_AGENT.replace(
             "      hostNetwork: true\n",
             "      hostNetwork: true\n      tolerations:\n        - key: cloud.google.com/gke-spot\n          operator: Equal\n          value: \"true\"\n          effect: NoSchedule\n",
         )
-        rc, data = self._run_with_custom_capacity(spot, gke_cap)
+        rc, data = self._run_with_custom_capacity(spot, self.GKE_TWO_POOL_CAPACITY)
         self.assertEqual(rc, 0, data.get("rejectionReason"))
 
     def test_32b_slot_agent_host_rights_bound_to_name_and_namespace(self):

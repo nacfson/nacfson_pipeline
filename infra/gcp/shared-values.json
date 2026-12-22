@@ -12,9 +12,7 @@
     "services_cidr": "10.28.0.0/22"
   },
   "node_pools": [
-    {"name": "ondemand-core", "machine_type": "e2-standard-2", "node_count": 1, "spot": false, "taints": []},
-    {"name": "spot-controllers", "machine_type": "e2-small", "node_count": 1, "spot": true,
-     "taints": ["cloud.google.com/gke-spot=true:NoSchedule"]}
+    {"name": "ondemand-core", "machine_type": "e2-standard-2", "node_count": 1, "spot": false, "taints": []}
   ],
   "kms": {"key_ring": "nacfson-vault", "crypto_key": "openbao-unseal", "gsa_account_id": "openbao-kms", "ksa": "vault/openbao"},
   "registry": {"repository_id": "nacfson-public", "cleanup_source": "deploy/gcp/gar-cleanup-policy.json"},
