@@ -77,7 +77,7 @@ class CheckGcpSharedValuesTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
     def test_json_output(self):
-        self.edit("clusters/gke/capacity.yaml", "machineType: e2-small", "machineType: e2-micro")
+        self.edit("clusters/gke/capacity.yaml", "machineType: e2-standard-2", "machineType: e2-medium")
         res = run(self.root, "--json")
         self.assertEqual(res.returncode, 1)
         data = json.loads(res.stdout)
@@ -86,7 +86,7 @@ class CheckGcpSharedValuesTests(unittest.TestCase):
 
 
     def test_check_1_pool_machine_type(self):
-        self.edit("clusters/gke/capacity.yaml", "machineType: e2-small", "machineType: e2-micro")
+        self.edit("clusters/gke/capacity.yaml", "machineType: e2-standard-2", "machineType: e2-medium")
         self.assert_fails(1)
 
     def test_check_1_pool_node_count(self):
@@ -94,7 +94,11 @@ class CheckGcpSharedValuesTests(unittest.TestCase):
         self.assert_fails(1)
 
     def test_check_2_spot_and_taints(self):
-        self.edit("clusters/gke/capacity.yaml", '      - "cloud.google.com/gke-spot=true:NoSchedule"\n', "")
+        self.edit("clusters/gke/capacity.yaml", "taints: []", 'taints:\n      - "cloud.google.com/gke-spot=true:NoSchedule"')
+        self.assert_fails(2)
+
+    def test_check_2_spot_provisioning(self):
+        self.edit("clusters/gke/capacity.yaml", "provisioning: standard", "provisioning: spot")
         self.assert_fails(2)
 
     def test_check_3_kms_crypto_key(self):

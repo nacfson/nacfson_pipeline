@@ -1,7 +1,7 @@
 # nacfson_pipeline: Personal Project Platform
 
-[![Constitution](https://img.shields.io/badge/governance-constitution%20v3.1.0-blue.svg)](CONSTITUTION.md)
-[![Specs](https://img.shields.io/badge/specs-001--015-success.svg)](docs/designs/SITEMAP.md)
+[![Constitution](https://img.shields.io/badge/governance-constitution%20v4.1.0-blue.svg)](CONSTITUTION.md)
+[![Specs](https://img.shields.io/badge/specs-001--018-success.svg)](docs/designs/SITEMAP.md)
 [![Security Profile](https://img.shields.io/badge/pod--security-restricted-green.svg)](CONSTITUTION.md)
 [![Secrets Model](https://img.shields.io/badge/secrets-zero--plaintext%20vault-critical.svg)](docs/designs/spec002-internal-cluster-vault.md)
 
@@ -25,7 +25,7 @@ nacfson_pipeline/
 ├── contracts/                                   # Tier 2: Canonical Preflight-Enforced Contracts (CONTRACT_*.md)
 │
 └── docs/                                        # Tiers 3 & 4: EGM Designs, Operations & Visual Guides
-    ├── designs/                                 #   ├── Tier 3: EGM Feature Specifications (SITEMAP + spec001..spec015)
+    ├── designs/                                 #   ├── Tier 3: EGM Feature Specifications (SITEMAP + spec001..spec018)
     ├── platform-architecture.html               #   ├── Canonical Interactive Architecture Handbook (Hook-Synced)
     ├── operations-runbook.md                    #   ├── Production deployment sequence & incident triage
     ├── spec002-vault-guide.md                   #   ├── Internal Cluster Vault concepts & rotation lifecycle
@@ -60,7 +60,7 @@ All platform components and project workloads strictly adhere to the 7 principle
 
 ## 3. System Architecture & Topology
 
-The platform coordinates ingress traffic, identity negotiation, credential isolation, and persistent storage across a two-node zonal GKE Standard cluster (`ondemand-core` `e2-standard-2` + `spot-controllers` `e2-small`, with `local-k3s` for local verification):
+The platform coordinates ingress traffic, identity negotiation, credential isolation, and persistent storage across a single-node zonal GKE Standard cluster (`ondemand-core` `1 × e2-standard-2`, with `local-k3s` for local verification):
 
 ```mermaid
 flowchart TD
@@ -136,7 +136,7 @@ flowchart LR
     subgraph Roots["infra/gcp/ — applied in this order"]
         direction TB
         B["① bootstrap/<br/>state bucket<br/>(local state, never committed)"]
-        P["② project/<br/>Google APIs + $80 budget"]
+        P["② project/<br/>Google APIs + $89 budget"]
         G["③ gke/<br/>network, cluster, pools,<br/>address, KMS, registry"]
         B --> P --> G
     end
@@ -169,7 +169,6 @@ flowchart TB
         subgraph VPC["VPC nacfson-gke · subnet with Private Google Access"]
             subgraph Cluster["GKE cluster nacfson-gke (zonal, asia-northeast3-a)"]
                 OD["Pool ondemand-core<br/>1 × e2-standard-2"]
-                SP["Pool spot-controllers<br/>1 × e2-small Spot (tainted)"]
             end
         end
         NodeSA["Service account gke-nodes"]
@@ -192,7 +191,7 @@ flowchart TB
     Svc -->|"GKE builds"| LB
     LB --> Traefik
     Traefik -. "runs on" .-> OD
-    OD & SP -. "run as" .-> NodeSA
+    OD -. "runs as" .-> NodeSA
     Bao -->|"Workload Identity"| GSA
     GSA -->|"encrypt / decrypt"| KMS
 
@@ -217,7 +216,7 @@ Beyond the Spec 013 OCI Kafka cluster, the planned observability layer ([`docs/d
 
 ## 4. Master Specification & Contract Index
 
-All features follow the Elephant-Goldfish Model (EGM) design workflow. See [`docs/designs/SITEMAP.md`](docs/designs/SITEMAP.md) for the full `001`–`015` catalog and [`contracts/README.md`](contracts/README.md) for the consolidated preflight-enforced contracts (`CONTRACT_*.md`). Core baseline phases:
+All features follow the Elephant-Goldfish Model (EGM) design workflow. See [`docs/designs/SITEMAP.md`](docs/designs/SITEMAP.md) for the full `001`–`018` catalog and [`contracts/README.md`](contracts/README.md) for the consolidated preflight-enforced contracts (`CONTRACT_*.md`). Core baseline phases:
 
 ### Phase 0: Infrastructure & Host Provisioning
 * **Design Specification**: [`docs/designs/spec003-minimal-vm-bootstrap.md`](docs/designs/spec003-minimal-vm-bootstrap.md) — Ansible playbook specification for VM preparation and K3s installation.
@@ -269,7 +268,7 @@ The table below maps constitutional requirements to contracts, code modules, and
 │   ├── platform/              #   ├── cert-manager, cni, database, governance, identity, ingress, observability, tls, traefik, vault, vault-proxies
 │   └── projects/              #   └── tenant projects (pn, health, blog)
 ├── docs/                      # EGM designs (`designs/`), runbooks, conceptual guides & HTML architecture handbook
-│   └── designs/               #   └── EGM feature specifications (`SITEMAP.md` + `spec001`..`spec015`)
+│   └── designs/               #   └── EGM feature specifications (`SITEMAP.md` + `spec001`..`spec018`)
 ├── gateway/                   # Go standard-library authentication gateway service
 ├── infra/gcp/                 # Terraform for the GKE environment (bootstrap, project, gke roots; Spec 015)
 ├── services/                  # Cluster auxiliary services
