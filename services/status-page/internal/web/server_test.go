@@ -553,14 +553,14 @@ func TestServer_ConcurrentRebuildAndReadsAndAutoStaleExpiry(t *testing.T) {
 	srv.Rebuild(expiredSample.Add(time.Second))
 
 	vExpired := &CachedViews{
-		HTML:        []byte("old"),
-		LiveJSON:    []byte("{}"),
-		FullJSON:    []byte("{}"),
-		HTMLETag:    `"w-old"`,
-		LiveETag:    `"l-old"`,
-		FullETag:    `"f-old"`,
-		Stale:       false,
-		StaleAt:     time.Now().UTC().Add(-time.Second),
+		HTML:     []byte("old"),
+		LiveJSON: []byte("{}"),
+		FullJSON: []byte("{}"),
+		HTMLETag: `"w-old"`,
+		LiveETag: `"l-old"`,
+		FullETag: `"f-old"`,
+		Stale:    false,
+		StaleAt:  time.Now().UTC().Add(-time.Second),
 	}
 	srv.views.Store(vExpired)
 	prov.mu.Lock()
@@ -616,15 +616,15 @@ func TestServer_DoubleCheckedExpirySingleRebuildAndMonotonicTimestamp(t *testing
 	prov.calls.Store(0)
 
 	srv.views.Store(&CachedViews{
-		HTML:        []byte("stale"),
-		LiveJSON:    []byte("{}"),
-		FullJSON:    []byte("{}"),
-		HTMLETag:    `"w-old"`,
-		LiveETag:    `"l-old"`,
-		FullETag:    `"f-old"`,
-		BuiltAt:     tBase.Add(10 * time.Second),
-		Stale:       false,
-		StaleAt:     time.Now().UTC().Add(-time.Second),
+		HTML:     []byte("stale"),
+		LiveJSON: []byte("{}"),
+		FullJSON: []byte("{}"),
+		HTMLETag: `"w-old"`,
+		LiveETag: `"l-old"`,
+		FullETag: `"f-old"`,
+		BuiltAt:  tBase.Add(10 * time.Second),
+		Stale:    false,
+		StaleAt:  time.Now().UTC().Add(-time.Second),
 	})
 
 	const callers = 20

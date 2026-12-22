@@ -189,9 +189,8 @@ def fetch(
         pass
 
     started = time.monotonic()
-    fetch_args = ["fetch", "--quiet", remote]
-    if str(resolved_env.get("AGENT_START_FETCH_PRUNE", "")).strip().lower() in _TRUTHY:
-        fetch_args.insert(1, "--prune")
+    prune = str(resolved_env.get("AGENT_START_FETCH_PRUNE", "")).strip().lower() in _TRUTHY
+    fetch_args = ["fetch", "--quiet", "--prune" if prune else "--no-prune", remote]
     proc = _git(
         root,
         *fetch_args,

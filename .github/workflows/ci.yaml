@@ -205,7 +205,7 @@ jobs:
 
       - name: Install pinned Ansible tools and collections
         run: |
-          pip install -r bootstrap/requirements.txt ansible-lint==26.10.1
+          pip install -r infra/oci/ansible/requirements.txt ansible-lint==26.10.1
           ansible-galaxy collection install -r infra/oci/ansible/requirements.yml
 
       - name: Syntax check every playbook

@@ -15,7 +15,6 @@ SOURCES = [
     "clusters/gke/capacity.yaml",
     "clusters/gke/layers.yaml",
     "deploy/platform/vault/service-accounts.yaml",
-    "deploy/gcp/cloudbuild.yaml",
     "deploy/gcp/gar-cleanup-policy.json",
     "deploy/platform/traefik/service.yaml",
 ]
@@ -132,10 +131,6 @@ class CheckGcpSharedValuesTests(unittest.TestCase):
     def test_check_5_ksa_exists(self):
         self.edit_shared(lambda d: d["kms"].update(ksa="vault/missing"))
         self.assert_fails(5)
-
-    def test_check_6_cloudbuild_repo(self):
-        self.edit("deploy/gcp/cloudbuild.yaml", "_GAR_REPO: nacfson-public", "_GAR_REPO: other-repo")
-        self.assert_fails(6)
 
     def test_check_7_cleanup_policy(self):
         self.edit("deploy/gcp/gar-cleanup-policy.json", '"type": "Keep"', '"type": "Archive"')

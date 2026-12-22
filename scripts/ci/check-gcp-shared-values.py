@@ -16,7 +16,6 @@ SHARED = "infra/gcp/shared-values.json"
 CAPACITY = "clusters/gke/capacity.yaml"
 LAYERS = "clusters/gke/layers.yaml"
 SERVICE_ACCOUNTS = "deploy/platform/vault/service-accounts.yaml"
-CLOUDBUILD = "deploy/gcp/cloudbuild.yaml"
 TRAEFIK_SERVICE = "deploy/platform/traefik/service.yaml"
 REGISTRY_TF = "infra/gcp/gke/registry.tf"
 INFRA_DIR = "infra/gcp"
@@ -65,7 +64,6 @@ class Checker:
             self.check_pools(s)
             self.check_kms(s)
             self.check_ksa(s)
-            self.check_cloudbuild(s)
             self.check_cleanup(s)
             self.check_traefik(s)
             self.check_literals(s)
@@ -148,14 +146,6 @@ class Checker:
         )
         if not found:
             self.fail(5, "kms.ksa", s["kms"]["ksa"], None, SERVICE_ACCOUNTS)
-
-    def check_cloudbuild(self, s) -> None:
-        docs = self.yaml_docs(CLOUDBUILD)
-        subs = (docs[0].get("substitutions") or {}) if docs else {}
-        if subs.get("_GAR_REGION") != s["region"]:
-            self.fail(6, "region", s["region"], subs.get("_GAR_REGION"), CLOUDBUILD)
-        if subs.get("_GAR_REPO") != s["registry"]["repository_id"]:
-            self.fail(6, "registry.repository_id", s["registry"]["repository_id"], subs.get("_GAR_REPO"), CLOUDBUILD)
 
     def check_cleanup(self, s) -> None:
         source = s["registry"]["cleanup_source"]

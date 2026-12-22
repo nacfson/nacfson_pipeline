@@ -39,6 +39,24 @@ class TestArchDocSync(unittest.TestCase):
     def test_static_invariants_pass(self) -> None:
         self.assertEqual(MODULE.check_static_invariants(), [])
 
+    def test_flux_layers_read_from_gke(self) -> None:
+        layers = set(MODULE.get_flux_layer_names())
+        self.assertIn("kafka-ca", layers)
+        self.assertIn("oci-link", layers)
+
+    def test_gke_allocatable_parsed_from_capacity(self) -> None:
+        self.assertEqual(MODULE.get_gke_allocatable(), ("2870", "7158"))
+
+    def test_branch_mode_detects_missing_handbook_update(self) -> None:
+        with mock.patch.object(MODULE, "get_changed_files", return_value=["clusters/gke/layers.yaml"]):
+            errs = MODULE.check_git_co_update("branch", base="origin/main")
+            self.assertEqual(len(errs), 1)
+            self.assertIn("docs/platform-architecture.html", errs[0])
+        with mock.patch.object(MODULE, "get_changed_files", return_value=["clusters/gke/layers.yaml", "docs/platform-architecture.html"]):
+            self.assertEqual(MODULE.check_git_co_update("branch", base="origin/main"), [])
+        with mock.patch.object(MODULE, "get_changed_files", return_value=[]):
+            self.assertEqual(MODULE.check_git_co_update("branch", base="origin/main"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,7 +18,6 @@ ARCH_WATCH_PREFIXES = (
     "clusters/",
     "gateway/",
     "services/",
-    "bootstrap/",
     "contracts/",
     "docs/designs/",
     "CONSTITUTION.md",
@@ -73,7 +72,7 @@ def get_spec_numbers() -> list[str]:
 
 
 def get_flux_layer_names() -> list[str]:
-    layers_file = REPO_ROOT / "clusters/vps-k3s/layers.yaml"
+    layers_file = REPO_ROOT / "clusters/gke/layers.yaml"
     if not layers_file.exists():
         return []
     text = layers_file.read_text(encoding="utf-8")
@@ -84,6 +83,21 @@ def get_flux_layer_names() -> list[str]:
             if m:
                 names.append(m.group(1))
     return names
+
+
+def get_gke_allocatable() -> tuple[str, str] | None:
+    cap_file = REPO_ROOT / "clusters/gke/capacity.yaml"
+    if not cap_file.exists():
+        return None
+    text = cap_file.read_text(encoding="utf-8")
+    m = re.search(
+        r"^allocatable:\s*\n\s*cpuMillicores:\s*([0-9]+)\s*\n\s*memoryMib:\s*([0-9]+)",
+        text,
+        re.MULTILINE,
+    )
+    if not m:
+        return None
+    return m.group(1), m.group(2)
 
 
 def check_static_invariants() -> list[str]:
@@ -110,7 +124,7 @@ def check_static_invariants() -> list[str]:
         if f"'{layer}'" not in html and f"selectDagLayer('{layer}')" not in html:
             errors.append(
                 f"{HTML_REL_PATH} DAG_LAYERS is missing Flux Kustomization layer '{layer}' "
-                f"(defined in clusters/vps-k3s/layers.yaml)."
+                f"(defined in clusters/gke/layers.yaml)."
             )
 
     for tab_marker in REQUIRED_TABS:
@@ -121,20 +135,31 @@ def check_static_invariants() -> list[str]:
         if flow_key not in html:
             errors.append(f"{HTML_REL_PATH} FLOWS object is missing flow '{flow_key}'.")
 
-    if "1395" not in html or "5920" not in html:
-        errors.append(
-            f"{HTML_REL_PATH} budget calculator does not match platform reservation "
-            f"(1395m CPU / 5920 MiB)."
-        )
+    alloc = get_gke_allocatable()
+    if alloc:
+        cpu_m, mem_mi = alloc
+        if cpu_m not in html or mem_mi not in html:
+            errors.append(
+                f"{HTML_REL_PATH} budget calculator does not match GKE allocatable "
+                f"({cpu_m}m CPU / {mem_mi} MiB from clusters/gke/capacity.yaml)."
+            )
 
     return errors
 
 
-def get_changed_files(mode: str) -> list[str]:
+def get_changed_files(mode: str, base: str = "origin/main") -> list[str]:
     try:
         if mode == "staged":
             out = subprocess.check_output(
                 ["git", "diff", "--cached", "--name-only"],
+                cwd=REPO_ROOT,
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+            return [line.strip() for line in out.splitlines() if line.strip()]
+        if mode == "branch":
+            out = subprocess.check_output(
+                ["git", "diff", "--name-only", f"{base}...HEAD"],
                 cwd=REPO_ROOT,
                 text=True,
                 stderr=subprocess.DEVNULL,
@@ -169,8 +194,8 @@ def is_arch_affecting(rel_path: str) -> bool:
     return False
 
 
-def check_git_co_update(mode: str) -> list[str]:
-    changed = get_changed_files(mode)
+def check_git_co_update(mode: str, base: str = "origin/main") -> list[str]:
+    changed = get_changed_files(mode, base=base)
     if not changed:
         return []
 
@@ -203,6 +228,16 @@ def main() -> int:
         help="Check Git working tree + index for co-updates (used by AI agent Stop hooks).",
     )
     parser.add_argument(
+        "--branch",
+        action="store_true",
+        help="Check committed branch diff against --base for co-updates (used by CI).",
+    )
+    parser.add_argument(
+        "--base",
+        default="origin/main",
+        help="Base git ref for --branch diff (default: origin/main).",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Output result as JSON.",
@@ -212,6 +247,8 @@ def main() -> int:
     errors = check_static_invariants()
     if args.staged:
         errors.extend(check_git_co_update("staged"))
+    elif args.branch:
+        errors.extend(check_git_co_update("branch", base=args.base))
     elif args.worktree:
         errors.extend(check_git_co_update("worktree"))
 

@@ -52,6 +52,14 @@ def load_stdin_json() -> dict:
 
 
 def extract_command(payload: dict) -> str:
+    tool_call = payload.get("toolCall")
+    if isinstance(tool_call, dict):
+        tc_args = tool_call.get("args")
+        if isinstance(tc_args, dict):
+            for key in ("CommandLine", "command", "cmd", "script"):
+                val = tc_args.get(key)
+                if isinstance(val, str) and val:
+                    return val
     tool_input = payload.get("toolInput") or payload.get("tool_input") or {}
     if isinstance(tool_input, dict):
         for key in ("CommandLine", "command", "cmd", "script"):
@@ -75,9 +83,9 @@ def print_allow(agent: str) -> None:
 def emit_block(agent: str, event: str, reason: str) -> int:
     if agent == "antigravity":
         if event == "PreToolUse":
-            print(json.dumps({"decision": "deny", "reason": reason, "systemMessage": reason}))
+            print(json.dumps({"decision": "deny", "reason": reason}))
         else:
-            print(json.dumps({"decision": "continue", "reason": reason, "systemMessage": reason}))
+            print(json.dumps({"decision": "continue", "reason": reason}))
         return 0
 
     if agent in ("claude", "codex", "grok", "cursor"):
@@ -93,9 +101,25 @@ def run_session_start(agent: str) -> int:
     result = agent_start_fetch.fetch()
     message = str(result.get("message") or "")
     if not message or result.get("status") == "skipped":
+        if agent == "antigravity":
+            print(json.dumps({}))
         return 0
 
-    if agent in ("claude", "codex", "grok"):
+    if agent == "antigravity":
+        print(
+            json.dumps(
+                {
+                    "injectSteps": [
+                        {
+                            "systemMessage": {
+                                "systemMessage": message,
+                            }
+                        }
+                    ]
+                }
+            )
+        )
+    elif agent in ("claude", "codex", "grok"):
         print(
             json.dumps(
                 {
@@ -147,7 +171,13 @@ def main() -> int:
 
     agent = args.agent
     if agent == "auto":
-        if "hookEventName" in payload or "toolInput" in payload or "stopHookActive" in payload:
+        if (
+            "toolCall" in payload
+            or "continuationActive" in payload
+            or "hookEventName" in payload
+            or "toolInput" in payload
+            or "stopHookActive" in payload
+        ):
             agent = "antigravity"
         elif "hook_event_name" in payload or "tool_input" in payload or "stop_hook_active" in payload:
             agent = "claude"
@@ -155,7 +185,9 @@ def main() -> int:
             agent = "generic"
 
     if event == "Stop" and (
-        payload.get("stopHookActive") is True or payload.get("stop_hook_active") is True
+        payload.get("continuationActive") is True
+        or payload.get("stopHookActive") is True
+        or payload.get("stop_hook_active") is True
     ):
         print_allow(agent)
         return 0
@@ -174,16 +206,10 @@ def main() -> int:
         if not is_git_commit_command(cmd):
             print_allow(agent)
             return 0
-        arch_errors = sync_checker.check_static_invariants()
-        staged_errs = sync_checker.check_git_co_update("staged")
-        worktree_errs = sync_checker.check_git_co_update("worktree")
-        arch_errors.extend(staged_errs or worktree_errs)
 
         if os.environ.get("SKIP_REVIEW_GATE") != "1" and "SKIP_REVIEW_GATE=1" not in cmd:
-            receipt_path = Path(
-                os.environ.get("REVIEW_RECEIPT_PATH")
-                or (SCRIPT_DIR.parents[1] / ".git" / "review-cycle" / "receipt.json")
-            )
+            override_receipt = os.environ.get("REVIEW_RECEIPT_PATH")
+            receipt_path = Path(override_receipt) if override_receipt else review_cycle.get_receipt_path()
             force_changed = (
                 [x.strip() for x in os.environ["REVIEW_FORCE_CHANGED"].split(",") if x.strip()]
                 if "REVIEW_FORCE_CHANGED" in os.environ

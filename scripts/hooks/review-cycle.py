@@ -48,14 +48,29 @@ def code_review_required(detail: str) -> str:
 
 
 
+def _resolve_git_dir(repo_root: Path = REPO_ROOT) -> Path:
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--absolute-git-dir"],
+            cwd=repo_root,
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        if out:
+            return Path(out)
+    except Exception:
+        pass
+    return repo_root / ".git"
+
+
 def get_receipt_path() -> Path:
     override = os.environ.get("REVIEW_RECEIPT_PATH", "").strip()
-    return Path(override) if override else DEFAULT_RECEIPT_PATH
+    return Path(override) if override else (_resolve_git_dir() / "review-cycle" / "receipt.json")
 
 
 def get_state_path() -> Path:
     override = os.environ.get("REVIEW_STATE_PATH", "").strip()
-    return Path(override) if override else DEFAULT_STATE_PATH
+    return Path(override) if override else (_resolve_git_dir() / "review-cycle" / "state.json")
 
 
 def load_policy(path: Path = POLICY_PATH) -> dict:
@@ -274,14 +289,12 @@ MERGE_RISK_CONTAINER_ROOTS = (
     "services",
     "clusters",
     "infra",
-    "specs",
     "analytics",
     "grafana",
 )
 
 MERGE_RISK_SINGLE_ROOTS = (
     "gateway",
-    "bootstrap",
     "contracts",
     "scripts",
     "config",
@@ -1108,81 +1121,6 @@ def run_domain_verification(
     }
 
 
-def _detect_static_findings(
-    diff_text: str,
-    changed_files: list[str],
-    policy: dict,
-) -> list[dict]:
-    skip_paths = policy.get("skip_paths", [])
-    non_skipped = [f for f in changed_files if not _matches_any(f, skip_paths)]
-    target_file = non_skipped[0] if non_skipped else (changed_files[0] if changed_files else "unknown")
-
-    findings: list[dict] = []
-    added_lines = [
-        line[1:]
-        for line in diff_text.splitlines()
-        if line.startswith("+") and not line.startswith("+++")
-    ]
-    joined_added = "\n".join(added_lines)
-
-    secret_patterns = (
-        r"kind:\s*Secret\b",
-        r"stringData\s*:",
-        r"(?:POSTGRES_PASSWORD|DB_PASSWORD|VAULT_TOKEN|OPENBAO_TOKEN|CLIENT_SECRET|API_KEY|SECRET_KEY|PRIVATE_KEY)\s*[:=]\s*['\"]?[A-Za-z0-9_\-/+=]{4,}",
-        r"BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY",
-    )
-    for pat in secret_patterns:
-        m = re.search(pat, joined_added)
-        if m:
-            findings.append(
-                {
-                    "id": "F-STATIC-SECRET",
-                    "category": "security",
-                    "severity": "Security",
-                    "file": target_file,
-                    "line_start": 1,
-                    "line_end": 1,
-                    "title": "Plaintext secret or forbidden Secret manifest detected in diff",
-                    "evidence": m.group(0),
-                }
-            )
-            break
-
-    if any(f.startswith(("deploy/projects/", "clusters/")) for f in non_skipped):
-        if "limits:" not in joined_added and (
-            "resources:" in joined_added
-            or "kind: Deployment" in joined_added
-            or "image:" in joined_added
-        ):
-            findings.append(
-                {
-                    "id": "F-STATIC-QOS",
-                    "category": "bug",
-                    "severity": "Important",
-                    "file": target_file,
-                    "line_start": 1,
-                    "line_end": 1,
-                    "title": "Missing Guaranteed QoS limits/requests in project workload",
-                    "evidence": joined_added.splitlines()[0] if added_lines else "missing limits",
-                }
-            )
-        if re.search(r"image:\s*[^\s]+:latest\b", joined_added):
-            findings.append(
-                {
-                    "id": "F-STATIC-LATEST",
-                    "category": "bug",
-                    "severity": "Important",
-                    "file": target_file,
-                    "line_start": 1,
-                    "line_end": 1,
-                    "title": "Mutable :latest image reference is forbidden",
-                    "evidence": "image: ...:latest",
-                }
-            )
-
-    return findings
-
-
 def run_eval_suite(eval_root: Path | None = None) -> dict:
     base = eval_root or (REPO_ROOT / "tests" / "review-evals")
     must_flag_dir = base / "must-flag"
@@ -1201,9 +1139,7 @@ def run_eval_suite(eval_root: Path | None = None) -> dict:
         diff_text = fixture.get("diff", "+fixture\n")
         candidates = fixture.get("candidate_findings")
         if candidates is None:
-            candidates = fixture.get("findings")
-        if not candidates:
-            candidates = _detect_static_findings(diff_text, changed_files, policy)
+            candidates = fixture.get("findings") or []
 
         with tempfile.TemporaryDirectory() as tmp:
             r_path = Path(tmp) / "receipt.json"
@@ -1240,9 +1176,7 @@ def run_eval_suite(eval_root: Path | None = None) -> dict:
         diff_text = fixture.get("diff", "+clean\n")
         candidates = fixture.get("candidate_findings")
         if candidates is None:
-            candidates = fixture.get("findings")
-        if candidates is None:
-            candidates = _detect_static_findings(diff_text, changed_files, policy)
+            candidates = fixture.get("findings") or []
 
         with tempfile.TemporaryDirectory() as tmp:
             r_path = Path(tmp) / "receipt.json"
@@ -1292,10 +1226,12 @@ def update_circuit_breaker(
     breaker_path: Path = BREAKER_PATH,
 ) -> dict:
     breaker = load_breaker(breaker_path)
+    changed = False
     if reset:
         breaker["state"] = "CLOSED"
         breaker["recent_incidents"] = 0
         breaker["incidents"] = []
+        changed = True
     elif record_incident:
         incidents = list(breaker.get("incidents", []))
         incidents.append(record_incident)
@@ -1304,8 +1240,10 @@ def update_circuit_breaker(
         max_inc = int(breaker.get("max_recent_incidents", 2))
         if breaker["recent_incidents"] >= max_inc:
             breaker["state"] = "OPEN"
+        changed = True
 
-    breaker_path.write_text(json.dumps(breaker, indent=2) + "\n", encoding="utf-8")
+    if changed or not breaker_path.exists():
+        breaker_path.write_text(json.dumps(breaker, indent=2) + "\n", encoding="utf-8")
     return breaker
 
 

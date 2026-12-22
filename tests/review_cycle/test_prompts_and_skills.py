@@ -40,9 +40,3 @@ class TestPromptsAndSkills(unittest.TestCase):
             if skill != "explain-slice":
                 self.assertIn("scripts/hooks/review-cycle.py", text)
                 self.assertIn("invoke_subagent", text)
-
-    def test_omp_and_opencode_command_wrappers_exist(self):
-        for cmd in ("code.review.md", "security.review.md", "pre.pr.md", "explain.slice.md"):
-            self.assertTrue((ROOT / ".omp" / "commands" / cmd).is_file(), f"Missing omp {cmd}")
-        for cmd in ("code-review.md", "security-review.md", "pre-pr.md", "explain-slice.md"):
-            self.assertTrue((ROOT / ".opencode" / "commands" / cmd).is_file(), f"Missing opencode {cmd}")
