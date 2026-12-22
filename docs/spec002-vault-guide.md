@@ -1,7 +1,6 @@
 # Spec 002: Internal Cluster Vault — Practical Guide & Concepts
 
 **Reference**: Corresponds to [`docs/designs/spec002-internal-cluster-vault.md`](designs/spec002-internal-cluster-vault.md)  
-**Visual Interactive Diagram**: [docs/ghcr-token-lifecycle.html](ghcr-token-lifecycle.html)  
 **Created**: 2026-10-03  
 **Status**: Architecture Reference & Operational Knowledge Base
 

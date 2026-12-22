@@ -301,7 +301,6 @@ flowchart LR
 - [`contracts/CONTRACT_LOG_SCHEMA.md`](../../contracts/CONTRACT_LOG_SCHEMA.md) — OTel v3 log schema, §3 fingerprinting (`error.fingerprint`, `exception.type`), and §4 unstructured crash signatures.
 - [`contracts/CONTRACT_OPS_EVENTS.md`](../../contracts/CONTRACT_OPS_EVENTS.md) — `ops.platform.events` and `ops.platform.metrics` contract (Kafka `LogAppendTime`, watched units, disk metrics).
 - [`spec013-oci-kafka-cluster.md`](./spec013-oci-kafka-cluster.md) — OCI Kafka KRaft design (R4–R6, R11–R13, R16–R17, R21–R23) and Ansible runner contract.
-- [`docs/superpowers/specs/2026-10-29-error-pipeline-design.md`](../superpowers/specs/2026-10-29-error-pipeline-design.md) — Existing `error-detector` and `vault-notify-proxy` design baseline.
 - [`README.md`](../../README.md) §3.3 — Planned Spec 014 architecture and revisable raw WireGuard policy.
 
 ## Future Improvements
