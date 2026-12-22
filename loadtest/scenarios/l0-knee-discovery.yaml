@@ -1,0 +1,42 @@
+name: l0-knee-discovery
+mode: batch
+tier: L0
+sot_timeout_sec: 5.0
+phases:
+  - name: step-1-warmup
+    rps: 10.0
+    duration_sec: 10.0
+    connection_mode: keep-alive
+    expect_saturation: true
+    allow_shedding: false
+    max_error_rate: 0.01
+    max_p99_ms: 200.0
+  - name: step-2-moderate
+    rps: 50.0
+    duration_sec: 15.0
+    connection_mode: keep-alive
+    expect_saturation: true
+    allow_shedding: false
+    max_error_rate: 0.01
+    max_p99_ms: 300.0
+  - name: step-3-high
+    rps: 150.0
+    duration_sec: 15.0
+    connection_mode: keep-alive
+    expect_saturation: true
+    allow_shedding: false
+    max_error_rate: 0.01
+    max_p99_ms: 500.0
+  - name: step-4-overshoot
+    rps: 300.0
+    duration_sec: 15.0
+    connection_mode: keep-alive
+    expect_saturation: true
+    allow_shedding: true
+    max_error_rate: 0.05
+    max_p99_ms: 1000.0
+eot:
+  duration_sec: 10.0
+  rps: 5.0
+  max_error_rate: 0.01
+  max_p99_ms: 250.0
