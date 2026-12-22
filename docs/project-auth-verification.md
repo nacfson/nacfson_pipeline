@@ -2,7 +2,7 @@
 
 **Audience**: AI agent (or developer) implementing a hosted project on this platform  
 **Scope**: Project-side token verification and authorization only  
-**Platform authority**: `SPEC.md` AUTH-03–AUTH-06, AC-01–AC-05, AC-12; [`docs/designs/spec001-project-platform.md`](designs/spec001-project-platform.md)
+**Platform authority**: [`docs/designs/spec001-project-platform.md`](designs/spec001-project-platform.md)
 
 This document tells a project how to **accept**, **verify**, and **authorize** users. The project does **not** implement browser login, Google OAuth, or Keycloak brokering. That is the platform Go gateway + Keycloak.
 
@@ -167,7 +167,7 @@ Record results (pass/fail + command) in the project’s own verification notes; 
 
 | Document | Use |
 |----------|-----|
-| `SPEC.md` §4 AUTH-01–AUTH-06, §11 AC-01–AC-05, AC-12 | Normative requirements |
+| [`docs/designs/spec001-project-platform.md`](designs/spec001-project-platform.md) | Normative requirements |
 | [`docs/designs/spec001-project-platform.md`](designs/spec001-project-platform.md) | Headers, token audience, ForwardAuth behavior |
 | [`docs/designs/spec001-project-platform.md`](designs/spec001-project-platform.md) | `ordinaryRole.capabilities` declaration |
 | [`docs/designs/spec001-project-platform.md`](designs/spec001-project-platform.md) | `(issuer, subject)`, admin bindings |

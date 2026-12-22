@@ -25,7 +25,7 @@ Always consult these top-level indexes before exploring or modifying the codebas
 | [`docs/designs/SITEMAP.md`](docs/designs/SITEMAP.md) & [`INDEX.md`](INDEX.md) | **EGM Design Specs & Master Repo Map**: Complete catalog of `contracts/`, `docs/designs/` (`spec001..spec015`, `spec018`), `deploy/`, `clusters/`, `gateway/`, `services/`, `scripts/`, and `tests/`. |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | **System Topology & Data Flows**: Mermaid architecture diagrams, Flux GitOps layer DAG, TLS termination, auth routing, Vault proxy boundary, and probe roles. |
 | [`DEPENDENCIES.md`](DEPENDENCIES.md) | **Dependencies, Pinned Versions & Tenant Contracts**: Go stdlib-only rule, pinned infra/image tags, CI toolchains, capacity envelopes, and `Project_PN` integration contracts. |
-| [`README.md`](README.md) & [`SPEC.md`](SPEC.md) | **Onboarding Portal & Baseline Spec**: High-level traceability matrix, quickstart progression, and original platform specification baseline. |
+| [`README.md`](README.md) | **Onboarding Portal**: High-level traceability matrix and quickstart progression. |
 | [`REVIEW.md`](REVIEW.md) | **Code Review Rulebook**: Severity taxonomy (`Important`, `Security`, `Nit`, `Pre-existing`), `file:line` evidence requirement, 2-nit cap, and 3-round convergence limit. |
 | Direct push or local merge to `main` | **Rejected** by the `main_PR` ruleset. Land every change through a pull request. Never `git push` to `main`. Never `git merge` a feature branch into local `main`. |
 | Git tooling | `gh-mcp` is gone. Commit, push, and open pull requests with `git` and `gh` on a feature branch. |
