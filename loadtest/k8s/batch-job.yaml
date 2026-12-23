@@ -1,0 +1,82 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: loadtest-batch-run
+  labels:
+    app.kubernetes.io/name: loadtest
+    app.kubernetes.io/component: batch-runner
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: loadtest
+        app.kubernetes.io/component: batch-runner
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: loadtest
+          image: python:3.12.8-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - python3
+            - -m
+            - loadtest
+            - run
+            - --profile
+            - /config/profiles/local-k3s-blog.yaml
+            - --spec
+            - /config/scenarios/l0-knee-discovery.yaml
+            - --output-dir
+            - /tmp/results
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: PYTHONPATH
+              value: /app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: loadtest-code
+              mountPath: /app/loadtest
+              readOnly: true
+            - name: loadtest-profiles
+              mountPath: /config/profiles
+              readOnly: true
+            - name: loadtest-scenarios
+              mountPath: /config/scenarios
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: loadtest-code
+          configMap:
+            name: loadtest-code
+        - name: loadtest-profiles
+          configMap:
+            name: loadtest-profiles
+        - name: loadtest-scenarios
+          configMap:
+            name: loadtest-scenarios
+        - name: tmp
+          emptyDir: {}

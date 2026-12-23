@@ -1,0 +1,34 @@
+name: l4-collapse-recovery
+mode: batch
+tier: L4
+sot_timeout_sec: 5.0
+phases:
+  - name: pre-collapse-steady
+    rps: 20.0
+    duration_sec: 10.0
+    connection_mode: keep-alive
+    expect_saturation: false
+    allow_shedding: false
+    max_error_rate: 0.01
+    max_p99_ms: 250.0
+  - name: sustained-overload
+    rps: 400.0
+    duration_sec: 30.0
+    connection_mode: new-per-request
+    expect_saturation: true
+    allow_shedding: true
+    max_error_rate: 0.5
+    max_p99_ms: 3000.0
+  - name: cooldown-stabilize
+    rps: 10.0
+    duration_sec: 15.0
+    connection_mode: keep-alive
+    expect_saturation: true
+    allow_shedding: true
+    max_error_rate: 0.1
+    max_p99_ms: 1000.0
+eot:
+  duration_sec: 15.0
+  rps: 5.0
+  max_error_rate: 0.01
+  max_p99_ms: 250.0

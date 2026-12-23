@@ -1,0 +1,26 @@
+name: l1-overload-spike
+mode: batch
+tier: L1
+sot_timeout_sec: 5.0
+phases:
+  - name: baseline-steady
+    rps: 15.0
+    duration_sec: 10.0
+    connection_mode: keep-alive
+    expect_saturation: false
+    allow_shedding: false
+    max_error_rate: 0.01
+    max_p99_ms: 250.0
+  - name: impulse-burst-new-conns
+    rps: 250.0
+    duration_sec: 15.0
+    connection_mode: new-per-request
+    expect_saturation: false
+    allow_shedding: true
+    max_error_rate: 0.05
+    max_p99_ms: 1500.0
+eot:
+  duration_sec: 10.0
+  rps: 5.0
+  max_error_rate: 0.01
+  max_p99_ms: 250.0

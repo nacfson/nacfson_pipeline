@@ -1,0 +1,6 @@
+name: continuous-canary
+mode: continuous
+tier: L0
+sot_timeout_sec: 5.0
+probe_rps: 2.0
+probe_connection_mode: keep-alive
