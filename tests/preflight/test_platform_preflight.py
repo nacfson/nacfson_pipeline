@@ -450,8 +450,6 @@ spec:
         base_yaml = "\n---\n".join(base_chunks)
 
         for env, expected_host, expected_pn_host in (
-            ("local-k3s", "health.example.com", "pn.example.com"),
-            ("vps-k3s", "health.nacfson.cloud", "pn.nacfson.cloud"),
             ("gke", "health.nacfson.cloud", "pn.nacfson.cloud"),
         ):
             proj_kustom = os.path.join(BASE_DIR, "clusters", env, "projects", "kustomization.yaml")
@@ -491,9 +489,6 @@ spec:
             env_map = {e["name"]: e["value"] for e in env_list}
             self.assertEqual(env_map.get("PUBLIC_APP_URL"), f"https://{expected_host}")
             self.assertIn(f"https://{expected_host}", env_map.get("ALLOWED_ORIGINS", "").split(","))
-
-            if env == "gke":
-                continue
 
             docs = [d for d in yaml.safe_load_all(base_yaml) if isinstance(d, dict)]
             for d in docs:

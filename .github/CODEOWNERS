@@ -2,7 +2,6 @@
 /services/vault-proxies/ @nacfson
 /deploy/platform/ @nacfson
 /clusters/ @nacfson
-/bootstrap/ @nacfson
 /.github/workflows/ @nacfson
 /CONSTITUTION.md @nacfson
 /contracts/ @nacfson

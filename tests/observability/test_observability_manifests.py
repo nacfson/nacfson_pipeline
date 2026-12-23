@@ -543,33 +543,6 @@ class TestGkeObservabilityOverlay(unittest.TestCase):
 
 class TestLayerWiring(unittest.TestCase):
     def test_observability_layer(self):
-        for env in ("local-k3s", "vps-k3s"):
-            path = os.path.join(BASE_DIR, "clusters", env, "layers.yaml")
-            with open(path, encoding="utf-8") as handle:
-                docs = [doc for doc in yaml.safe_load_all(handle) if doc]
-            matches = [
-                doc
-                for doc in docs
-                if doc.get("kind") == "Kustomization"
-                and doc.get("metadata", {}).get("name") == "observability"
-                and doc.get("metadata", {}).get("namespace") == "flux-system"
-            ]
-            self.assertEqual(len(matches), 1, env)
-            spec = matches[0]["spec"]
-            self.assertEqual(spec["path"], "./deploy/platform/observability")
-            self.assertIs(spec["wait"], True)
-            self.assertIs(spec["prune"], True)
-            self.assertEqual(
-                [item["name"] for item in spec["dependsOn"]],
-                ["cni", "governance"],
-            )
-            checks = {
-                (item["kind"], item["name"], item["namespace"])
-                for item in spec["healthChecks"]
-            }
-            self.assertIn(("DaemonSet", "fluent-bit", "observability"), checks)
-            self.assertIn(("StatefulSet", "victorialogs", "observability"), checks)
-
         gke_path = os.path.join(BASE_DIR, "clusters", "gke", "layers.yaml")
         with open(gke_path, encoding="utf-8") as handle:
             gke_docs = [doc for doc in yaml.safe_load_all(handle) if doc]
@@ -700,27 +673,6 @@ class TestErrorDetector(unittest.TestCase):
             names,
             "the detector tails victorialogs; without this it cannot read a single line",
         )
-
-    def test_layer_health_checks_include_detector(self):
-        for env in ("local-k3s", "vps-k3s"):
-            path = os.path.join(BASE_DIR, "clusters", env, "layers.yaml")
-            with open(path, encoding="utf-8") as handle:
-                docs = [doc for doc in yaml.safe_load_all(handle) if doc]
-            layer = next(
-                doc
-                for doc in docs
-                if doc.get("kind") == "Kustomization"
-                and doc.get("metadata", {}).get("name") == "observability"
-            )
-            checks = {
-                (item["kind"], item["name"], item["namespace"])
-                for item in layer["spec"]["healthChecks"]
-            }
-            self.assertIn(
-                ("Deployment", "error-detector", "observability"),
-                checks,
-                f"{env}: the detector must gate the layer health check",
-            )
 
     def test_investigator_url_empty_until_ws3(self):
         env = {

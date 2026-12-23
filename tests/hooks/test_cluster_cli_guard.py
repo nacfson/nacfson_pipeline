@@ -375,7 +375,7 @@ class ClusterCLIGuardTest(unittest.TestCase):
         ag_proc = subprocess.run(
             [sys.executable, str(HOOK_SCRIPT), "--agent", "antigravity", "--event", "PreToolUse"],
             env=clean_env,
-            input=json.dumps({"toolInput": {"CommandLine": "ssh vm01"}}),
+            input=json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "ssh vm01"}}}),
             text=True,
             capture_output=True,
             check=False,
@@ -383,44 +383,34 @@ class ClusterCLIGuardTest(unittest.TestCase):
         self.assertEqual(ag_proc.returncode, 0)
         ag_out = json.loads(ag_proc.stdout)
         self.assertEqual(ag_out["decision"], "deny")
+        self.assertNotIn("systemMessage", ag_out)
         self.assertIn("[CLUSTER-CLI GUARD]", ag_out["reason"])
 
-        cl_proc = subprocess.run(
-            [sys.executable, str(HOOK_SCRIPT), "--agent", "claude", "--event", "PreToolUse"],
+        ag_inline_proc = subprocess.run(
+            [sys.executable, str(HOOK_SCRIPT), "--agent", "antigravity", "--event", "PreToolUse"],
             env=clean_env,
-            input=json.dumps({"tool_input": {"command": "kubectl get pods"}}),
+            input=json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "ALLOW_CLUSTER_CLI=1 kubectl get pods"}}}),
             text=True,
             capture_output=True,
             check=False,
         )
-        self.assertEqual(cl_proc.returncode, 2)
-        cl_out = json.loads(cl_proc.stdout)
-        self.assertEqual(cl_out["decision"], "block")
-        self.assertIn("[CLUSTER-CLI GUARD]", cl_out["reason"])
+        self.assertEqual(ag_inline_proc.returncode, 0)
+        ag_inline_out = json.loads(ag_inline_proc.stdout)
+        self.assertEqual(ag_inline_out["decision"], "deny")
+        self.assertNotIn("systemMessage", ag_inline_out)
+        self.assertIn("[CLUSTER-CLI GUARD]", ag_inline_out["reason"])
 
-        cl_inline_proc = subprocess.run(
-            [sys.executable, str(HOOK_SCRIPT), "--agent", "claude", "--event", "PreToolUse"],
-            env=clean_env,
-            input=json.dumps({"tool_input": {"command": "ALLOW_CLUSTER_CLI=1 kubectl get pods"}}),
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        self.assertEqual(cl_inline_proc.returncode, 2)
-        cl_inline_out = json.loads(cl_inline_proc.stdout)
-        self.assertEqual(cl_inline_out["decision"], "block")
-        self.assertIn("[CLUSTER-CLI GUARD]", cl_inline_out["reason"])
-
-        allow_proc = subprocess.run(
-            [sys.executable, str(HOOK_SCRIPT), "--agent", "claude", "--event", "PreToolUse"],
+        ag_allow_proc = subprocess.run(
+            [sys.executable, str(HOOK_SCRIPT), "--agent", "antigravity", "--event", "PreToolUse"],
             env={**clean_env, "ALLOW_CLUSTER_CLI": "1"},
-            input=json.dumps({"tool_input": {"command": "kubectl get pods"}}),
+            input=json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "kubectl get pods"}}}),
             text=True,
             capture_output=True,
             check=False,
         )
-        self.assertEqual(allow_proc.returncode, 0)
-        self.assertEqual(json.loads(allow_proc.stdout), {})
+        self.assertEqual(ag_allow_proc.returncode, 0)
+        ag_allow_out = json.loads(ag_allow_proc.stdout)
+        self.assertEqual(ag_allow_out, {"decision": "allow"})
 
     def test_heredoc_allow_and_deny_cases(self) -> None:
         allowed_cases = (

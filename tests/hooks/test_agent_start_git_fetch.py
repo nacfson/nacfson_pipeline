@@ -104,7 +104,7 @@ class AgentStartGitFetchTest(unittest.TestCase):
         stale_sha = git(self.work, "rev-parse", "HEAD").stdout.strip()
         git(self.work, "update-ref", "refs/remotes/origin/stale-branch", stale_sha)
 
-        self.assertEqual(self.fetch(cooldown=0)["status"], "fetched")
+        self.assertEqual(fetch_module.fetch(self.work, cooldown=0)["status"], "fetched")
         self.assertTrue(
             git(
                 self.work,
@@ -206,31 +206,36 @@ class UniversalHookSessionStartTest(unittest.TestCase):
             check=False,
         )
 
-    def test_claude_receives_additional_context(self):
-        proc = self.run_hook("claude", {"hook_event_name": "SessionStart", "source": "startup"})
+    def test_stale_remote_ref_is_kept_when_local_fetch_prune_true(self):
+        stale_sha = git(self.work, "rev-parse", "HEAD").stdout.strip()
+        git(self.work, "config", "fetch.prune", "true")
+        git(self.work, "update-ref", "refs/remotes/origin/stale-branch", stale_sha)
 
-        self.assertEqual(proc.returncode, 0)
-        data = json.loads(proc.stdout.strip())
-        self.assertEqual(data["hookSpecificOutput"]["hookEventName"], "SessionStart")
-        self.assertIn("[git fetch]", data["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(fetch_module.fetch(self.work, cooldown=0)["status"], "fetched")
+        self.assertEqual(
+            git(
+                self.work,
+                "show-ref",
+                "--verify",
+                "--quiet",
+                "refs/remotes/origin/stale-branch",
+                check=False,
+            ).returncode,
+            0,
+        )
 
-    def test_cursor_receives_additional_context(self):
-        proc = self.run_hook("cursor", {"hook_event_name": "sessionStart"})
-
-        self.assertEqual(proc.returncode, 0)
-        data = json.loads(proc.stdout.strip())
-        self.assertIn("[git fetch]", data["additional_context"])
-
-    def test_antigravity_receives_plain_status(self):
+    def test_antigravity_receives_inject_steps_status(self):
         proc = self.run_hook("antigravity", {"hookEventName": "SessionStart"})
 
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("[git fetch]", proc.stdout)
+        data = json.loads(proc.stdout.strip())
+        msg = data["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("[git fetch]", msg)
 
     def test_auto_event_detection_maps_session_start(self):
         proc = subprocess.run(
-            [sys.executable, str(HOOK_SCRIPT), "--agent", "claude", "--event", "auto"],
-            input=json.dumps({"hook_event_name": "SessionStart"}),
+            [sys.executable, str(HOOK_SCRIPT), "--agent", "antigravity", "--event", "auto"],
+            input=json.dumps({"hookEventName": "SessionStart"}),
             text=True,
             capture_output=True,
             cwd=self.work,
@@ -239,7 +244,7 @@ class UniversalHookSessionStartTest(unittest.TestCase):
         )
 
         self.assertEqual(proc.returncode, 0)
-        self.assertEqual(proc.stdout.strip(), "")
+        self.assertEqual(json.loads(proc.stdout.strip()), {})
 
 
 if __name__ == "__main__":

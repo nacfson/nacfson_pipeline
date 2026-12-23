@@ -19,7 +19,7 @@ Organize a multi-file diff into a logical reading order (Contracts & Policy → 
 2. **Group Files into Dependency-Ordered Slices**:
    - **Slice 1 — Contracts, Specs & Policy**: `contracts/`, `docs/designs/`, `CONSTITUTION.md`, `REVIEW.md`, `config/`.
    - **Slice 2 — Runtime & Automation Logic**: `gateway/`, `services/vault-proxies/`, `scripts/`.
-   - **Slice 3 — Declarative Cluster & Project Manifests**: `deploy/`, `clusters/`, `bootstrap/`.
+   - **Slice 3 — Declarative Cluster & Project Manifests**: `deploy/`, `clusters/`.
    - **Slice 4 — Verification & Architecture Handbook**: `tests/`, `docs/platform-architecture.html`.
 3. **Output Structured Walkthrough**:
    - For each slice, state the exact files, the behavioral invariant being preserved or changed, the failure modes from `REVIEW.md` to watch for, and the exact verification command to run.
