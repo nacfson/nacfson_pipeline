@@ -99,6 +99,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if summary.get("unreverted_fault"):
                 sys.stderr.write("UNREVERTED_FAULT: manual cleanup required for injected fault\n")
                 sys.stderr.flush()
+            for failure in summary.get("failures", []):
+                if isinstance(failure, str) and failure.startswith("cannot write artifacts"):
+                    sys.stderr.write(redact_text(f"error: {failure}") + "\n")
+                    sys.stderr.flush()
             sys.stdout.write(json.dumps(redact_value(summary), sort_keys=True) + "\n")
             sys.stdout.flush()
             return code

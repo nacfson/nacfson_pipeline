@@ -419,7 +419,15 @@ def run_batch(
     )
 
     if output_dir is not None:
-        _write_batch_artifacts(output_dir=output_dir, summary=summary, windows=windows)
+        try:
+            _write_batch_artifacts(output_dir=output_dir, summary=summary, windows=windows)
+        except OSError as exc:
+            err_msg = redact_text(f"cannot write artifacts to {output_dir}: {exc}")
+            summary["failures"].append(err_msg)
+            if exit_code != EXIT_SAFETY_ABORT:
+                exit_code = EXIT_INVALID_RUN
+                summary["verdict"] = "INVALID"
+                summary["exit_code"] = exit_code
     return exit_code, summary
 
 
@@ -538,7 +546,11 @@ def run_serve(
                 return
             self._send_bytes(404, "application/json", b'{"error":"not_found"}\n')
 
-    server = _ThreadedHTTPServer((bind_host, bind_port), _Handler)
+    try:
+        server = _ThreadedHTTPServer((bind_host, bind_port), _Handler)
+    except OSError as exc:
+        engine.close()
+        raise ConfigError(redact_text(f"bind failed on {bind_host}:{bind_port}: {exc}")) from exc
     actual_host, actual_port = server.server_address[0], server.server_address[1]
     server_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
     server_thread.start()

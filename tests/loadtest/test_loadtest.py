@@ -1432,6 +1432,163 @@ class TestDiffReviewRegressions(unittest.TestCase):
         eng.close()
         self.assertEqual(dialed["count"], 0)
 
+    def test_oserror_boundaries_and_broken_pipe_propagation(self) -> None:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(1)
+        occupied_port = int(sock.getsockname()[1])
+        try:
+            buf_err = io.StringIO()
+            with mock.patch("sys.stderr", buf_err):
+                serve_code = cli_main(
+                    [
+                        "serve",
+                        "--profile",
+                        str(LOADTEST_DIR / "profiles" / "local-mock-blog.yaml"),
+                        "--spec",
+                        str(LOADTEST_DIR / "scenarios" / "continuous-canary.yaml"),
+                        "--bind-host",
+                        "127.0.0.1",
+                        "--bind-port",
+                        str(occupied_port),
+                        "--quiet",
+                    ]
+                )
+            self.assertEqual(serve_code, EXIT_INVALID_RUN)
+            self.assertIn("error: bind failed", buf_err.getvalue())
+        finally:
+            sock.close()
+
+        class _OkHandler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: object) -> None:
+                return None
+
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+        srv, port = _start_mock_server(_OkHandler)
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                spec_path = Path(td) / "quick.json"
+                spec_path.write_text(
+                    json.dumps(
+                        {
+                            "name": "quick-batch",
+                            "mode": "batch",
+                            "tier": "L0",
+                            "phases": [
+                                {
+                                    "name": "p1",
+                                    "rps": 10.0,
+                                    "duration_sec": 0.3,
+                                    "max_error_rate": 0.0,
+                                    "max_p99_ms": 1000.0,
+                                }
+                            ],
+                            "eot": {"duration_sec": 0.0, "rps": 2.0},
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                blocker = Path(td) / "not-a-dir"
+                blocker.write_text("file", encoding="utf-8")
+                bad_out = blocker / "Bearer secretpath999" / "artifacts"
+
+                buf_out = io.StringIO()
+                buf_err2 = io.StringIO()
+                with mock.patch("sys.stdout", buf_out), mock.patch("sys.stderr", buf_err2):
+                    run_code = cli_main(
+                        [
+                            "run",
+                            "--profile",
+                            str(LOADTEST_DIR / "profiles" / "local-mock-blog.yaml"),
+                            "--spec",
+                            str(spec_path),
+                            "--url",
+                            f"http://127.0.0.1:{port}",
+                            "--output-dir",
+                            str(bad_out),
+                            "--quiet",
+                        ]
+                    )
+                self.assertEqual(run_code, EXIT_INVALID_RUN)
+                err_text = buf_err2.getvalue()
+                out_text = buf_out.getvalue()
+                self.assertIn("error: cannot write artifacts", err_text)
+                self.assertNotIn("secretpath999", err_text)
+                self.assertNotIn("secretpath999", out_text)
+                summary_json = json.loads(out_text)
+                self.assertEqual(summary_json["verdict"], "INVALID")
+                self.assertEqual(summary_json["exit_code"], EXIT_INVALID_RUN)
+                self.assertGreater(summary_json["totals"]["achieved"], 0)
+                self.assertTrue(
+                    any(item.startswith("cannot write artifacts") for item in summary_json["failures"])
+                )
+
+                profile = _make_profile(port)
+                scenario = ScenarioSpec(
+                    name="abort-out-err",
+                    mode="batch",
+                    tier="L0",
+                    phases=(PhaseSpec(name="p1", rps=5.0, duration_sec=0.3),),
+                    eot=EotSpec(duration_sec=0.0, rps=2.0),
+                )
+                pre_stopped = threading.Event()
+                pre_stopped.set()
+                abort_code, abort_sum = run_batch(
+                    profile,
+                    scenario,
+                    output_dir=blocker / "aborted-out",
+                    stop_event=pre_stopped,
+                )
+                self.assertEqual(abort_code, EXIT_SAFETY_ABORT)
+                self.assertEqual(abort_sum["verdict"], "ABORTED")
+                self.assertEqual(abort_sum["exit_code"], EXIT_SAFETY_ABORT)
+                self.assertTrue(
+                    any(item.startswith("cannot write artifacts") for item in abort_sum["failures"])
+                )
+
+                buf_err3 = io.StringIO()
+                with mock.patch("sys.stderr", buf_err3):
+                    dir_code = cli_main(
+                        [
+                            "validate",
+                            "--profile",
+                            td,
+                            "--spec",
+                            str(LOADTEST_DIR / "scenarios" / "l0-knee-discovery.yaml"),
+                        ]
+                    )
+                self.assertEqual(dir_code, EXIT_INVALID_RUN)
+                self.assertIn("error:", buf_err3.getvalue())
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        class _BrokenStdout:
+            def write(self, _text: str) -> int:
+                raise BrokenPipeError("broken pipe")
+
+            def flush(self) -> None:
+                return None
+
+        with mock.patch("sys.stdout", _BrokenStdout()):
+            with self.assertRaises(BrokenPipeError):
+                cli_main(
+                    [
+                        "validate",
+                        "--profile",
+                        str(LOADTEST_DIR / "profiles" / "local-k3s-blog.yaml"),
+                        "--spec",
+                        str(LOADTEST_DIR / "scenarios" / "l0-knee-discovery.yaml"),
+                    ]
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

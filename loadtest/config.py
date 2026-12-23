@@ -286,9 +286,12 @@ def _looks_like_mapping(text: str) -> bool:
 
 def load_structured_file(path: str | Path) -> dict[str, Any]:
     file_path = Path(path)
-    if not file_path.exists():
-        raise ConfigError(f"Config file not found: {file_path}")
-    text = file_path.read_text(encoding="utf-8")
+    try:
+        text = file_path.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise ConfigError(redact_text(f"Config file not found: {file_path}")) from exc
+    except OSError as exc:
+        raise ConfigError(redact_text(f"Cannot read config file {file_path}: {exc}")) from exc
     suffix = file_path.suffix.lower()
     if suffix == ".json":
         try:
