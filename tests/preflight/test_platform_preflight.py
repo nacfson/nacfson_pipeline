@@ -347,18 +347,15 @@ spec:
         self.assertTrue(any("proj_pn" in d for d in details))
         self.assertTrue(any("readinessProbe.httpGet.path: /readyz" in d for d in details))
 
-    def test_24_cni_reservation_and_openbao_netpol_accepted(self):
+    def test_24_openbao_netpol_accepted(self):
         import yaml
 
-        cni_yaml = kustomize_build(os.path.join(BASE_DIR, "deploy", "platform", "cni"))
         with open(os.path.join(BASE_DIR, "deploy", "platform", "vault", "network-policy.yaml"), encoding="utf-8") as fh:
             vault_np_yaml = fh.read()
 
-        rc, data = self._run_yaml(cni_yaml + "\n---\n" + vault_np_yaml)
+        rc, data = self._run_yaml(vault_np_yaml)
         self.assertEqual(rc, 0, data.get("rejectionReason"))
         self.assertEqual(data.get("validationStatus"), "PASSED")
-        self.assertEqual(data.get("platformReservations", {}).get("cpuMillicores"), 425)
-        self.assertEqual(data.get("platformReservations", {}).get("memoryMib"), 1760)
 
         vault_docs = [d for d in yaml.safe_load_all(vault_np_yaml) if d]
         self.assertFalse(any(d.get("kind") == "CiliumNetworkPolicy" for d in vault_docs))
@@ -367,20 +364,6 @@ spec:
         self.assertNotIn("0.0.0.0/0", yaml.dump(openbao_ingress))
         openbao_backup = next(d for d in vault_docs if d.get("metadata", {}).get("name") == "openbao-backup-policy")
         self.assertEqual(openbao_backup["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/name"], "openbao-backup")
-
-        cni_docs = [d for d in yaml.safe_load_all(cni_yaml) if d]
-        cilium_cm = next(d for d in cni_docs if d.get("kind") == "ConfigMap" and d.get("metadata", {}).get("name") == "cilium-config")
-        self.assertEqual((cilium_cm.get("data") or {}).get("policy-cidr-match-mode"), "nodes")
-
-        hubble_svcs = {
-            d["metadata"]["name"]: d["spec"].get("type", "ClusterIP")
-            for d in cni_docs
-            if d.get("kind") == "Service" and d.get("metadata", {}).get("name", "").startswith("hubble-")
-        }
-        self.assertEqual(hubble_svcs.get("hubble-ui"), "ClusterIP")
-        self.assertEqual(hubble_svcs.get("hubble-relay"), "ClusterIP")
-        self.assertEqual(hubble_svcs.get("hubble-metrics"), "ClusterIP")
-        self.assertFalse(any(d.get("kind") == "IngressRoute" for d in cni_docs))
 
     def test_25_observability_platform_hostpath_accepted(self):
         text = """

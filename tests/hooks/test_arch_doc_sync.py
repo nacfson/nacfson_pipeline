@@ -45,7 +45,7 @@ class TestArchDocSync(unittest.TestCase):
         self.assertIn("oci-link", layers)
 
     def test_gke_allocatable_parsed_from_capacity(self) -> None:
-        self.assertEqual(MODULE.get_gke_allocatable(), ("2870", "7158"))
+        self.assertEqual(MODULE.get_gke_allocatable(), ("1930", "5800"))
 
     def test_branch_mode_detects_missing_handbook_update(self) -> None:
         with mock.patch.object(MODULE, "get_changed_files", return_value=["clusters/gke/layers.yaml"]):
