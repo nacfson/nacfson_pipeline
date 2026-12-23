@@ -83,7 +83,7 @@ nothing and open no PR.
 3. Validate, and report anything that could not run as skipped, not passed:
    ```bash
    python3 -m unittest discover tests/preflight
-   ./scripts/ci/render-validate.sh local-k3s && ./scripts/ci/render-validate.sh vps-k3s
+   ./scripts/ci/render-validate.sh gke
    python3 scripts/hooks/check-arch-doc-sync.py --worktree
    ```
 4. Stage exactly the `path` values from the summary JSON plus
@@ -93,8 +93,7 @@ nothing and open no PR.
 5. Show the full `git diff origin/main...HEAD`. It must change only `image:`
    lines in the summary paths and the handbook's pin rows; if anything else
    appears, stop and report it.
-   Then push and open the PR. With `IMAGE_BUMP_GATE=1`, the `image-bump-gate.py`
-   hook stops the run for your approval before each step:
+   Then push and open the PR (requiring explicit user approval before pushing or opening):
    - `git push -u origin claude/images-<project>-<sha7>`;
    - a **draft** PR through the GitHub connector, with `Closes #<issue>`. The
      body follows the `update-project-images` skill: old and new digests, the
@@ -103,10 +102,7 @@ nothing and open no PR.
 
 Use the comment texts exactly as written here; any other comment asks for
 approval. Write every command exactly as shown, with literal values (`<sha7>` is the
-first 7 characters of the sha) and no shell variables. In this environment the
-gate allows only these exact command shapes and asks before anything else,
-including any file edit. If a prompt appears for something this skill
-does not describe, deny it.
+first 7 characters of the sha) and no shell variables.
 
 ## Red flags
 

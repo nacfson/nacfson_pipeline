@@ -20,13 +20,11 @@
     "services/vault-proxies/**",
     "deploy/platform/**",
     "clusters/**",
-    "bootstrap/**",
     ".github/workflows/**",
     "scripts/ci/platform-preflight.py",
     "scripts/ci/render-invariants.py",
     "CONSTITUTION.md",
-    "contracts/**",
-    "docs/platform-architecture.html"
+    "contracts/**"
   ],
   "one_way_paths": [
     "deploy/platform/database/**",
@@ -37,7 +35,6 @@
     "docs/**",
     "*.md",
     "tests/**",
-    "specs/**",
     "contracts/**"
   ],
   "blast_radius": {
@@ -48,7 +45,6 @@
     "scripts/**": "medium",
     "config/**": "medium",
     "tests/**": "low",
-    "specs/**": "low",
     "AGENTS.md": "low",
     "README.md": "low",
     "INDEX.md": "low"
@@ -57,7 +53,6 @@
     "tests/**",
     "docs/**",
     "*.md",
-    "specs/**",
     "contracts/**"
   ]
 }

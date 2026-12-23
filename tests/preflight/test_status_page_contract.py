@@ -110,6 +110,14 @@ class StatusPageContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.gke_docs = _render_env_offline("gke")
+        cls.non_gke_docs = [
+            d
+            for d in copy.deepcopy(cls.gke_docs)
+            if not (
+                (d.get("metadata") or {}).get("name") in ("status-page", "status-page-data", "status-page-config", "status-page-policy", "status-page-reader")
+                and (d.get("metadata") or {}).get("namespace") in ("platform", "proj-pn", "proj-health", "proj-blog")
+            )
+        ]
 
     def test_valid_gke_offline_render_passes(self):
         project_docs, platform_docs = _split_docs(self.gke_docs)
@@ -124,6 +132,13 @@ class StatusPageContractTests(unittest.TestCase):
         self.assertIn(expected_rule, netpol["spec"]["egress"])
         base_netpol = Path(BASE_DIR) / "deploy" / "platform" / "status-page" / "network-policy.yaml"
         self.assertNotIn("34.64.95.19/32", base_netpol.read_text(encoding="utf-8"))
+
+    def test_valid_non_gke_offline_render_passes_without_deployment(self):
+        project_docs, platform_docs = _split_docs(self.non_gke_docs)
+        self.assertFalse(any(d.get("kind") == "Deployment" and (d.get("metadata") or {}).get("name") == "status-page" for d in self.non_gke_docs))
+        self.assertEqual(preflight.check_edge_tls(project_docs, platform_docs), [])
+        self.assertEqual(preflight.check_status_page_contract(self.non_gke_docs), [])
+        self.assertEqual(render_invariants.check_status_page_pvc_prune("other", self.non_gke_docs), [])
 
     def test_missing_service_account_and_automount_true_rejected(self):
         missing = _remove(copy.deepcopy(self.gke_docs), "ServiceAccount", "status-page", "platform")
@@ -252,14 +267,14 @@ class StatusPageContractTests(unittest.TestCase):
         _find(wrong_ann, "PersistentVolumeClaim", "status-page-data", "platform")["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"] = "enabled"
         self.assertTrue(render_invariants.check_status_page_pvc_prune("gke", wrong_ann))
 
-        self.assertEqual(render_invariants.check_status_page_pvc_prune("non-gke", []), [])
+        self.assertEqual(render_invariants.check_status_page_pvc_prune("other", self.non_gke_docs), [])
 
-        unannotated_non_gke = [{
+        unannotated_other = copy.deepcopy(self.non_gke_docs) + [{
             "apiVersion": "v1",
             "kind": "PersistentVolumeClaim",
             "metadata": {"name": "status-page-data", "namespace": "platform"},
         }]
-        self.assertTrue(render_invariants.check_status_page_pvc_prune("non-gke", unannotated_non_gke))
+        self.assertTrue(render_invariants.check_status_page_pvc_prune("other", unannotated_other))
 
     def test_network_policy_restrictions_and_public_slash32(self):
         missing = _remove(copy.deepcopy(self.gke_docs), "NetworkPolicy", "status-page-policy", "platform")

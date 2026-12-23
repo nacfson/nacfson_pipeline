@@ -473,9 +473,6 @@ spec:
             self.assertEqual(env_map.get("PUBLIC_APP_URL"), f"https://{expected_host}")
             self.assertIn(f"https://{expected_host}", env_map.get("ALLOWED_ORIGINS", "").split(","))
 
-            if env == "gke":
-                continue
-
             docs = [d for d in yaml.safe_load_all(base_yaml) if isinstance(d, dict)]
             for d in docs:
                 kind = d.get("kind")

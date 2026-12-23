@@ -2191,24 +2191,6 @@
           'local-k3s': `dependsOn: [governance]\npath: ./deploy/platform/blog-content-mirror (identical on all clusters)`
         }
       },
-      'kafka-ca': {
-        title: '2d. kafka-ca (OCI Kafka mTLS CA & Issuers)',
-        path: './clusters/gke/cert-manager',
-        deps: 'cert-manager',
-        desc: 'Provisions ClusterIssuer/kafka-mtls-selfsigned, Certificate/kafka-mtls-ca (in cert-manager), and ClusterIssuer/kafka-mtls-ca for OCI Kafka mTLS client certificates on GKE.',
-        yaml: {
-          'gke': `dependsOn: [cert-manager]\npath: ./clusters/gke/cert-manager\n# clusters/gke/cert-manager/kafka-mtls-ca.yaml`
-        }
-      },
-      'oci-link': {
-        title: '2e. oci-link (WireGuard Slot Agent & OCI Runner)',
-        path: './clusters/gke/oci-link',
-        deps: 'governance',
-        desc: 'Runs DaemonSet/wg-slot-agent (10m/32Mi, WireGuard tunnel to OCI Kafka brokers 10.200.0.11..13) and OCI ops RBAC on GKE.',
-        yaml: {
-          'gke': `dependsOn: [governance]\npath: ./clusters/gke/oci-link\n# DaemonSet/wg-slot-agent + wg-peers.json`
-        }
-      },
       'vault-proxies': {
         title: '3a. vault-proxies (Zero-Plaintext DB, AI & Notify Proxies)',
         path: './deploy/platform/vault-proxies',
@@ -2306,6 +2288,24 @@
           'gke': `dependsOn: [governance, kafka-ca]\npath: ./clusters/gke/observability\nwait: false  # only the listed health check gates Ready\nhealthChecks: [DaemonSet/fluent-bit]\n# Deletes VictoriaLogs and error-detector, runs ops-relay (ALERTS_ERRORS_TOPIC=alerts.errors), outputs to Kafka logs.proj.{valid,quarantine}`,
           'vps-k3s': `dependsOn: [cni, governance]\npath: ./deploy/platform/observability\nhealthChecks: [DaemonSet/fluent-bit, StatefulSet/victorialogs, Deployment/error-detector]`,
           'local-k3s': `dependsOn: [cni, governance]\npath: ./deploy/platform/observability\nhealthChecks: [DaemonSet/fluent-bit, StatefulSet/victorialogs, Deployment/error-detector]`
+        }
+      },
+      'kafka-ca': {
+        title: '2g. kafka-ca (Kafka mTLS CA Issuer — GKE only)',
+        path: './clusters/gke/cert-manager',
+        deps: 'cert-manager',
+        desc: 'Provisions ClusterIssuer/kafka-mtls-selfsigned, CA Certificate/kafka-mtls-ca, and ClusterIssuer/kafka-mtls-ca for mutual TLS between GKE observability workloads and the OCI Kafka cluster (Spec 013). Client certificates live in clusters/gke/observability.',
+        yaml: {
+          'gke': `dependsOn: [cert-manager]\npath: ./clusters/gke/cert-manager\nwait: true`
+        }
+      },
+      'oci-link': {
+        title: '2h. oci-link (WireGuard Slot Agent — GKE only)',
+        path: './clusters/gke/oci-link',
+        deps: 'governance',
+        desc: 'Deploys DaemonSet/wg-slot-agent in namespace oci-link (hostNetwork, NET_ADMIN, read-only /var/lib/fluent-bit-state) to maintain the WireGuard slot tunnel to OCI Kafka (Spec 013).',
+        yaml: {
+          'gke': `dependsOn: [governance]\npath: ./clusters/gke/oci-link\nwait: true`
         }
       }
     };

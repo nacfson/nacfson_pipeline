@@ -81,7 +81,7 @@ The helper validates without downloading layers:
 - for an untagged build (`v0.0.0-<commit>`), `<commit>` must be a prefix of `org.opencontainers.image.revision` (blocking);
 - for **every** image (tagged release or untagged build), the `log-contract` check run on the image's revision commit must conclude `success` (`gh api repos/<owner>/<repo>/commits/<sha>/check-runs`) (blocking);
 - the helper sets the pod-template `app.kubernetes.io/version` to the image version in the same edit as the digest, preserving file formatting;
-- untagged images (`v0.0.0-<commit>`) are pinned exactly like a release, in both `local-k3s` and `vps-k3s` (operator decision D1); no manual `local-k3s` path is needed.
+- untagged images (`v0.0.0-<commit>`) are pinned exactly like a release in `gke` (operator decision D1).
 
 Blocking failures stop the update. Missing config blobs are recorded as skipped and manifest-level validation continues. `--strict` makes every warning block. `--pull-check` is optional, local, and non-blocking.
 
@@ -97,9 +97,7 @@ and in the summary, `validation_skipped: true` marks the image, with empty `plat
 
 ```bash
 python3 -m unittest discover tests/preflight
-./scripts/ci/render-validate.sh local-k3s
 ./scripts/ci/render-validate.sh gke
-./scripts/ci/render-validate.sh vps-k3s
 python3 scripts/hooks/check-arch-doc-sync.py --worktree
 ```
 
