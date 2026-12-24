@@ -2017,14 +2017,14 @@
           spec: 'Spec 011, 012 & 013 · fluent-bit-configmap.yaml & fluent-bit-kafka.conf',
           from: 'Fluent Bit',
           to: 'VictoriaLogs (:9428) | OCI Kafka (10.200.0.11..13:9092)',
-          proto: 'HTTP /insert/jsonline (local-k3s) | Kafka mTLS zstd acks=-1 (GKE)',
-          desc: 'On local-k3s, Fluent Bit posts JSON lines to VictoriaLogs ClusterIP :9428. On GKE, in-cluster VictoriaLogs and error-detector are deleted, and Fluent Bit streams proj.* (192M cap -> logs.proj.valid) and quarantine.* (64M cap -> logs.proj.quarantine) over WireGuard (wg0) to the 3-broker OCI Kafka cluster.',
+          proto: 'Kafka mTLS zstd acks=-1 (GKE -> OCI WireGuard)',
+          desc: 'On GKE, in-cluster VictoriaLogs and error-detector are deleted, and Fluent Bit streams proj.* (192M cap -> logs.proj.valid) and quarantine.* (64M cap -> logs.proj.quarantine) over WireGuard (wg0) to the 3-broker OCI Kafka cluster.',
           code: `# GKE clusters/gke/observability/fluent-bit-kafka.conf\nBrokers 10.200.0.11:9092,10.200.0.12:9092,10.200.0.13:9092\nrdkafka.request.required.acks -1 · rdkafka.enable.idempotence true`,
           guard: 'No 0.0.0.0/0 egress; GKE Fluent Bit egresses only to kube-dns / node-local-dns and 10.200.0.11..13:9092.'
         },
         {
           title: '4. A1-2 Vector/Loki/error-detector + A1-1 Grafana/DuckDB & GKE ops-relay',
-          spec: 'Spec 014 & #197 (OCI A1-1/A1-2) & local-k3s open-victorialogs-ui.sh',
+          spec: 'Spec 014 & #197 (OCI A1-1/A1-2)',
           from: 'OCI A1-2 (10.200.0.12) & OCI A1-1 (10.200.0.11)',
           to: 'Loki mTLS (0.0.0.0:3100 -> lo + A1-1) | Private Grafana (:3000) | Discord #errors via GKE ops-relay',
           proto: 'Vector 0.62.0 -> Loki 3.7.10 mTLS | Grafana 12.0.0 + DuckDB mtls_forwarder | alerts.errors -> webhook',

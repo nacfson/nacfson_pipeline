@@ -1,6 +1,6 @@
 # Log Schema Contract
 
-Every hosted project (`proj-*`) uses this pattern. Project PN is the first example, not a special case. Git is the schema registry. Flux applies the collector ConfigMap. There is no schema-registry pod, and downstream sinks (`VictoriaLogs` on `local-k3s`, or replicated OCI Kafka `logs.proj.valid` / `logs.proj.quarantine` via WireGuard on `gke`) do not fetch a schema at runtime.
+Every hosted project (`proj-*`) uses this pattern. Project PN is the first example, not a special case. Git is the schema registry. Flux applies the collector ConfigMap. There is no schema-registry pod, and downstream sinks (replicated OCI Kafka `logs.proj.valid` / `logs.proj.quarantine` via WireGuard on `gke`) do not fetch a schema at runtime.
 
 Version 3 (2026-11) adds required service coordinates (`service.name`, `service.version`), HTTP semantic conventions (`http.*`, `url.path`), a strict 32-hex `trace_id`, an 8 KiB stack trace cap, quarantine routing for non-conforming lines, and manifest preflight enforcement. Field names follow the CNCF OpenTelemetry Logs Data Model and semantic conventions. The platform error detector reads these sections. It does not guess.
 
@@ -40,7 +40,7 @@ The Fluent Bit configuration in `deploy/platform/observability/fluent-bit/` (wit
 
 On `gke`, the Kafka output adds transport settings only (Spec 013 FR-004). It connects with mutual TLS (`rdkafka.security.protocol ssl`, a client certificate for the `fluent-bit-gke` identity from cert-manager, mounted read-only at `/etc/kafka-tls`) and compresses batches with `rdkafka.compression.codec zstd`. The record format, the field names, and the routing to `logs.proj.valid` and `logs.proj.quarantine` do not change. `scripts/ci/kafka-declarations.py check` fails if either transport line is removed.
 
-In v3, platform fields use OpenTelemetry conventions, and valid JSON lines are parsed into fields at ingestion time with `msg` retained as the message body. Unparsed lines (crashes and nginx native error logs) set `msg` to the raw line. Non-conforming lines from v3 containers are routed to the quarantine stream (`ProjectID 1` in `VictoriaLogs` on `local-k3s`, or `logs.proj.quarantine` on `gke` with `rdkafka.request.required.acks -1`, `rdkafka.enable.idempotence true`, `Retry_Limit False`). During migration (FR-028), the detector continues to read legacy v2 envelope fields and maps legacy `kind` as `event.name` until every project container in Section 6 is migrated to v3 (`done`).
+In v3, platform fields use OpenTelemetry conventions, and valid JSON lines are parsed into fields at ingestion time with `msg` retained as the message body. Unparsed lines (crashes and nginx native error logs) set `msg` to the raw line. Non-conforming lines from v3 containers are routed to the quarantine topic `logs.proj.quarantine` on `gke` (`rdkafka.request.required.acks -1`, `rdkafka.enable.idempotence true`, `Retry_Limit False`). Every project container in Section 6 is migrated to v3 (`done`), and `deploy/platform/observability/fluent-bit/legacy-containers.txt` is empty.
 
 ## 2. Line structure (project-owned, every line)
 
@@ -62,7 +62,7 @@ Keys are flat dotted names, as in OpenTelemetry attributes. A nested object that
 
 Key names must be fixed (no dynamic keys containing runs of 4+ digits or 32 hex characters). Never print platform-reserved keys (`k8s.*`, `log.iostream`, `observed_time`, or keys starting with `_`). The platform collector injects these and strips any printed attempts.
 
-The envelope `time` (containerd) stays the storage order. The program's own `time` is kept as a field so a reader can order events precisely and see clock skew.
+When the program's `time` is valid RFC 3339 and within ±300 seconds of containerd's timestamp, `log_contract.lua` promotes it to the storage timestamp (`_time` in Kafka output) and strips the duplicate `time` field from the JSON body. If `time` is missing, invalid, or skewed by more than 300 seconds, containerd's timestamp stays the storage timestamp and the original `time` field is retained so clock skew remains visible. Containerd's ingestion timestamp is always preserved in `observed_time`.
 
 Example:
 
@@ -118,10 +118,12 @@ The next project adds its own rows here. It does not invent a file path, and it 
 
 ## 6. Migration from version 2
 
+All project containers below are migrated (`done`).
+
 | Change | Rule |
 |---|---|
-| `kind` → `event.name` | During the transition the detector reads a legacy `kind` as `event.name`. A pull request to this file removes the legacy read after every project in the table below is `done`. |
-| Text logs → JSON | slog text output and other non-JSON lines are not detected as errors, except §4. Each project switches to JSON in its own repository. Lines from a `pending` container stay in the main area; after migration they are quarantined. |
+| `kind` → `event.name` | All project containers below are migrated (`done`); `legacy-containers.txt` is empty. |
+| Text logs → JSON | slog text output and other non-JSON lines are not detected as errors, except §4. Non-conforming lines are routed to `logs.proj.quarantine`. |
 | `trace_id` may be a UUID → 32 hex | 32 lowercase hex characters (W3C trace context, no hyphens). |
 | Platform fields | Migrated to OpenTelemetry names in PR 3. |
 
@@ -137,8 +139,8 @@ The next project adds its own rows here. It does not invent a file path, and it 
 
 - A schema-registry service, or a database of schemas outside Git.
 - Vendoring a project's event fields into this repository.
-- Storing `message` opaque in VictoriaLogs; v3 parses fields into VictoriaLogs at collection time while keeping `msg` and quarantining unparseable lines.
-- A separate dead-letter file (quarantine tenant in VictoriaLogs `0:1` is used instead).
+- Storing an opaque raw `message` blob instead of parsing JSON fields at collection time while keeping `msg` and quarantining unparseable lines.
+- A separate dead-letter file (the dedicated `logs.proj.quarantine` Kafka topic is used instead).
 - A per-project log file or log PVC as the collection path.
 - logfmt or free text as a project log format.
 - A platform-specific name where an OpenTelemetry name exists.

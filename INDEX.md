@@ -78,13 +78,10 @@ All feature specifications are maintained in Elephant-Goldfish Model (EGM) singl
 - [`bootstrap/tasks/reconciler.yml`](bootstrap/tasks/reconciler.yml) — FluxCD reconciler bootstrap on the cluster.
 
 ### `clusters/` — FluxCD Environment Entrypoints
-- [`clusters/gke/`](clusters/gke/) — Primary cloud target in `nacfson-pipeline` / `asia-northeast3-a` (`capacity.yaml`, `layers.yaml`, `flux-system/`, `observability/`, `projects/{proj-pn,proj-health,proj-blog}.yaml`).
-- [`clusters/local-k3s/`](clusters/local-k3s/) — Local Linux K3s verification environment (`capacity.yaml`, `layers.yaml`, `flux-system/`, `projects/{proj-pn,proj-health,proj-blog}.yaml`).
-- [`clusters/vps-k3s/`](clusters/vps-k3s/) — Transitional Oracle Cloud ARM64 VPS environment (`capacity.yaml`, `layers.yaml`, `flux-system/`, `projects/{proj-pn,proj-health,proj-blog}.yaml`; retired & repurposed into OCI Kafka Broker VM 1 at Gate 4).
+- [`clusters/gke/`](clusters/gke/) — Primary cloud target in `nacfson-pipeline` / `asia-northeast3-a` (`capacity.yaml`, `layers.yaml`, `flux-system/`, `observability/`, `projects/{proj-pn,proj-health,proj-blog}.yaml`). *(Retired: `clusters/local-k3s/` and `clusters/vps-k3s/`.)*
 
 ### `deploy/` — Kubernetes Base Manifests & GCP CI
 - [`deploy/gcp/`](deploy/gcp/) — Google Cloud Build multi-arch pipeline (`cloudbuild.yaml`) and Google Artifact Registry `< 0.5 GB` cleanup policy (`gar-cleanup-policy.json`).
-- [`deploy/platform/cni/`](deploy/platform/cni/) — Upstream Cilium `v1.20.3` + Hubble Relay `v1.20.3` + Hubble UI `v0.13.6` manifest bundle (`upstream/cilium.yaml`) and Kustomization overlays (`policy-cidr-match-mode: "nodes"`).
 - [`deploy/platform/governance/`](deploy/platform/governance/) — Namespace definitions (`platform`, `identity`, `vault`), default-deny NetworkPolicies, `ValidatingAdmissionPolicy` (`manual-change-policy.yaml`), break-glass & operator RBAC.
 - [`deploy/platform/vault/`](deploy/platform/vault/) — OpenBao StatefulSet, `ServiceAccount/openbao`, portable `networking.k8s.io/v1` `NetworkPolicy` (`network-policy.yaml`), backup CronJob, and HCL policies.
 - [`deploy/platform/vault-proxies/`](deploy/platform/vault-proxies/) — In-cluster `db-proxy`, `ai-proxy`, and `notify-proxy` Deployments *(Spec 012 retired `registry-proxy`)*.
@@ -94,7 +91,7 @@ All feature specifications are maintained in Elephant-Goldfish Model (EGM) singl
 - [`deploy/platform/ingress/`](deploy/platform/ingress/) — Traefik `IngressRoute` allowlist (`ingress-allowlist.yaml`), HTTP-to-HTTPS redirect, and middlewares.
 - [`deploy/platform/cert-manager/`](deploy/platform/cert-manager/) — Upstream cert-manager `v1.21.2` manifest bundle.
 - [`deploy/platform/tls/`](deploy/platform/tls/) — Let's Encrypt `ClusterIssuer`s (`cluster-issuers.yaml`), platform `Certificate` inventory (`certificates.yaml`), and default Traefik `TLSStore` (`tls-store.yaml`).
-- [`deploy/platform/observability/`](deploy/platform/observability/) — Privileged namespace `observability`, Fluent Bit `4.2.8` DaemonSet (`proj-*` only, per-node `/var/lib/fluent-bit-state` `256Mi` cap), VictoriaLogs `v1.53.0` ClusterIP store (`local-k3s`, 10Gi PVC, 30 days, 8 GiB cap), and `error-detector` Deployment (`error-detector.yaml`).
+- [`deploy/platform/observability/`](deploy/platform/observability/) — Privileged namespace `observability`, Fluent Bit `4.2.8` DaemonSet (`proj-*` only, per-node `/var/lib/fluent-bit-state` `256Mi` cap), and legacy base `victorialogs`/`error-detector` manifests (deleted on `gke` by `clusters/gke/observability/kustomization.yaml`).
 - [`deploy/projects/{pn,health,blog}/`](deploy/projects/) — Hosted tenant project manifests (`pn/`, `health/`, `blog/`):
   - `boundary/` — Namespace (`proj-*` with Restricted PSS), `ResourceQuota`, `LimitRange`, RBAC, portable `NetworkPolicy`.
   - `sign-in.yaml` — Project sign-in mode declaration (`mode: shared` or `mode: none`).
