@@ -2013,10 +2013,10 @@
           guard: 'Project manifests still cannot declare hostPath. Preflight restricts these two hostPaths to DaemonSet/fluent-bit in observability; under Amendment 2.5.0 the only other host rights are on DaemonSet/wg-slot-agent in oci-link (hostNetwork, NET_ADMIN, read-only /var/lib/fluent-bit-state).'
         },
         {
-          title: '3. Validated & redacted lines ship to VictoriaLogs (local-k3s) or OCI Kafka (GKE)',
-          spec: 'Spec 011, 012 & 013 · fluent-bit-configmap.yaml & fluent-bit-kafka.conf',
+          title: '3. Validated & redacted lines ship to OCI Kafka (GKE)',
+          spec: 'Spec 011, 012 & 013 · fluent-bit-kafka.conf',
           from: 'Fluent Bit',
-          to: 'VictoriaLogs (:9428) | OCI Kafka (10.200.0.11..13:9092)',
+          to: 'OCI Kafka (10.200.0.11..13:9092)',
           proto: 'Kafka mTLS zstd acks=-1 (GKE -> OCI WireGuard)',
           desc: 'On GKE, in-cluster VictoriaLogs and error-detector are deleted, and Fluent Bit streams proj.* (192M cap -> logs.proj.valid) and quarantine.* (64M cap -> logs.proj.quarantine) over WireGuard (wg0) to the 3-broker OCI Kafka cluster.',
           code: `# GKE clusters/gke/observability/fluent-bit-kafka.conf\nBrokers 10.200.0.11:9092,10.200.0.12:9092,10.200.0.13:9092\nrdkafka.request.required.acks -1 · rdkafka.enable.idempotence true`,
