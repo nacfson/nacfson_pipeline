@@ -1,0 +1,11 @@
+victoriametrics_image: docker.io/victoriametrics/victoria-metrics:v1.129.1@sha256:ab12985b467509f37e55835a314f0e6a60e3c82730ab3636666843135dea5033
+victoriametrics_uid: 10003
+victoriametrics_listen_address: "{{ ansible_host }}"
+victoriametrics_http_port: 8428
+victoriametrics_tls_dir: /etc/victoriametrics/tls
+victoriametrics_identity: "victoriametrics-{{ inventory_hostname }}"
+victoriametrics_data_dir: /var/lib/victoriametrics
+victoriametrics_loopback_image: /var/lib/victoriametrics.img
+victoriametrics_loopback_size_gib: 2
+victoriametrics_retention_period: 30d
+victoriametrics_memory_max: 256M

@@ -3,4 +3,5 @@ certs_server_sans:
   - "DNS:{{ inventory_hostname }}"
 certs_enabled_tls_identities:
   - loki-a1-2
+  - victoriametrics-a1-2
   - grafana-a1-1

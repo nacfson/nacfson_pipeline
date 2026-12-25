@@ -1,0 +1,25 @@
+[Unit]
+Description=VictoriaMetrics metrics store
+Wants=network-online.target
+After=network-online.target var-lib-victoriametrics.mount
+RequiresMountsFor=/var/lib/victoriametrics
+
+[Container]
+Image={{ victoriametrics_image }}
+ContainerName=victoriametrics
+Network=host
+User={{ victoriametrics_uid }}
+Group={{ victoriametrics_uid }}
+ReadOnly=true
+Tmpfs=/tmp:rw,size=32m
+Volume={{ victoriametrics_data_dir }}:{{ victoriametrics_data_dir }}:rw
+Exec=-storageDataPath={{ victoriametrics_data_dir }} -retentionPeriod={{ victoriametrics_retention_period }} -httpListenAddr=127.0.0.1:{{ victoriametrics_http_port }}
+
+[Service]
+Restart=always
+MemoryMax={{ victoriametrics_memory_max }}
+OOMScoreAdjust=600
+CPUWeight=100
+
+[Install]
+WantedBy=multi-user.target

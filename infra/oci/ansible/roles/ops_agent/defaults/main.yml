@@ -15,5 +15,7 @@ ops_agent_extra_units:
   a1-2:
     - vector.service
     - loki.service
+    - victoriametrics.service
+    - victoriametrics-proxy.service
     - error-detector.service
 ops_agent_watched_units: "{{ ops_agent_base_units + (ops_agent_extra_units[inventory_hostname] | default([])) }}"

@@ -162,7 +162,7 @@ func (e *Engine) setTagged(key, tag string, level Level, text string, at time.Ti
 
 func isObservabilityUnit(unit string) bool {
 	switch unit {
-	case "grafana.service", "vector.service", "loki.service", "error-detector.service":
+	case "grafana.service", "vector.service", "loki.service", "victoriametrics.service", "victoriametrics-proxy.service", "error-detector.service":
 		return true
 	}
 	return false

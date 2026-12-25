@@ -69,6 +69,15 @@ resource "oci_core_security_list" "kafka" {
       max = 3100
     }
   }
+
+  ingress_security_rules {
+    source   = "10.200.0.11/32"
+    protocol = "6"
+    tcp_options {
+      min = 8428
+      max = 8428
+    }
+  }
 }
 
 resource "oci_core_subnet" "kafka" {

@@ -51,6 +51,7 @@
   become: true
   roles:
     - role: loki
+    - role: victoriametrics
     - role: vector
     - role: error_detector
 

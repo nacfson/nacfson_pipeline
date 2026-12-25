@@ -540,6 +540,126 @@ class TestGkeObservabilityOverlay(unittest.TestCase):
         self.assertIn("storage.total_limit_size 192M", valid_out[0])
         self.assertIn("storage.total_limit_size 64M", quar_out[0])
 
+    def test_gke_renders_vmagent_with_restricted_pss_cert_and_egress(self):
+        docs = render(GKE_OBSERVABILITY_DIR)
+        dep = _by_kind_name(docs, "Deployment", "vmagent")
+        self.assertEqual(dep["spec"]["replicas"], 1)
+        self.assertEqual(dep["spec"]["strategy"], {"type": "Recreate"})
+        pod = dep["spec"]["template"]["spec"]
+        self.assertEqual(pod["nodeSelector"], {"cloud.google.com/gke-provisioning": "standard"})
+        self.assertIs(pod["automountServiceAccountToken"], False)
+        pod_sc = pod["securityContext"]
+        self.assertIs(pod_sc["runAsNonRoot"], True)
+        self.assertEqual(pod_sc["runAsUser"], 65532)
+        self.assertEqual(pod_sc["runAsGroup"], 65532)
+        self.assertEqual(pod_sc["fsGroup"], 65532)
+        self.assertEqual(pod_sc["seccompProfile"], {"type": "RuntimeDefault"})
+
+        container = pod["containers"][0]
+        self.assertRegex(
+            container["image"],
+            r"^docker\.io/victoriametrics/vmagent:v1\.129\.1@sha256:[0-9a-f]{64}$",
+        )
+        c_sc = container["securityContext"]
+        self.assertIs(c_sc["allowPrivilegeEscalation"], False)
+        self.assertIs(c_sc["readOnlyRootFilesystem"], True)
+        self.assertEqual(c_sc["capabilities"]["drop"], ["ALL"])
+        self.assertIn("-remoteWrite.url=https://10.200.0.12:8428/api/v1/write", container["args"])
+        self.assertIn("-remoteWrite.maxDiskUsagePerURL=48MB", container["args"])
+
+        cm = _by_kind_name(docs, "ConfigMap", "vmagent-config")
+        scrape = yaml.safe_load(cm["data"]["scrape.yml"])
+        self.assertEqual(scrape["global"]["scrape_interval"], "15s")
+        self.assertEqual(scrape["scrape_configs"][0]["job_name"], "traefik")
+        self.assertEqual(
+            scrape["scrape_configs"][0]["static_configs"][0]["targets"],
+            ["traefik-metrics.platform.svc.cluster.local:9100"],
+        )
+
+        cert = _by_kind_name(docs, "Certificate", "vmagent-gke")
+        self.assertEqual(cert["metadata"]["namespace"], "observability")
+        self.assertEqual(cert["spec"]["secretName"], "vmagent-tls-client")
+        self.assertEqual(cert["spec"]["commonName"], "vmagent-gke")
+        self.assertEqual(cert["spec"]["issuerRef"]["name"], "kafka-mtls-ca")
+        self.assertEqual(cert["spec"]["issuerRef"]["kind"], "ClusterIssuer")
+        self.assertEqual(set(cert["spec"]["usages"]), {"digital signature", "client auth"})
+
+        netpol = _by_kind_name(docs, "NetworkPolicy", "vmagent-egress")
+        self.assertEqual(netpol["spec"]["podSelector"], {"matchLabels": {"app.kubernetes.io/name": "vmagent"}})
+        self.assertEqual(netpol["spec"]["policyTypes"], ["Ingress", "Egress"])
+        self.assertEqual(netpol["spec"]["ingress"], [])
+        egress = netpol["spec"]["egress"]
+        self.assertEqual(len(egress), 2)
+        scrape_rule = next(r for r in egress if any(p.get("port") == 9100 for p in r.get("ports", [])))
+        self.assertEqual(
+            scrape_rule["to"],
+            [
+                {
+                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "platform"}},
+                    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
+                }
+            ],
+        )
+        push_rule = next(r for r in egress if any(p.get("port") == 8428 for p in r.get("ports", [])))
+        self.assertEqual(push_rule["to"], [{"ipBlock": {"cidr": "10.200.0.12/32"}}])
+
+
+class TestTraefikMetricsExposure(unittest.TestCase):
+    def test_traefik_exposes_9100_only_via_clusterip_and_restricts_ingress_to_vmagent(self):
+        traefik_dir = os.path.join(BASE_DIR, "deploy", "platform", "traefik")
+        docs = render(traefik_dir)
+
+        dep = _by_kind_name(docs, "Deployment", "traefik")
+        container = dep["spec"]["template"]["spec"]["containers"][0]
+        for flag in (
+            "--entrypoints.metrics.address=:9100",
+            "--metrics.prometheus=true",
+            "--metrics.prometheus.entrypoint=metrics",
+            "--metrics.prometheus.addEntryPointsLabels=true",
+            "--metrics.prometheus.addServicesLabels=true",
+            "--metrics.prometheus.addRoutersLabels=true",
+        ):
+            self.assertIn(flag, container["args"])
+        port_map = {p["name"]: p["containerPort"] for p in container["ports"]}
+        self.assertEqual(port_map.get("metrics"), 9100)
+
+        lb_svc = _by_kind_name(docs, "Service", "traefik")
+        self.assertEqual(lb_svc["spec"]["type"], "LoadBalancer")
+        lb_ports = {p["port"] for p in lb_svc["spec"]["ports"]}
+        self.assertEqual(lb_ports, {80, 443})
+        self.assertNotIn(9100, lb_ports)
+
+        metrics_svc = _by_kind_name(docs, "Service", "traefik-metrics")
+        self.assertEqual(metrics_svc["spec"].get("type", "ClusterIP"), "ClusterIP")
+        self.assertEqual(metrics_svc["spec"]["selector"], {"app.kubernetes.io/name": "traefik"})
+        self.assertEqual(
+            metrics_svc["spec"]["ports"],
+            [{"name": "metrics", "port": 9100, "targetPort": "metrics", "protocol": "TCP"}],
+        )
+
+        netpol = _by_kind_name(docs, "NetworkPolicy", "traefik-metrics-ingress")
+        self.assertEqual(netpol["spec"]["podSelector"], {"matchLabels": {"app.kubernetes.io/name": "traefik"}})
+        self.assertEqual(netpol["spec"]["policyTypes"], ["Ingress"])
+        ingress = netpol["spec"]["ingress"]
+        public_rules = [r for r in ingress if not r.get("from")]
+        self.assertEqual(len(public_rules), 1)
+        self.assertEqual(
+            {(p["protocol"], p["port"]) for p in public_rules[0]["ports"]},
+            {("TCP", 8000), ("TCP", 8443)},
+        )
+        metrics_rules = [r for r in ingress if any(p.get("port") == 9100 for p in r.get("ports", []))]
+        self.assertEqual(len(metrics_rules), 1)
+        self.assertEqual(
+            metrics_rules[0]["from"],
+            [
+                {
+                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "observability"}},
+                    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "vmagent"}},
+                }
+            ],
+        )
+        self.assertEqual(metrics_rules[0]["ports"], [{"protocol": "TCP", "port": 9100}])
+
 
 class TestLayerWiring(unittest.TestCase):
     def test_observability_layer(self):

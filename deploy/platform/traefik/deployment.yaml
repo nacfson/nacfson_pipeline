@@ -43,6 +43,12 @@ spec:
             - --ping=true
             - --ping.entrypoint=ping
             - --entrypoints.ping.address=:8082
+            - --entrypoints.metrics.address=:9100
+            - --metrics.prometheus=true
+            - --metrics.prometheus.entrypoint=metrics
+            - --metrics.prometheus.addEntryPointsLabels=true
+            - --metrics.prometheus.addServicesLabels=true
+            - --metrics.prometheus.addRoutersLabels=true
           ports:
             - name: web
               containerPort: 8000
@@ -52,6 +58,9 @@ spec:
               protocol: TCP
             - name: ping
               containerPort: 8082
+              protocol: TCP
+            - name: metrics
+              containerPort: 9100
               protocol: TCP
           resources:
             requests:

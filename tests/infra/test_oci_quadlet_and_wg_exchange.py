@@ -17,6 +17,11 @@ OPS_AGENT_TASKS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "ops_agent
 LOKI_TEMPLATE = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "loki" / "templates" / "loki.container.j2"
 LOKI_TASKS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "loki" / "tasks" / "main.yml"
 LOKI_DEFAULTS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "loki" / "defaults" / "main.yml"
+VICTORIAMETRICS_TEMPLATE = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "victoriametrics" / "templates" / "victoriametrics.container.j2"
+VICTORIAMETRICS_PROXY_TEMPLATE = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "victoriametrics" / "templates" / "victoriametrics-proxy.service.j2"
+VICTORIAMETRICS_TASKS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "victoriametrics" / "tasks" / "main.yml"
+VICTORIAMETRICS_DEFAULTS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "victoriametrics" / "defaults" / "main.yml"
+OCI_NETWORK_TF = REPO_ROOT / "infra" / "oci" / "terraform" / "network.tf"
 VECTOR_TEMPLATE = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "vector" / "templates" / "vector.container.j2"
 VECTOR_TASKS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "vector" / "tasks" / "main.yml"
 VECTOR_DEFAULTS = REPO_ROOT / "infra" / "oci" / "ansible" / "roles" / "vector" / "defaults" / "main.yml"
@@ -187,6 +192,25 @@ def render_loki_unit() -> str:
     return text
 
 
+def render_victoriametrics_unit() -> str:
+    defaults = yaml.safe_load(VICTORIAMETRICS_DEFAULTS.read_text(encoding="utf-8"))
+    text = VICTORIAMETRICS_TEMPLATE.read_text(encoding="utf-8")
+    replacements = {
+        "{{ victoriametrics_image }}": defaults["victoriametrics_image"],
+        "{{ victoriametrics_uid }}": str(defaults["victoriametrics_uid"]),
+        "{{ victoriametrics_tls_dir }}": defaults["victoriametrics_tls_dir"],
+        "{{ victoriametrics_data_dir }}": defaults["victoriametrics_data_dir"],
+        "{{ victoriametrics_retention_period }}": defaults["victoriametrics_retention_period"],
+        "{{ victoriametrics_listen_address }}": "10.200.0.12",
+        "{{ victoriametrics_http_port }}": str(defaults["victoriametrics_http_port"]),
+        "{{ victoriametrics_identity }}": "victoriametrics-a1-2",
+        "{{ victoriametrics_memory_max }}": defaults["victoriametrics_memory_max"],
+    }
+    for src, dst in replacements.items():
+        text = text.replace(src, dst)
+    return text
+
+
 def render_vector_unit() -> str:
     defaults = yaml.safe_load(VECTOR_DEFAULTS.read_text(encoding="utf-8"))
     text = VECTOR_TEMPLATE.read_text(encoding="utf-8")
@@ -344,6 +368,7 @@ class OciQuadletTests(unittest.TestCase):
     def test_observability_quadlets_podman_4_9_3_keys_and_limits(self):
         specs = [
             (LOKI_TEMPLATE, render_loki_unit(), "1800M"),
+            (VICTORIAMETRICS_TEMPLATE, render_victoriametrics_unit(), "256M"),
             (VECTOR_TEMPLATE, render_vector_unit(), "256M"),
             (ERROR_DETECTOR_TEMPLATE, render_error_detector_unit(), "96M"),
             (GRAFANA_TEMPLATE, render_grafana_unit(), "512M"),
@@ -363,6 +388,26 @@ class OciQuadletTests(unittest.TestCase):
                 self.assertEqual(svc_entries.get("MemoryMax"), expected_mem)
                 self.assertEqual(svc_entries.get("OOMScoreAdjust"), "600")
                 self.assertEqual(svc_entries.get("CPUWeight"), "100")
+
+        vm_rendered = render_victoriametrics_unit()
+        vm_entries = dict(container_entries(vm_rendered))
+        self.assertEqual(vm_entries["User"], "10003")
+        self.assertEqual(vm_entries["Group"], "10003")
+        self.assertIn("-httpListenAddr=127.0.0.1:8428", vm_entries["Exec"])
+        self.assertNotIn("-tls", vm_entries["Exec"])
+        self.assertNotIn("-tlsCertFile", vm_entries["Exec"])
+        self.assertNotIn("-tlsKeyFile", vm_entries["Exec"])
+        self.assertNotIn("/etc/victoriametrics/tls", vm_rendered)
+
+        vm_proxy_raw = VICTORIAMETRICS_PROXY_TEMPLATE.read_text(encoding="utf-8")
+        self.assertIn("User={{ victoriametrics_uid }}", vm_proxy_raw)
+        self.assertIn("Group={{ victoriametrics_uid }}", vm_proxy_raw)
+        self.assertIn("MemoryMax=64M", vm_proxy_raw)
+        self.assertIn("After=network-online.target victoriametrics.service", vm_proxy_raw)
+        self.assertIn("Wants=network-online.target victoriametrics.service", vm_proxy_raw)
+        self.assertIn("/opt/victoriametrics/vm_mtls_proxy.py", vm_proxy_raw)
+        self.assertIn("--upstream-host 127.0.0.1", vm_proxy_raw)
+        self.assertIn("--ca-file {{ victoriametrics_tls_dir }}/ca.crt", vm_proxy_raw)
 
         det_env, _ = parse_quadlet_env(container_entries(render_error_detector_unit()))
         self.assertEqual(det_env["SOURCE_MODE"], "kafka")
@@ -397,6 +442,7 @@ class OciQuadletTests(unittest.TestCase):
             image=generated["kafka_image"],
         )
         loki_rendered = render_loki_unit()
+        vm_rendered = render_victoriametrics_unit()
         vector_rendered = render_vector_unit()
         det_rendered = render_error_detector_unit()
         graf_rendered = render_grafana_unit()
@@ -408,6 +454,7 @@ class OciQuadletTests(unittest.TestCase):
             (src / "ops-agent.container").write_text(ops_rendered, encoding="utf-8")
             (src / "kafka.container").write_text(kafka_rendered, encoding="utf-8")
             (src / "loki.container").write_text(loki_rendered, encoding="utf-8")
+            (src / "victoriametrics.container").write_text(vm_rendered, encoding="utf-8")
             (src / "vector.container").write_text(vector_rendered, encoding="utf-8")
             (src / "error-detector.container").write_text(det_rendered, encoding="utf-8")
             (src / "grafana.container").write_text(graf_rendered, encoding="utf-8")
@@ -498,6 +545,7 @@ class OciWireGuardAndSshExchangeTests(unittest.TestCase):
         for tasks_path, image_var, template_src, unit_name in (
             (OPS_AGENT_TASKS, "{{ ops_agent_image }}", "ops-agent.container.j2", "ops-agent"),
             (LOKI_TASKS, "{{ loki_image }}", "loki.container.j2", "loki"),
+            (VICTORIAMETRICS_TASKS, "{{ victoriametrics_image }}", "victoriametrics.container.j2", "victoriametrics"),
             (VECTOR_TASKS, "{{ vector_image }}", "vector.container.j2", "vector"),
             (ERROR_DETECTOR_TASKS, "{{ error_detector_image }}", "error-detector.container.j2", "error-detector"),
             (GRAFANA_TASKS, "{{ grafana_image }}", "grafana.container.j2", "grafana"),
@@ -536,20 +584,28 @@ class OciWireGuardAndSshExchangeTests(unittest.TestCase):
 
     def test_oci_observability_boundaries(self):
         nft = NFTABLES_TEMPLATE.read_text(encoding="utf-8")
+        vm_wg_rule = 'iifname "wg0" ip saddr 10.201.0.0/28 ip daddr {{ ansible_host }} tcp dport {{ victoriametrics_http_port | default(8428) }} accept'
+        wg_drop_rule = 'iifname "wg0" drop'
         self.assertIn('iifname "wg0" ip saddr 10.201.0.0/28 ip daddr {{ ansible_host }} tcp dport {{ kafka_client_port }} accept', nft)
+        self.assertIn(vm_wg_rule, nft)
+        self.assertLess(nft.index(vm_wg_rule), nft.index(wg_drop_rule))
         self.assertIn('wireguard_operator_ports_by_host[inventory_hostname]', nft)
         self.assertIn('inventory_hostname == \'a1-2\'', nft)
         self.assertIn('ip saddr 10.200.0.11/32 ip daddr {{ ansible_host }} tcp dport {{ loki_http_port | default(3100) }} accept', nft)
+        self.assertIn('ip saddr 10.200.0.11/32 ip daddr {{ ansible_host }} tcp dport {{ victoriametrics_http_port | default(8428) }} accept', nft)
         self.assertNotIn("9096", nft)
         self.assertNotIn("loki_grpc_port", nft)
 
         certs_vars = yaml.safe_load(CERTS_VARS.read_text(encoding="utf-8"))
-        self.assertEqual(certs_vars["certs_enabled_tls_identities"], ["loki-a1-2", "grafana-a1-1"])
+        self.assertEqual(
+            certs_vars["certs_enabled_tls_identities"],
+            ["loki-a1-2", "victoriametrics-a1-2", "grafana-a1-1"],
+        )
 
         site = yaml.safe_load(SITE_PLAYBOOK.read_text(encoding="utf-8"))
         obs_a12_play = next(p for p in site if p.get("hosts") == "a1-2")
         obs_a12_roles = [r["role"] if isinstance(r, dict) else r for r in obs_a12_play["roles"]]
-        self.assertEqual(obs_a12_roles, ["loki", "vector", "error_detector"])
+        self.assertEqual(obs_a12_roles, ["loki", "victoriametrics", "vector", "error_detector"])
         obs_a11_play = next(p for p in site if p.get("hosts") == "a1-1" and "roles" in p and "grafana" in [r["role"] if isinstance(r, dict) else r for r in p["roles"]])
         obs_a11_roles = [r["role"] if isinstance(r, dict) else r for r in obs_a11_play["roles"]]
         self.assertEqual(obs_a11_roles, ["grafana"])
@@ -563,20 +619,31 @@ class OciWireGuardAndSshExchangeTests(unittest.TestCase):
 
         renew = yaml.safe_load(RENEW_CERTS_PLAYBOOK.read_text(encoding="utf-8"))
         renew_dump = yaml.safe_dump(renew)
+        self.assertIn("renew_victoriametrics", renew_dump)
+        self.assertIn("/etc/victoriametrics/cert.sha256", renew_dump)
+        self.assertIn("victoriametrics-proxy", renew_dump)
         self.assertIn("renew_grafana", renew_dump)
         self.assertIn("renew_kafka", renew_dump)
         self.assertNotIn("results[0]", renew_dump)
+
+        network_tf = OCI_NETWORK_TF.read_text(encoding="utf-8")
+        self.assertIn('source   = "10.200.0.11/32"', network_tf)
+        self.assertIn("min = 8428", network_tf)
+        self.assertIn("max = 8428", network_tf)
         self.assertTrue(GRAFANA_TEMPLATE.is_file())
         self.assertFalse((REPO_ROOT / "infra" / "oci" / "ansible" / "host_vars" / "a1-1" / "wireguard_operators.yml").exists())
 
         loki_defaults = yaml.safe_load(LOKI_DEFAULTS.read_text(encoding="utf-8"))
         self.assertEqual(loki_defaults["loki_listen_address"], "0.0.0.0")
         loki_uid = loki_defaults["loki_uid"]
+        vm_defaults = yaml.safe_load(VICTORIAMETRICS_DEFAULTS.read_text(encoding="utf-8"))
+        vm_uid = vm_defaults["victoriametrics_uid"]
+        self.assertEqual(vm_uid, 10003)
         vector_uid = yaml.safe_load(VECTOR_DEFAULTS.read_text(encoding="utf-8"))["vector_uid"]
         det_uid = yaml.safe_load(ERROR_DETECTOR_DEFAULTS.read_text(encoding="utf-8"))["error_detector_uid"]
         graf_defaults = yaml.safe_load(GRAFANA_DEFAULTS.read_text(encoding="utf-8"))
         graf_uid = graf_defaults["grafana_uid"]
-        self.assertEqual(len({1500, loki_uid, vector_uid, det_uid, graf_uid}), 5)
+        self.assertEqual(len({1500, loki_uid, vm_uid, vector_uid, det_uid, graf_uid}), 6)
         self.assertIn("-ubuntu@sha256:", graf_defaults["grafana_image"])
 
         grafana_tasks_text = GRAFANA_TASKS.read_text(encoding="utf-8")

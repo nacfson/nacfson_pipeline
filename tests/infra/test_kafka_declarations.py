@@ -150,9 +150,13 @@ class KafkaDeclarationsTests(unittest.TestCase):
         rendered = yaml.safe_load((self.root / RENDER_OUTPUTS["ansible"][0]).read_text(encoding="utf-8"))
         a1_2_tls = rendered["kafka_nodes"]["a1-2"]["tls_identities"]
         a1_1_tls = rendered["kafka_nodes"]["a1-1"]["tls_identities"]
-        self.assertEqual([i["name"] for i in a1_2_tls], ["loki-a1-2"])
+        self.assertEqual([i["name"] for i in a1_2_tls], ["loki-a1-2", "victoriametrics-a1-2"])
         self.assertTrue(a1_2_tls[0]["server_auth"])
         self.assertEqual(a1_2_tls[0]["owner_uid"], 10001)
+        self.assertTrue(a1_2_tls[1]["server_auth"])
+        self.assertEqual(a1_2_tls[1]["owner_uid"], 10003)
+        self.assertEqual(a1_2_tls[1]["dest_dir"], "/etc/victoriametrics/tls")
+        self.assertEqual(a1_2_tls[1]["reload_unit"], "victoriametrics.service")
         self.assertEqual([i["name"] for i in a1_1_tls], ["grafana-a1-1"])
         self.assertFalse(a1_1_tls[0]["server_auth"])
         self.assertEqual(a1_1_tls[0]["owner_uid"], 472)
@@ -161,6 +165,7 @@ class KafkaDeclarationsTests(unittest.TestCase):
         self.assertEqual(strimzi_res.returncode, 0, strimzi_res.stdout + strimzi_res.stderr)
         strimzi_files = {p.name for p in (self.root / "build/strimzi").glob("*.yaml")}
         self.assertNotIn("user-loki-a1-2.yaml", strimzi_files)
+        self.assertNotIn("user-victoriametrics-a1-2.yaml", strimzi_files)
         self.assertNotIn("user-grafana-a1-1.yaml", strimzi_files)
         self.assertIn("user-error-detector-a1-2.yaml", strimzi_files)
         self.assertIn("user-vector-a1-2.yaml", strimzi_files)

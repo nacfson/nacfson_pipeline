@@ -1215,6 +1215,20 @@ spec:
         rc, data = self._run_yaml(self.KAFKA_CLIENT_CERT)
         self.assertEqual(rc, 0, data.get("rejectionReason"))
 
+    def test_33a_vmagent_client_certificate_admitted_in_observability(self):
+        vmagent_cert = (
+            self.KAFKA_CLIENT_CERT
+            .replace("name: fluent-bit-gke", "name: vmagent-gke")
+            .replace("secretName: fluent-bit-kafka-client", "secretName: vmagent-tls-client")
+            .replace("commonName: fluent-bit-gke", "commonName: vmagent-gke")
+        )
+        rc, data = self._run_yaml(vmagent_cert)
+        self.assertEqual(rc, 0, data.get("rejectionReason"))
+        self.assert_isolation_rejected(
+            vmagent_cert.replace("secretName: vmagent-tls-client", "secretName: wrong-secret"),
+            "outside platform namespace",
+        )
+
     def test_33b_other_observability_certificates_rejected(self):
         cases = {
             "unlisted name": self.KAFKA_CLIENT_CERT.replace("name: fluent-bit-gke", "name: error-detector"),

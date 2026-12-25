@@ -1,0 +1,13 @@
+- name: Reload systemd for VictoriaMetrics
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Restart victoriametrics
+  ansible.builtin.systemd_service:
+    name: victoriametrics
+    state: restarted
+
+- name: Restart victoriametrics-proxy
+  ansible.builtin.systemd_service:
+    name: victoriametrics-proxy
+    state: restarted

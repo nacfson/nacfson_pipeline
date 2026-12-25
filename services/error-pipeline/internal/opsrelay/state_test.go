@@ -303,3 +303,45 @@ func TestObservabilityRebuildPreservesObsPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestVictoriaMetricsUnitsEmitObsWithoutMarkingVMDownOrSuppressingKafkaISR(t *testing.T) {
+	e := NewEngine(vms, 3, t0)
+
+	e.Event(Event{Kind: "unit.failed", State: "down", Subject: "unit/a1-2/victoriametrics.service", VM: "a1-2", ObservedBy: "a1-2", Time: t0})
+	e.Event(Event{Kind: "unit.failed", State: "down", Subject: "unit/a1-2/victoriametrics-proxy.service", VM: "a1-2", ObservedBy: "a1-2", Time: t0.Add(time.Second)})
+	e.Event(Event{Kind: "partition.isr_shrink", State: "down", Subject: "kafka/partition/logs.proj.valid-0", VM: "a1-1", ObservedBy: "a1-1", Time: t0.Add(2 * time.Second)})
+
+	msgs := e.Drain()
+	assertMessages(t, msgs,
+		"DOWN obs/a1-2/victoriametrics.service",
+		"DOWN obs/a1-2/victoriametrics-proxy.service",
+		"DOWN kafka/partition/logs.proj.valid-0",
+	)
+	if !strings.HasPrefix(msgs[0].String(), "[obs] DOWN  obs/a1-2/victoriametrics.service") {
+		t.Errorf("victoriametrics msg = %q", msgs[0].String())
+	}
+	if !strings.HasPrefix(msgs[1].String(), "[obs] DOWN  obs/a1-2/victoriametrics-proxy.service") {
+		t.Errorf("victoriametrics-proxy msg = %q", msgs[1].String())
+	}
+	if !strings.HasPrefix(msgs[2].String(), "[kafka] DOWN  kafka/partition/logs.proj.valid-0") {
+		t.Errorf("isr msg = %q", msgs[2].String())
+	}
+	if got := e.get(vmSubject("a1-2")).level; got == Down {
+		t.Errorf("vm/a1-2 unexpectedly marked DOWN")
+	}
+
+	e.Event(Event{Kind: "unit.active", State: "up", Subject: "unit/a1-2/victoriametrics.service", VM: "a1-2", ObservedBy: "a1-2", Time: t0.Add(time.Minute)})
+	e.Event(Event{Kind: "unit.active", State: "up", Subject: "unit/a1-2/victoriametrics-proxy.service", VM: "a1-2", ObservedBy: "a1-2", Time: t0.Add(2 * time.Minute)})
+
+	recovered := e.Drain()
+	assertMessages(t, recovered,
+		"OK obs/a1-2/victoriametrics.service",
+		"OK obs/a1-2/victoriametrics-proxy.service",
+	)
+	if !strings.HasPrefix(recovered[0].String(), "[obs] OK    obs/a1-2/victoriametrics.service") {
+		t.Errorf("victoriametrics recovery = %q", recovered[0].String())
+	}
+	if !strings.HasPrefix(recovered[1].String(), "[obs] OK    obs/a1-2/victoriametrics-proxy.service") {
+		t.Errorf("victoriametrics-proxy recovery = %q", recovered[1].String())
+	}
+}
