@@ -9,6 +9,9 @@ table inet nacfson {
 		ip protocol icmp accept
 		udp dport 68 accept
 		iifname "wg0" ip saddr 10.201.0.0/28 ip daddr {{ ansible_host }} tcp dport {{ kafka_client_port }} accept
+{% if inventory_hostname == 'a1-2' %}
+		iifname "wg0" ip saddr 10.201.0.0/28 ip daddr {{ ansible_host }} tcp dport {{ victoriametrics_http_port | default(8428) }} accept
+{% endif %}
 {% for port in (wireguard_operator_ports_by_host[inventory_hostname] | default([])) %}
 		iifname "wg0" ip saddr 10.201.1.0/28 ip daddr {{ ansible_host }} tcp dport {{ port }} accept
 {% endfor %}
@@ -16,6 +19,7 @@ table inet nacfson {
 		ip saddr {{ kafka_vcn_cidr }} tcp dport { 22, {{ kafka_client_port }}, {{ kafka_controller_port }} } accept
 {% if inventory_hostname == 'a1-2' %}
 		ip saddr 10.200.0.11/32 ip daddr {{ ansible_host }} tcp dport {{ loki_http_port | default(3100) }} accept
+		ip saddr 10.200.0.11/32 ip daddr {{ ansible_host }} tcp dport {{ victoriametrics_http_port | default(8428) }} accept
 {% endif %}
 {% if inventory_hostname in groups['brokers'] %}
 		udp dport {{ wireguard_port }} accept

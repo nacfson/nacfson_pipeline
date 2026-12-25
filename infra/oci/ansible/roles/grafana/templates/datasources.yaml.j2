@@ -54,3 +54,19 @@ datasources:
       tlsCACert: "{{ '$__file{' ~ grafana_tls_dir ~ '/ca.crt}' }}"
       tlsClientCert: "{{ '$__file{' ~ grafana_tls_dir ~ '/' ~ grafana_identity ~ '.crt}' }}"
       tlsClientKey: "{{ '$__file{' ~ grafana_tls_dir ~ '/' ~ grafana_identity ~ '.key}' }}"
+
+  - name: Prometheus (VictoriaMetrics)
+    type: prometheus
+    uid: victoriametrics-a1-2
+    access: proxy
+    url: "{{ grafana_victoriametrics_url }}"
+    isDefault: false
+    editable: false
+    jsonData:
+      tlsAuth: true
+      tlsAuthWithCACert: true
+      tlsSkipVerify: false
+    secureJsonData:
+      tlsCACert: "{{ '$__file{' ~ grafana_tls_dir ~ '/ca.crt}' }}"
+      tlsClientCert: "{{ '$__file{' ~ grafana_tls_dir ~ '/' ~ grafana_identity ~ '.crt}' }}"
+      tlsClientKey: "{{ '$__file{' ~ grafana_tls_dir ~ '/' ~ grafana_identity ~ '.key}' }}"

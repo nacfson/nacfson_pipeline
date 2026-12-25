@@ -1,0 +1,23 @@
+[Unit]
+Description=VictoriaMetrics mTLS authorization proxy
+Wants=network-online.target victoriametrics.service
+After=network-online.target victoriametrics.service
+
+[Service]
+Type=simple
+User={{ victoriametrics_uid }}
+Group={{ victoriametrics_uid }}
+ExecStart=/usr/bin/python3 /opt/victoriametrics/vm_mtls_proxy.py --listen-host {{ victoriametrics_listen_address }} --listen-port {{ victoriametrics_http_port }} --upstream-host 127.0.0.1 --upstream-port {{ victoriametrics_http_port }} --ca-file {{ victoriametrics_tls_dir }}/ca.crt --cert-file {{ victoriametrics_tls_dir }}/{{ victoriametrics_identity }}.crt --key-file {{ victoriametrics_tls_dir }}/{{ victoriametrics_identity }}.key
+Restart=always
+MemoryMax=64M
+OOMScoreAdjust=600
+CPUWeight=100
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadOnlyPaths={{ victoriametrics_tls_dir }} /opt/victoriametrics
+
+[Install]
+WantedBy=multi-user.target

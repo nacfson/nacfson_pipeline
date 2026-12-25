@@ -130,6 +130,16 @@ tls_identities:
     dest_dir: /etc/loki/tls
     owner_uid: 10001
     reload_unit: loki.service
+  - name: victoriametrics-a1-2
+    vm: a1-2
+    server_auth: true
+    server_sans:
+      - IP:10.200.0.12
+      - IP:127.0.0.1
+      - DNS:a1-2
+    dest_dir: /etc/victoriametrics/tls
+    owner_uid: 10003
+    reload_unit: victoriametrics.service
   - name: grafana-a1-1
     vm: a1-1
     server_auth: false

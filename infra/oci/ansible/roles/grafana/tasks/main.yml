@@ -257,6 +257,15 @@
     mode: "0644"
   notify: Restart grafana
 
+- name: Install network egress analytics Grafana dashboard
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../../grafana/dashboards/network-egress-analytics.json"
+    dest: /etc/grafana/dashboards/network-egress-analytics.json
+    owner: "{{ grafana_uid }}"
+    group: "{{ grafana_uid }}"
+    mode: "0644"
+  notify: Restart grafana
+
 - name: Check whether the Grafana image is cached
   ansible.builtin.command:
     argv: [podman, image, exists, "{{ grafana_image }}"]

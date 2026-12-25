@@ -1,0 +1,137 @@
+- name: Create the victoriametrics group
+  ansible.builtin.group:
+    name: victoriametrics
+    gid: "{{ victoriametrics_uid }}"
+    system: true
+
+- name: Create the victoriametrics user
+  ansible.builtin.user:
+    name: victoriametrics
+    uid: "{{ victoriametrics_uid }}"
+    group: victoriametrics
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Create VictoriaMetrics config and mount directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ victoriametrics_uid }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/victoriametrics, owner: "{{ victoriametrics_uid }}", mode: "0755"}
+    - {path: /opt/victoriametrics, owner: root, mode: "0755"}
+    - {path: "{{ victoriametrics_data_dir }}", owner: "{{ victoriametrics_uid }}", mode: "0755"}
+
+- name: Allocate fixed loopback image for VictoriaMetrics storage
+  ansible.builtin.command:
+    argv: [fallocate, -l, "{{ victoriametrics_loopback_size_gib }}G", "{{ victoriametrics_loopback_image }}"]
+    creates: "{{ victoriametrics_loopback_image }}"
+
+- name: Restrict loopback image file permissions
+  ansible.builtin.file:
+    path: "{{ victoriametrics_loopback_image }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Check VictoriaMetrics loopback image filesystem
+  ansible.builtin.command:
+    argv: [blkid, -o, value, -s, TYPE, "{{ victoriametrics_loopback_image }}"]
+  register: victoriametrics_fs_type
+  changed_when: false
+  failed_when: false
+
+- name: Format VictoriaMetrics loopback image as ext4
+  ansible.builtin.command:
+    argv: [mkfs.ext4, -F, -L, vmdata, "{{ victoriametrics_loopback_image }}"]
+  when: (victoriametrics_fs_type.stdout | default('') | trim) != 'ext4'
+  changed_when: true
+
+- name: Mount VictoriaMetrics loopback filesystem persistently
+  ansible.posix.mount:
+    path: "{{ victoriametrics_data_dir }}"
+    src: "{{ victoriametrics_loopback_image }}"
+    fstype: ext4
+    opts: loop,noatime,nodiratime
+    state: mounted
+
+- name: Ensure VictoriaMetrics mountpoint exists with target ownership
+  ansible.builtin.file:
+    path: "{{ victoriametrics_data_dir }}"
+    state: directory
+    owner: "{{ victoriametrics_uid }}"
+    group: "{{ victoriametrics_uid }}"
+    mode: "0755"
+
+- name: Check whether the VictoriaMetrics image is cached
+  ansible.builtin.command:
+    argv: [podman, image, exists, "{{ victoriametrics_image }}"]
+  register: victoriametrics_image_present
+  changed_when: false
+  failed_when: false
+
+- name: Pre-pull the VictoriaMetrics image outside its MemoryMax cgroup
+  ansible.builtin.command:
+    argv: [podman, pull, "{{ victoriametrics_image }}"]
+  when: victoriametrics_image_present.rc != 0
+  changed_when: true
+
+- name: Install VictoriaMetrics mTLS authorization proxy
+  ansible.builtin.copy:
+    src: vm_mtls_proxy.py
+    dest: /opt/victoriametrics/vm_mtls_proxy.py
+    owner: root
+    group: "{{ victoriametrics_uid }}"
+    mode: "0644"
+  notify: Restart victoriametrics-proxy
+
+- name: Write the VictoriaMetrics Quadlet unit
+  ansible.builtin.template:
+    src: victoriametrics.container.j2
+    dest: /etc/containers/systemd/victoriametrics.container
+    mode: "0644"
+  notify:
+    - Reload systemd for VictoriaMetrics
+    - Restart victoriametrics
+
+- name: Write the VictoriaMetrics mTLS proxy systemd unit
+  ansible.builtin.template:
+    src: victoriametrics-proxy.service.j2
+    dest: /etc/systemd/system/victoriametrics-proxy.service
+    mode: "0644"
+  notify:
+    - Reload systemd for VictoriaMetrics
+    - Restart victoriametrics-proxy
+
+- name: Stat current VictoriaMetrics certificate for change tracking
+  ansible.builtin.stat:
+    path: "{{ victoriametrics_tls_dir }}/{{ victoriametrics_identity }}.crt"
+    checksum_algorithm: sha256
+  register: victoriametrics_cert_stat
+
+- name: Record current VictoriaMetrics certificate checksum to trigger restart on rotation
+  ansible.builtin.copy:
+    content: "{{ victoriametrics_cert_stat.stat.checksum }}\n"
+    dest: /etc/victoriametrics/cert.sha256
+    owner: "{{ victoriametrics_uid }}"
+    group: "{{ victoriametrics_uid }}"
+    mode: "0640"
+  when: victoriametrics_cert_stat.stat.exists | default(false)
+  notify: Restart victoriametrics-proxy
+
+- name: Apply unit changes before starting VictoriaMetrics
+  ansible.builtin.meta: flush_handlers
+
+- name: Start VictoriaMetrics
+  ansible.builtin.systemd_service:
+    name: victoriametrics
+    state: started
+
+- name: Enable and start VictoriaMetrics mTLS proxy
+  ansible.builtin.systemd_service:
+    name: victoriametrics-proxy
+    enabled: true
+    state: started

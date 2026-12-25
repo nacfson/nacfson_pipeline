@@ -16,6 +16,7 @@
         renew_vector: "{{ ('vector-' ~ inventory_hostname) in (certs_renewed_identities | default([])) }}"
         renew_error_detector: "{{ ('error-detector-' ~ inventory_hostname) in (certs_renewed_identities | default([])) }}"
         renew_loki: "{{ ('loki-' ~ inventory_hostname) in (certs_renewed_identities | default([])) }}"
+        renew_victoriametrics: "{{ ('victoriametrics-' ~ inventory_hostname) in (certs_renewed_identities | default([])) }}"
         renew_grafana: "{{ ('grafana-' ~ inventory_hostname) in (certs_renewed_identities | default([])) }}"
 
     - name: Check which Quadlet service units are installed
@@ -26,6 +27,7 @@
         - vector
         - error-detector
         - loki
+        - victoriametrics
         - grafana
       register: renew_obs_units
 
@@ -83,6 +85,31 @@
         name: loki
         state: restarted
       when: renew_loki | bool and (renew_obs_installed['loki'] | default(false))
+
+    - name: Stat renewed VictoriaMetrics certificate for checksum tracking
+      ansible.builtin.stat:
+        path: "/etc/victoriametrics/tls/victoriametrics-{{ inventory_hostname }}.crt"
+        checksum_algorithm: sha256
+      register: renew_victoriametrics_cert_stat
+      when: renew_victoriametrics | bool and (renew_obs_installed['victoriametrics'] | default(false))
+
+    - name: Record renewed VictoriaMetrics certificate checksum
+      ansible.builtin.copy:
+        content: "{{ renew_victoriametrics_cert_stat.stat.checksum }}\n"
+        dest: /etc/victoriametrics/cert.sha256
+        owner: "10003"
+        group: "10003"
+        mode: "0640"
+      when:
+        - renew_victoriametrics | bool
+        - renew_obs_installed['victoriametrics'] | default(false)
+        - renew_victoriametrics_cert_stat.stat.exists | default(false)
+
+    - name: Restart VictoriaMetrics mTLS proxy on renewal
+      ansible.builtin.systemd_service:
+        name: victoriametrics-proxy
+        state: restarted
+      when: renew_victoriametrics | bool and (renew_obs_installed['victoriametrics'] | default(false))
 
     - name: Stat renewed Grafana certificate for checksum tracking
       ansible.builtin.stat:

@@ -38,6 +38,9 @@ KAFKA_CLIENT_CERTIFICATES = {
     ("observability", "fluent-bit-gke"): "fluent-bit-kafka-client",
     ("observability", "ops-relay"): "ops-relay-kafka-client",
 }
+OCI_TELEMETRY_CLIENT_CERTIFICATES = {
+    ("observability", "vmagent-gke"): "vmagent-tls-client",
+}
 KAFKA_CLIENT_USAGES = {"digital signature", "client auth"}
 
 
@@ -1312,17 +1315,18 @@ def check_edge_tls(project_docs, platform_docs):
             c_name = (doc.get("metadata") or {}).get("name", "")
             is_ca = (doc.get("spec") or {}).get("isCA") is True
             spec = doc.get("spec") or {}
-            is_kafka_client = (
-                (c_ns, c_name) in KAFKA_CLIENT_CERTIFICATES
+            allowed_client_certs = {**KAFKA_CLIENT_CERTIFICATES, **OCI_TELEMETRY_CLIENT_CERTIFICATES}
+            is_allowed_mtls_client = (
+                (c_ns, c_name) in allowed_client_certs
                 and (spec.get("issuerRef") or {}).get("name") == "kafka-mtls-ca"
                 and (spec.get("issuerRef") or {}).get("kind") == "ClusterIssuer"
                 and not spec.get("dnsNames")
                 and spec.get("commonName") == c_name
                 and spec.get("isCA") is not True
-                and spec.get("secretName") == KAFKA_CLIENT_CERTIFICATES[(c_ns, c_name)]
+                and spec.get("secretName") == allowed_client_certs[(c_ns, c_name)]
                 and set(spec.get("usages") or []) <= KAFKA_CLIENT_USAGES
             )
-            if c_ns and c_ns != "platform" and c_ns in PLATFORM_NAMESPACES and not (c_ns == "cert-manager" and is_ca) and not is_kafka_client:
+            if c_ns and c_ns != "platform" and c_ns in PLATFORM_NAMESPACES and not (c_ns == "cert-manager" and is_ca) and not is_allowed_mtls_client:
                 violations.append({
                     "rule": 2,
                     "object": f"{c_ns}/Certificate/{c_name}",
