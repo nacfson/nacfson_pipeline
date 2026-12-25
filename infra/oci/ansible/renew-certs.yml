@@ -100,7 +100,10 @@
         owner: "10003"
         group: "10003"
         mode: "0640"
-      when: renew_victoriametrics | bool and (renew_obs_installed['victoriametrics'] | default(false)) and (renew_victoriametrics_cert_stat.stat.exists | default(false))
+      when:
+        - renew_victoriametrics | bool
+        - renew_obs_installed['victoriametrics'] | default(false)
+        - renew_victoriametrics_cert_stat.stat.exists | default(false)
 
     - name: Restart VictoriaMetrics mTLS proxy on renewal
       ansible.builtin.systemd_service:
