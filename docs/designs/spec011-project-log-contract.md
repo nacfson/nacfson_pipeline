@@ -250,7 +250,6 @@ logcheck --format json|nginx [--expect-version vX.Y.Z] [--expect-service NAME] <
   - [`../../services/error-pipeline/internal/vlogs/vlogs.go`](../../services/error-pipeline/internal/vlogs/vlogs.go), [`../../services/error-pipeline/internal/detector/detector.go`](../../services/error-pipeline/internal/detector/detector.go), [`../../services/error-pipeline/internal/classify/classify.go`](../../services/error-pipeline/internal/classify/classify.go)
 - **Gates, CI & Tests:**
   - [`../../scripts/ci/platform-preflight.py`](../../scripts/ci/platform-preflight.py), [`../../scripts/ci/check-version-labels.py`](../../scripts/ci/check-version-labels.py), [`../../scripts/images/image-pin.py`](../../scripts/images/image-pin.py), [`../../.agents/skills/update-project-images/scripts/update_project_images.py`](../../.agents/skills/update-project-images/scripts/update_project_images.py)
-  - [`../../scripts/ops/open-victorialogs-ui.sh`](../../scripts/ops/open-victorialogs-ui.sh) & [`../../scripts/ops/open-observe.sh`](../../scripts/ops/open-observe.sh)
   - [`../../.github/workflows/build-images.yaml`](../../.github/workflows/build-images.yaml), [`../../.github/workflows/lint.yaml`](../../.github/workflows/lint.yaml), [`../../.github/workflows/gitops.yaml`](../../.github/workflows/gitops.yaml)
   - [`../../tests/observability/test_log_contract_schema.py`](../../tests/observability/test_log_contract_schema.py), [`../../tests/observability/test_observability_manifests.py`](../../tests/observability/test_observability_manifests.py), [`../../tests/observability/lua/run_log_contract_tests.lua`](../../tests/observability/lua/run_log_contract_tests.lua), [`../../tests/observability/fixtures/cri/`](../../tests/observability/fixtures/cri/)
   - [`../../tests/preflight/test_log_contract.py`](../../tests/preflight/test_log_contract.py), [`../../tests/preflight/test_check_version_labels.py`](../../tests/preflight/test_check_version_labels.py), [`../../tests/skills/test_update_project_images.py`](../../tests/skills/test_update_project_images.py)
@@ -260,7 +259,7 @@ logcheck --format json|nginx [--expect-version vX.Y.Z] [--expect-service NAME] <
     - `python3 -m unittest discover tests/observability`
     - `python3 -m unittest discover tests/preflight`
     - `python3 -m unittest discover tests/skills`
-    - `./scripts/ci/render-validate.sh gke` and `./scripts/ci/render-validate.sh local-k3s`
+    - `./scripts/ci/render-validate.sh gke`
 
 ---
 

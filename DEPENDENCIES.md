@@ -48,7 +48,7 @@ Per [Constitution Principle I](CONSTITUTION.md), third-party images MUST be pinn
 | **error-detector (`OCI A1-2`)** | `ghcr.io/nacfson/error-detector@sha256:7ac0d136ebfe69c367059b48df17f7b83d9f47d1c15dcc4bd64e4adf3a6a514a` | [`infra/oci/ansible/roles/error_detector/defaults/main.yml`](infra/oci/ansible/roles/error_detector/defaults/main.yml) |
 | **ops-relay (`gke`)** | `ghcr.io/nacfson/ops-relay@sha256:bc81e225e090af4afd7110007e23db423181f2fa0f590b2e3647286af5604955` | [`clusters/gke/observability/kustomization.yaml`](clusters/gke/observability/kustomization.yaml) |
 | **status-page (`gke`)** | `ghcr.io/nacfson/status-page@sha256:8e10309885d9e20e9859bdafaf50c3589d90f82e100988a729202e6e13f63469` (`10m / 32Mi` Guaranteed QoS, `GOMEMLIMIT=24MiB`) | [`deploy/platform/status-page/deployment.yaml`](deploy/platform/status-page/deployment.yaml) |
-| **VictoriaLogs (`local-k3s` only)** | `victoriametrics/victoria-logs:v1.53.0` *(deleted on `gke`; OCI `A1-2` runs Vector + Loki and `A1-1` runs private Grafana + DuckDB blog analytics)* | [`deploy/platform/observability/victorialogs-statefulset.yaml`](deploy/platform/observability/victorialogs-statefulset.yaml) |
+| **VictoriaLogs *(retired / deleted on `gke`)*** | `victoriametrics/victoria-logs:v1.53.0` *(deleted on `gke`; OCI `A1-2` runs Vector + Loki and `A1-1` runs private Grafana + DuckDB blog analytics)* | [`deploy/platform/observability/victorialogs-statefulset.yaml`](deploy/platform/observability/victorialogs-statefulset.yaml) |
 | **Init / Wait Helper** | `curlimages/curl:8.10.1` | [`deploy/platform/identity/`](deploy/platform/identity/), [`deploy/platform/database/`](deploy/platform/database/) |
 
 ---
