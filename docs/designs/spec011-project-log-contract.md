@@ -235,9 +235,9 @@ logcheck --format json|nginx [--expect-version vX.Y.Z] [--expect-service NAME] <
 ## Implementation & Verification Reference
 
 - **Live Contracts & Docs:**
-  - [`../../CONSTITUTION.md`](../../CONSTITUTION.md) (Principles I–II, V–VI & Amendment `2.3.0`)
+  - [`../../CONSTITUTION.md`](../governance/CONSTITUTION.md) (Principles I–II, V–VI & Amendment `2.3.0`)
   - [`../../contracts/CONTRACT_LOG_SCHEMA.md`](../../contracts/CONTRACT_LOG_SCHEMA.md) & [`../../contracts/README.md`](../../contracts/README.md)
-  - [`../../docs/operations-runbook.md`](../../docs/operations-runbook.md) §15, [`../../docs/platform-architecture.html`](../../docs/platform-architecture.html), [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md), [`../../DEPENDENCIES.md`](../../DEPENDENCIES.md)
+  - [`../../docs/operations-runbook.md`](../runbooks/operations-runbook.md) §15, [`../../docs/platform-architecture.html`](../../docs/platform-architecture.html), [`../../ARCHITECTURE.md`](../reference/ARCHITECTURE.md), [`../../DEPENDENCIES.md`](../reference/DEPENDENCIES.md)
 - **Collector & Manifests:**
   - [`../../deploy/platform/observability/fluent-bit/fluent-bit.conf`](../../deploy/platform/observability/fluent-bit/fluent-bit.conf), [`../../deploy/platform/observability/fluent-bit/parsers.conf`](../../deploy/platform/observability/fluent-bit/parsers.conf), [`../../deploy/platform/observability/fluent-bit/log_contract.lua`](../../deploy/platform/observability/fluent-bit/log_contract.lua), [`../../deploy/platform/observability/fluent-bit/legacy-containers.txt`](../../deploy/platform/observability/fluent-bit/legacy-containers.txt)
   - [`../../deploy/platform/observability/kustomization.yaml`](../../deploy/platform/observability/kustomization.yaml), [`../../deploy/platform/observability/fluent-bit-daemonset.yaml`](../../deploy/platform/observability/fluent-bit-daemonset.yaml)

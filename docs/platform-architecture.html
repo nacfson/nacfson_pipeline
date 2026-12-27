@@ -2587,8 +2587,8 @@
         ver: 'Go 1.22 Stdlib (Zero os/exec)',
         license: 'First-Party Workstation Guardrail',
         role: 'OS-Isolated K8s MCP Broker (_nacfson-mcp) + PreToolUse CLI Guard',
-        where: 'services/debug-mcp/, .mcp.json, opencode.json, .agents/rules/cluster-debug-mcp.md, infra/workstation/nacfson-mcp.service, scripts/mcp/, scripts/hooks/check-cluster-cli-guard.py, .agents/skills/debug-mcp-session/SKILL.md',
-        details: 'Registered as nacfson-debug in .mcp.json and opencode.json with lazy-dial --connect stdio bridging so agents discover and invoke the 6 bounded read-only tools first (even while the daemon is stopped) without falling back to CLIs. Runs as dedicated UID _nacfson-mcp holding 0400 /etc/nacfson-mcp/kubeconfig (inaccessible to agent shells) behind /run/nacfson-mcp/mcp.sock (0660). Disabled at boot by default and started ephemerally via scripts/mcp/mcp-session.sh start|stop|status (RuntimeMaxSec=2h auto-expiry + ExecStopPost kubeconfig wipe; debug-mcp-session skill). PreToolUse hooks block direct Kubernetes and cloud-console CLIs (kubectl, k3s, oc, flux, helm, k9s, kubectx/kubens, stern, crictl, cilium/hubble, argocd, velero, ssh/scp/sftp, gcloud/gsutil/bq/gke-gcloud-auth-plugin/cloud-sql-proxy, oci, aws/eksctl, az, doctl, linode-cli, ansible*, kcat/kafkacat, wg*, tailscale, sudo/su/doas/pkexec, mutating terraform/tofu) and inline ALLOW_CLUSTER_CLI=1 self-bypasses, permitting ALLOW_CLUSTER_CLI=1 only from a host operator environment. Currently uses governance/operator-readonly via scripts/mcp/refresh-kubeconfig.sh; dedicated governance/ai-readonly RBAC is tracked in GitHub issue #190. All operator scripts under scripts/ are organized by domain into ci/, hooks/, images/, lib/, mcp/, ops/, vault/, verify/, and comprehension/.'
+        where: 'services/debug-mcp/, .mcp.json, .agents/rules/cluster-debug-mcp.md, infra/workstation/nacfson-mcp.service, scripts/mcp/, scripts/hooks/check-cluster-cli-guard.py, .agents/skills/debug-mcp-session/SKILL.md',
+        details: 'Registered as nacfson-debug in .mcp.json with lazy-dial --connect stdio bridging so agents discover and invoke the 6 bounded read-only tools first (even while the daemon is stopped) without falling back to CLIs. Runs as dedicated UID _nacfson-mcp holding 0400 /etc/nacfson-mcp/kubeconfig (inaccessible to agent shells) behind /run/nacfson-mcp/mcp.sock (0660). Disabled at boot by default and started ephemerally via scripts/mcp/mcp-session.sh start|stop|status (RuntimeMaxSec=2h auto-expiry + ExecStopPost kubeconfig wipe; debug-mcp-session skill). PreToolUse hooks block direct Kubernetes and cloud-console CLIs (kubectl, k3s, oc, flux, helm, k9s, kubectx/kubens, stern, crictl, cilium/hubble, argocd, velero, ssh/scp/sftp, gcloud/gsutil/bq/gke-gcloud-auth-plugin/cloud-sql-proxy, oci, aws/eksctl, az, doctl, linode-cli, ansible*, kcat/kafkacat, wg*, tailscale, sudo/su/doas/pkexec, mutating terraform/tofu) and inline ALLOW_CLUSTER_CLI=1 self-bypasses, permitting ALLOW_CLUSTER_CLI=1 only from a host operator environment. Currently uses governance/operator-readonly via scripts/mcp/refresh-kubeconfig.sh; dedicated governance/ai-readonly RBAC is tracked in GitHub issue #190. All operator scripts under scripts/ are organized by domain into ci/, hooks/, images/, lib/, mcp/, ops/, vault/, verify/, and comprehension/.'
       }
     ];
 
@@ -2659,7 +2659,7 @@
         vbox.className = 'rounded-xl p-4 border bg-rose-950/40 border-rose-500/50';
         vtitle.className = 'text-xs font-mono font-bold uppercase text-rose-300';
         vtitle.textContent = '✗ platform-preflight.py: REJECTED (Memory Envelope Shrink)';
-        vdesc.textContent = `Candidate peak memory (${candMem} MiB) is below deployed peak memory envelope (${deployedPeakMem} MiB). CONSTITUTION.md Rule 3 / CONTRACT_ISOLATION_BUDGET.md §3.4 (Interim Memory Freeze) forbids shrinking deployed memory limits.`;
+        vdesc.textContent = `Candidate peak memory (${candMem} MiB) is below deployed peak memory envelope (${deployedPeakMem} MiB). docs/governance/CONSTITUTION.md Rule 3 / CONTRACT_ISOLATION_BUDGET.md §3.4 (Interim Memory Freeze) forbids shrinking deployed memory limits.`;
       } else if (candCpu > sliceCpu || candMem > sliceMem) {
         vbox.className = 'rounded-xl p-4 border bg-rose-950/40 border-rose-500/50';
         vtitle.className = 'text-xs font-mono font-bold uppercase text-rose-300';
@@ -3082,7 +3082,7 @@
       'hook-blocked': {
         title: 'Scenario 5: Your AI Agent or git commit Is Blocked by arch-doc-sync',
         symptom: '[ARCH-DOC-SYNC BLOCKED] Architecture-affecting files were modified without updating docs/platform-architecture.html.',
-        why: 'AGENTS.md + universal multi-agent hooks (.agents, .claude, .codex, .omp, .opencode, .grok, .githooks/pre-commit) require docs/platform-architecture.html to stay 100% synchronized with code/manifest changes.',
+        why: 'AGENTS.md + multi-agent hooks (.agents, .omp, .githooks/pre-commit) require docs/platform-architecture.html to stay 100% synchronized with code/manifest changes.',
         fix: `# 1. Update docs/platform-architecture.html to reflect your change\n# 2. Run the sync verifier:\npython3 scripts/hooks/check-arch-doc-sync.py\n# 3. Stage docs/platform-architecture.html alongside your code changes`
       }
     };

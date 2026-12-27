@@ -3,7 +3,7 @@
 /deploy/platform/ @nacfson
 /clusters/ @nacfson
 /.github/workflows/ @nacfson
-/CONSTITUTION.md @nacfson
+/docs/governance/CONSTITUTION.md @nacfson
 /contracts/ @nacfson
-/REVIEW.md @nacfson
+/docs/governance/REVIEW.md @nacfson
 /config/review-policy.json @nacfson

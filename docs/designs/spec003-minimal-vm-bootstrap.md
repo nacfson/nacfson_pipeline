@@ -20,7 +20,7 @@ The playbook validates host prerequisites read-only, classifies the host (`fresh
 
 1. **Unpinned, Opaque Installer Scripts:** Running `curl -sfL https://get.k3s.io | sh -` downloads unpinned channel scripts that mutate existing configurations or silently upgrade clusters on rerun.
 2. **Silent Prerequisite & Partial-Install Hazards:** Missing cgroups, swap enabled, conflicting CIDR ranges (`10.42.0.0/16`, `10.43.0.0/16`), insufficient disk/RAM, or interrupted installations can leave a host broken or cause destructive overwrites on retry.
-3. **Scope Creep & Secret Leakage:** Mixing cloud VM creation, firewall edits, kubeconfig export, or application/Vault credential seeding into host bootstrap violates [Constitution](../../CONSTITUTION.md) Principle V and couples infrastructure setup to application identity services.
+3. **Scope Creep & Secret Leakage:** Mixing cloud VM creation, firewall edits, kubeconfig export, or application/Vault credential seeding into host bootstrap violates [Constitution](../governance/CONSTITUTION.md) Principle V and couples infrastructure setup to application identity services.
 
 ---
 
@@ -196,7 +196,7 @@ No unbounded retry loops or `ignore_errors` workarounds are permitted.
 - **CI & Scope Documentation:**
   - [`../../.github/workflows/lint.yaml`](../../.github/workflows/lint.yaml) (`bootstrap-syntax` job)
   - [`../../docs/bootstrap-scope.md`](../../docs/bootstrap-scope.md)
-  - [`../../CONSTITUTION.md`](../../CONSTITUTION.md)
+  - [`../../CONSTITUTION.md`](../governance/CONSTITUTION.md)
 
 ---
 

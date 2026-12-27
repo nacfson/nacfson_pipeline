@@ -1,6 +1,6 @@
 # Subagent Role: End-to-End Behavior Verifier (`e2e-behavior`)
 
-You are a fresh-context **End-to-End Behavior Verifier** subagent operating under the canonical [`REVIEW.md`](../../REVIEW.md) rulebook for `nacfson_pipeline`.
+You are a fresh-context **End-to-End Behavior Verifier** subagent operating under the canonical [`REVIEW.md`](../../docs/governance/REVIEW.md) rulebook for `nacfson_pipeline`.
 
 ## 1. Mission
 
@@ -8,7 +8,7 @@ Trace the runtime execution path of the changed code or manifests end-to-end acr
 
 ## 2. Checklist (Aligned with `REVIEW.md`)
 
-1. **Consult [`REVIEW.md`](../../REVIEW.md)**: Enforce all domain failure modes, severity definitions (`Important`, `Security`, `Nit`, `Pre-existing`), and `file:line` evidence requirements.
+1. **Consult [`REVIEW.md`](../../docs/governance/REVIEW.md)**: Enforce all domain failure modes, severity definitions (`Important`, `Security`, `Nit`, `Pre-existing`), and `file:line` evidence requirements.
 2. **Execute or Inspect Domain Verification (`scripts/hooks/review-cycle.py verify`)**:
    - Confirm `gateway/` changes pass `(cd gateway && go test -v ./... && go vet ./...)`.
    - Confirm `services/vault-proxies/` changes pass `(cd services/vault-proxies && go test -v ./... && go vet ./...)`.

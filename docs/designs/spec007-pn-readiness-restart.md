@@ -274,7 +274,7 @@ Seven lifecycle/config entities model Spec 007 without persistent state: `Fronte
 - **Canonical Contract & Governance Docs:**
   - [`contracts/CONTRACT_PROBES_READINESS.md`](../../contracts/CONTRACT_PROBES_READINESS.md)
   - [`contracts/CONTRACT_DATABASE.md`](../../contracts/CONTRACT_DATABASE.md)
-  - [`CONSTITUTION.md`](../../CONSTITUTION.md) (Principle VII / Amendment `2.1.0`)
+  - [`CONSTITUTION.md`](../governance/CONSTITUTION.md) (Principle VII / Amendment `2.1.0`)
 - **Workload Manifests & Cluster Overlays:**
   - [`deploy/projects/pn/workloads/frontend-deployment.yaml`](../../deploy/projects/pn/workloads/frontend-deployment.yaml)
   - [`deploy/projects/pn/workloads/backend-deployment.yaml`](../../deploy/projects/pn/workloads/backend-deployment.yaml)

@@ -1,7 +1,7 @@
 # CONTRACT_ISOLATION_BUDGET: Workload Isolation, Restricted PSS & $1/n$ Resource Budgeting
 
 **Status**: Enforced (`platform-preflight.py`, `render-invariants.py`, `manual-change-policy.yaml`)  
-**Governing Principles**: [Constitution Principles I, II, IV & Amendment 2.3.0](../CONSTITUTION.md)  
+**Governing Principles**: [Constitution Principles I, II, IV & Amendment 2.3.0](../docs/governance/CONSTITUTION.md)  
 **Related Specs**: [`spec001-project-platform.md`](../docs/designs/spec001-project-platform.md), [`spec004-flux-gitops-reconciliation.md`](../docs/designs/spec004-flux-gitops-reconciliation.md), [`spec012-gke-platform-migration.md`](../docs/designs/spec012-gke-platform-migration.md), & [`spec017-gke-single-node-consolidation.md`](../docs/designs/spec017-gke-single-node-consolidation.md)
 
 ---

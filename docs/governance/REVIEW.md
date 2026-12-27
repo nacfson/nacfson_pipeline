@@ -59,7 +59,7 @@ Automated review hunters MUST skip vendored upstream manifests unless a security
 
 ## 5. Pre-Commit Gate
 
-A `git commit` is blocked until the staged diff has a receipt with `"pipeline": "code-review"`. The code-review skill sets that field after its review stages. The agent hooks (`scripts/hooks/universal-agent-hook.py`, `.omp/extensions/arch-doc-sync.ts`, `.opencode/plugins/arch-doc-sync.js`) deny the commit and tell the agent to run [`.agents/skills/code-review/SKILL.md`](.agents/skills/code-review/SKILL.md) instead of calling `record-receipt` alone. The field is that skill's completion marker. The hook cannot prove subagents ran if the same agent writes the receipt. `.githooks/pre-commit` checks `review-cycle.py check-gate --scope staged --require-pipeline code-review`.
+A `git commit` is blocked until the staged diff has a receipt with `"pipeline": "code-review"`. The code-review skill sets that field after its review stages. The agent hooks (`scripts/hooks/universal-agent-hook.py`, `.omp/extensions/arch-doc-sync.ts`) deny the commit and tell the agent to run [`.agents/skills/code-review/SKILL.md`](../../.agents/skills/code-review/SKILL.md) instead of calling `record-receipt` alone. The field is that skill's completion marker. The hook cannot prove subagents ran if the same agent writes the receipt. `.githooks/pre-commit` checks `review-cycle.py check-gate --scope staged --require-pipeline code-review`.
 
 The review is optional per commit, and the user decides. Before each `git commit`, an agent classifies the staged diff (`review-cycle.py classify-risk --scope staged`) and asks the user to choose **`Skip`**, **`Quick`**, **`Standard`**, or **`Deep`** for the code-review skill, stating an explicit recommended level with a brief reason (`Low` → `Quick` or `Skip` for trivial docs/chore diffs; `Medium` → `Standard`; `High` → `Deep`, or `Standard` for small, tightly scoped diffs). The user may always pick any level. To skip, the agent commits with `SKIP_REVIEW_GATE=1` and adds `Review: skipped at the user's request.` to the commit message. An agent never skips on its own, and one answer covers one commit only.
 
@@ -67,7 +67,7 @@ The review is optional per commit, and the user decides. Before each `git commit
 
 ## 6. Separated Review Levels & Effort Routing
 
-To minimize token overhead while preserving primary model quality, [`.agents/skills/code-review/SKILL.md`](.agents/skills/code-review/SKILL.md) matches `DEPTH_BY_TIER` (`Quick`, `Standard`, `Deep`), coordinates **reasoning effort** per role (`thought_level` in Antigravity, `effort` in Claude Code), and **skips Stage 2 (`finding-verifier`) automatically when Stage 1 produces `0` candidate findings**:
+To minimize token overhead while preserving primary model quality, [`.agents/skills/code-review/SKILL.md`](../../.agents/skills/code-review/SKILL.md) matches `DEPTH_BY_TIER` (`Quick`, `Standard`, `Deep`), coordinates **reasoning effort** per role (`thought_level` in Antigravity, `effort` in Claude Code), and **skips Stage 2 (`finding-verifier`) automatically when Stage 1 produces `0` candidate findings**:
 
 - **`Skip`** (`SKIP_REVIEW_GATE=1`): `0` subagents (deterministic tests/preflight only).
 - **`Quick`** (`Low` default): `1` hunter (`bug-reviewer` at `low`); Stage 2 (`finding-verifier` at `medium`) only if `>= 1` finding.

@@ -20,11 +20,11 @@ ARCH_WATCH_PREFIXES = (
     "services/",
     "contracts/",
     "docs/designs/",
-    "CONSTITUTION.md",
+    "docs/governance/CONSTITUTION.md",
     "scripts/ci/platform-preflight.py",
     "scripts/ci/render-invariants.py",
-    "ARCHITECTURE.md",
-    "DEPENDENCIES.md",
+    "docs/reference/ARCHITECTURE.md",
+    "docs/reference/DEPENDENCIES.md",
 )
 
 REQUIRED_TABS = (
@@ -50,12 +50,54 @@ REQUIRED_FLOW_KEYS = (
 
 
 def get_constitution_version() -> str | None:
-    const_path = REPO_ROOT / "CONSTITUTION.md"
+    const_path = REPO_ROOT / "docs/governance/CONSTITUTION.md"
     if not const_path.exists():
         return None
     text = const_path.read_text(encoding="utf-8")
     m = re.search(r"\*\*Version\*\*:\s*([0-9]+\.[0-9]+\.[0-9]+)", text)
     return m.group(1) if m else None
+
+
+def get_all_spec_files() -> list[tuple[str, str]]:
+    designs_dir = REPO_ROOT / "docs/designs"
+    if not designs_dir.exists():
+        return []
+    specs: list[tuple[str, str]] = []
+    for entry in sorted(designs_dir.iterdir()):
+        if entry.is_file() and entry.suffix == ".md":
+            m = re.match(r"^spec(\d{3})-", entry.name)
+            if m:
+                specs.append((m.group(1), entry.name))
+    return specs
+
+
+def check_spec_registry_invariants() -> list[str]:
+    errors: list[str] = []
+    all_specs = get_all_spec_files()
+    by_num: dict[str, list[str]] = {}
+    for num, name in all_specs:
+        by_num.setdefault(num, []).append(name)
+
+    for num, names in sorted(by_num.items()):
+        if len(names) > 1:
+            joined = ", ".join(names)
+            errors.append(
+                f"Duplicate spec number 'spec{num}' in docs/designs/: {joined}."
+            )
+
+    sitemap_path = REPO_ROOT / "docs/designs/SITEMAP.md"
+    if all_specs:
+        if not sitemap_path.exists():
+            errors.append("Missing docs/designs/SITEMAP.md spec registry.")
+        else:
+            sitemap_text = sitemap_path.read_text(encoding="utf-8")
+            for _num, name in all_specs:
+                if name not in sitemap_text:
+                    errors.append(
+                        f"docs/designs/{name} is not registered in docs/designs/SITEMAP.md."
+                    )
+
+    return errors
 
 
 def get_spec_numbers() -> list[str]:
@@ -111,8 +153,10 @@ def check_static_invariants() -> list[str]:
     if version and f"v{version}" not in html:
         errors.append(
             f"{HTML_REL_PATH} is missing current Constitution version 'v{version}' "
-            f"(from CONSTITUTION.md)."
+            f"(from docs/governance/CONSTITUTION.md)."
         )
+
+    errors.extend(check_spec_registry_invariants())
 
     for spec_num in get_spec_numbers():
         if f"Spec {spec_num}" not in html and f"Specs 001–{spec_num}" not in html:

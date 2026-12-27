@@ -77,7 +77,7 @@ def is_git_commit_command(cmd: str) -> bool:
 
 
 def print_allow(agent: str) -> None:
-    print(json.dumps({} if agent == "claude" else {"decision": "allow"}))
+    print(json.dumps({"decision": "allow"}))
 
 
 def emit_block(agent: str, event: str, reason: str) -> int:
@@ -87,10 +87,6 @@ def emit_block(agent: str, event: str, reason: str) -> int:
         else:
             print(json.dumps({"decision": "continue", "reason": reason}))
         return 0
-
-    if agent in ("claude", "codex", "grok", "cursor"):
-        print(json.dumps({"decision": "block", "reason": reason}))
-        return 2 if event == "PreToolUse" else 0
 
     print(json.dumps({"ok": False, "decision": "block", "reason": reason}))
     print(reason, file=sys.stderr)
@@ -119,19 +115,6 @@ def run_session_start(agent: str) -> int:
                 }
             )
         )
-    elif agent in ("claude", "codex", "grok"):
-        print(
-            json.dumps(
-                {
-                    "hookSpecificOutput": {
-                        "hookEventName": "SessionStart",
-                        "additionalContext": message,
-                    }
-                }
-            )
-        )
-    elif agent == "cursor":
-        print(json.dumps({"additional_context": message}))
     else:
         print(message)
     return 0
@@ -141,7 +124,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Universal multi-agent hook adapter.")
     parser.add_argument(
         "--agent",
-        choices=["auto", "antigravity", "claude", "codex", "grok", "cursor", "generic"],
+        choices=["auto", "antigravity", "generic"],
         default="auto",
     )
     parser.add_argument(
@@ -179,8 +162,6 @@ def main() -> int:
             or "stopHookActive" in payload
         ):
             agent = "antigravity"
-        elif "hook_event_name" in payload or "tool_input" in payload or "stop_hook_active" in payload:
-            agent = "claude"
         else:
             agent = "generic"
 

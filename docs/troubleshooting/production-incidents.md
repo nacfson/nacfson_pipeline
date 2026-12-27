@@ -33,10 +33,10 @@ ssh oracleCloud "sudo k3s kubectl describe node | grep -A 35 'Non-terminated Pod
 
 ### Permanent Fix
 - Right-size tenant project Guaranteed QoS CPU requests (`requests.cpu == limits.cpu`) to fit within the 2-OCPU (`2000m`) physical envelope:
-  - [`deploy/projects/pn/workloads/backend-deployment.yaml`](deploy/projects/pn/workloads/backend-deployment.yaml): `cpu: "150m"` (memory remains `512Mi`)
-  - [`deploy/projects/pn/workloads/frontend-deployment.yaml`](deploy/projects/pn/workloads/frontend-deployment.yaml): `cpu: "50m"` (memory remains `128Mi`)
-  - [`deploy/projects/health/workloads/backend-deployment.yaml`](deploy/projects/health/workloads/backend-deployment.yaml): `cpu: "150m"`, `maxSurge: 0`, `maxUnavailable: 1`
-  - [`deploy/projects/health/workloads/frontend-deployment.yaml`](deploy/projects/health/workloads/frontend-deployment.yaml): `cpu: "50m"`, `maxSurge: 0`, `maxUnavailable: 1`
+  - [`deploy/projects/pn/workloads/backend-deployment.yaml`](../../deploy/projects/pn/workloads/backend-deployment.yaml): `cpu: "150m"` (memory remains `512Mi`)
+  - [`deploy/projects/pn/workloads/frontend-deployment.yaml`](../../deploy/projects/pn/workloads/frontend-deployment.yaml): `cpu: "50m"` (memory remains `128Mi`)
+  - [`deploy/projects/health/workloads/backend-deployment.yaml`](../../deploy/projects/health/workloads/backend-deployment.yaml): `cpu: "150m"`, `maxSurge: 0`, `maxUnavailable: 1`
+  - [`deploy/projects/health/workloads/frontend-deployment.yaml`](../../deploy/projects/health/workloads/frontend-deployment.yaml): `cpu: "50m"`, `maxSurge: 0`, `maxUnavailable: 1`
 - This reduces aggregate cluster CPU requests from `2135m` to **`1835m / 2000m`**, leaving `165m` free CPU headroom for Jobs (`postgres-init-job`, `postgres-daily-backup`, `openbao-daily-snapshot`).
 
 ---
@@ -80,11 +80,11 @@ fuser -k 16443/tcp 12000/tcp 9428/tcp 18081/tcp 2>/dev/null || true
   ```
 
 ### Root Cause
-- When a new project slug is added to `PROJECT_SLUGS` (e.g., `pn,health` in [`deploy/platform/database/postgres-init-job.yaml`](deploy/platform/database/postgres-init-job.yaml)), `postgres-init-job` queries OpenBao for `kv/data/database/<slug>-user`.
+- When a new project slug is added to `PROJECT_SLUGS` (e.g., `pn,health` in [`deploy/platform/database/postgres-init-job.yaml`](../../deploy/platform/database/postgres-init-job.yaml)), `postgres-init-job` queries OpenBao for `kv/data/database/<slug>-user`.
 - If that secret has not been seeded into OpenBao yet (or if `postgres-0`'s `postgres` password is out of sync with `kv/database/postgres-admin`), `postgres-init-job` fails after `backoffLimit: 5` and remains in `Failed` state until re-seeded and recreated.
 
 ### Permanent Fix
-Run [`scripts/vault/vault-seed-inventory.sh`](scripts/vault/vault-seed-inventory.sh), then recreate the job:
+Run [`scripts/vault/vault-seed-inventory.sh`](../../scripts/vault/vault-seed-inventory.sh), then recreate the job:
 ```bash
 ./scripts/vault/vault-seed-inventory.sh
 ssh oracleCloud "sudo k3s kubectl --as=system:admin --as-group=platform:break-glass delete job -n identity postgres-init-job --ignore-not-found"
@@ -104,13 +104,13 @@ kubectl kustomize deploy/platform/database | ssh oracleCloud "sudo k3s kubectl -
 
 ### Permanent Fix (GKE Cloud KMS Auto-Unseal)
 - On GKE, OpenBao uses GCP Cloud KMS auto-unseal (Constitution Amendment `2.3.0`), so Shamir unseal keys are retired and the legacy Shamir `vault-reset-unseal-key.sh` script has been removed.
-- If OpenBao storage must be rebuilt from scratch, re-initialize with KMS auto-unseal, apply [`infra/vault/`](infra/vault/) Terraform for K8s auth/policies/roles, re-seed internal secrets via [`scripts/vault/vault-seed-inventory.sh`](scripts/vault/vault-seed-inventory.sh) `--force`, sync the `postgres` role password over `postgres-0`'s local Unix socket, re-run `postgres-init-job`, and sync OIDC client secrets into Keycloak (`identity/postgres-0`) before restarting `deployment/keycloak` and `deployment/gateway`.
+- If OpenBao storage must be rebuilt from scratch, re-initialize with KMS auto-unseal, apply [`infra/vault/`](../../infra/vault/) Terraform for K8s auth/policies/roles, re-seed internal secrets via [`scripts/vault/vault-seed-inventory.sh`](../../scripts/vault/vault-seed-inventory.sh) `--force`, sync the `postgres` role password over `postgres-0`'s local Unix socket, re-run `postgres-init-job`, and sync OIDC client secrets into Keycloak (`identity/postgres-0`) before restarting `deployment/keycloak` and `deployment/gateway`.
 
 ---
 
 ## 5. `{"error":"unsigned_in","message":"Sign-in service unreachable"}` After OpenBao Reset or Secret Rotation
 
-The gateway returns this message for any failed code exchange, not only secret drift. To test every cause, run [`scripts/ops/debug-signin.py`](scripts/ops/debug-signin.py) ([`docs/debug-signin.md`](docs/debug-signin.md)).
+The gateway returns this message for any failed code exchange, not only secret drift. To test every cause, run [`scripts/ops/debug-signin.py`](../../scripts/ops/debug-signin.py) ([`docs/debug-signin.md`](../runbooks/debug-signin.md)).
 
 ### Symptoms
 - During Google OIDC sign-in on `https://pn.nacfson.cloud`, redirecting back to `https://auth.nacfson.cloud/oauth/callback?code=...&state=...` returns HTTP `503 Service Unavailable`:
@@ -128,11 +128,11 @@ The gateway returns this message for any failed code exchange, not only secret d
 - When OpenBao secrets (`kv/gateway/client-secret`, `kv/gateway/session-revocation-secret`, `kv/projects/pn/client-secret`, `kv/projects/health/client-secret`) are regenerated by `vault-seed-inventory.sh --force`:
   1. `identity/gateway` restarts and loads the **new** `kv/gateway/client-secret` from OpenBao.
   2. `identity/keycloak` restarts, fetches the new secret into `/opt/keycloak/conf/secrets/gateway_client_secret`, **but skips realm import**, leaving the **old** `secret` in PostgreSQL's `keycloak.client` table (and Infinispan's realm cache).
-  3. When `gateway` calls Keycloak's `/protocol/openid-connect/token` endpoint (`ExchangeCode` in [`gateway/internal/auth/handler.go`](gateway/internal/auth/handler.go)), Keycloak rejects `gateway-client` with `invalid_client_credentials`, and `gateway` fails closed with `{"error":"unsigned_in","message":"Sign-in service unreachable"}`.
+  3. When `gateway` calls Keycloak's `/protocol/openid-connect/token` endpoint (`ExchangeCode` in [`gateway/internal/auth/handler.go`](../../gateway/internal/auth/handler.go)), Keycloak rejects `gateway-client` with `invalid_client_credentials`, and `gateway` fails closed with `{"error":"unsigned_in","message":"Sign-in service unreachable"}`.
 
 ### Permanent Fix
 - After running `vault-seed-inventory.sh --force`, sync the rotated OpenBao client secrets (`gateway-client`, `session-revocation-client`, `project-pn`, `project-health`) into PostgreSQL's `keycloak.client` table (`identity/postgres-0`) and restart `deployment/keycloak` so Infinispan reloads the updated secrets.
-- [`scripts/vault/vault-set-google-oauth.sh`](scripts/vault/vault-set-google-oauth.sh) also syncs updated Google OAuth `clientId` and `clientSecret` into `keycloak.identity_provider_config` and restarts `deployment/keycloak`.
+- [`scripts/vault/vault-set-google-oauth.sh`](../../scripts/vault/vault-set-google-oauth.sh) also syncs updated Google OAuth `clientId` and `clientSecret` into `keycloak.identity_provider_config` and restarts `deployment/keycloak`.
 
 ---
 
@@ -146,8 +146,8 @@ The gateway returns this message for any failed code exchange, not only secret d
 2. **Remote quote stripping**: Passing `/bin/sh -c '...'` through `KUBE_EXEC="ssh oracleCloud ..."` caused `ssh` to strip outer quotes on the remote shell.
 
 ### Permanent Fix
-- [`scripts/ops/ai-gateway-ctl.sh`](scripts/ops/ai-gateway-ctl.sh) now passes `-n </dev/null` to background `ssh` / `kubectl port-forward` processes so `stdin` is preserved exclusively for `curl --data-binary @-`.
-- [`scripts/ops/ai-gateway-ctl.sh`](scripts/ops/ai-gateway-ctl.sh) streams inputs directly via `exec -i` (`stdin`) without nested `/bin/sh -c` strings.
+- [`scripts/ops/ai-gateway-ctl.sh`](../../scripts/ops/ai-gateway-ctl.sh) now passes `-n </dev/null` to background `ssh` / `kubectl port-forward` processes so `stdin` is preserved exclusively for `curl --data-binary @-`.
+- [`scripts/ops/ai-gateway-ctl.sh`](../../scripts/ops/ai-gateway-ctl.sh) streams inputs directly via `exec -i` (`stdin`) without nested `/bin/sh -c` strings.
 
 ---
 
@@ -164,12 +164,12 @@ The gateway returns this message for any failed code exchange, not only secret d
 
 ### Root Cause
 - `Token is not active` means the refresh token sealed in the session handle had passed its expiry. Keycloak and the client secret are working.
-- The gateway refreshes only when a protected project API call arrives after the 5-minute access token has expired or has less than 30 seconds left. With no such call for one SSO idle period, the Keycloak session expires. Frontend-only activity does not count. See [`contracts/CONTRACT_AUTH_DOOR.md`](contracts/CONTRACT_AUTH_DOOR.md) §5.
+- The gateway refreshes only when a protected project API call arrives after the 5-minute access token has expired or has less than 30 seconds left. With no such call for one SSO idle period, the Keycloak session expires. Frontend-only activity does not count. See [`contracts/CONTRACT_AUTH_DOOR.md`](../../contracts/CONTRACT_AUTH_DOOR.md) §5.
 - Until issue #93, the realm import set no lifespans and the live realm ran on the Keycloak 24 default idle of 30 minutes.
 
 ### Diagnosis
 - Different reasons point elsewhere: `Stale token` (refresh-token rotation), `Session not active` (Keycloak restarted or the session was deleted), `invalid_client_credentials` (client secret drift between OpenBao and the Keycloak database).
-- Read the live values with step 1 of [`docs/operations-runbook.md`](docs/operations-runbook.md) §7 (**Applying realm session lifetimes**).
+- Read the live values with step 1 of [`docs/operations-runbook.md`](../runbooks/operations-runbook.md) §7 (**Applying realm session lifetimes**).
 
 ### Permanent Fix
 - The idle timeout is 30 minutes by design: the realm import declares `ssoSessionIdleTimeout=1800`, the same value the live realm runs. A sign-out after 30 minutes with no protected API call is expected. To change it, edit the realm import and contract, then apply it to the live realm with the runbook procedure, because startup import skips an existing realm (automatic sync: issue #119). Details: [`docs/issues/FIX_GithubIssue93.md`](docs/issues/FIX_GithubIssue93.md).
@@ -201,7 +201,7 @@ ssh oracleCloud "sudo k3s kubectl describe node | grep -A8 'Allocated resources'
 ```
 
 ### Permanent Fix
-- [`deploy/projects/blog/workloads/deployment.yaml`](deploy/projects/blog/workloads/deployment.yaml) now uses `maxSurge: 0, maxUnavailable: 1`: stop the old pod, then start the new one on the CPU it freed. Each rollout has a few seconds of downtime because `blog-web` runs a single replica.
+- [`deploy/projects/blog/workloads/deployment.yaml`](../../deploy/projects/blog/workloads/deployment.yaml) now uses `maxSurge: 0, maxUnavailable: 1`: stop the old pod, then start the new one on the CPU it freed. Each rollout has a few seconds of downtime because `blog-web` runs a single replica.
 - Every single-replica tenant on `vps-k3s` must use `maxSurge: 0` unless the node keeps spare CPU for the surge pod.
 - Follow-up: correct `capacity.yaml` to the node's real allocatable CPU and memory so preflight rejects surge that does not fit.
 
@@ -284,7 +284,7 @@ Until the repo and the node agree, rotating the GHCR pull token on `vps-k3s` mea
 
 ## 10. OAuth Callback Fails With `gateway rejected session handle with status 401` or `gateway returned invalid identity claims`
 
-**Related**: [`README.md`](README.md) (Main-Domain Naming Rule), [`docs/architecture-auth-routing.md`](docs/architecture-auth-routing.md), [`docs/project-auth-verification.md`](docs/project-auth-verification.md)
+**Related**: [`README.md`](../../README.md) (Main-Domain Naming Rule), [`docs/architecture-auth-routing.md`](../explanation/architecture-auth-routing.md), [`docs/project-auth-verification.md`](../runbooks/project-auth-verification.md)
 
 ### Symptoms
 
@@ -294,7 +294,7 @@ During the OAuth login callback (`GET /api/auth/callback?ticket=...`) on `Projec
    ```text
    [AUTH_FAILURE] gateway session confirmation on callback failed from 10.42.0.1: gateway rejected session handle with status 401
    ```
-   - **Who rejected it**: The internal **Platform Gateway** (`GET http://gateway.identity.svc:8080/auth` in [`gateway/internal/auth/handler.go`](gateway/internal/auth/handler.go)) returned `HTTP 401 Unauthorized`.
+   - **Who rejected it**: The internal **Platform Gateway** (`GET http://gateway.identity.svc:8080/auth` in [`gateway/internal/auth/handler.go`](../../gateway/internal/auth/handler.go)) returned `HTTP 401 Unauthorized`.
 
 2. **`gateway returned invalid identity claims`**
    ```text
@@ -326,13 +326,13 @@ In [Google's official OpenID Connect / OAuth 2.0 Web Server documentation](https
 * **Platform Execution**:
   1. **1.1 (`pn-frontend` $\rightarrow$ `pn-backend`)**: The user clicks Sign In on `https://pn.nacfson.cloud`, calling `GET https://pn.nacfson.cloud/api/auth/login`.
   2. **1.2 (`pn-backend` $\rightarrow$ `Platform Gateway`)**: `pn-backend` redirects the browser to `GET https://auth.nacfson.cloud/oauth/start?return=https://pn.nacfson.cloud/api/auth/callback`.
-  3. **1.3 (`Platform Gateway`)**: In [`gateway/internal/auth/handler.go`](gateway/internal/auth/handler.go), the Gateway generates a PKCE `verifier` and `challenge`, seals `StatePayload` (`target_url`, `nonce`, `ts`, `vd`) using AES-256-GCM into `state`, and sets the host-only `OIDC_AUTH_STATE` binding cookie.
+  3. **1.3 (`Platform Gateway`)**: In [`gateway/internal/auth/handler.go`](../../gateway/internal/auth/handler.go), the Gateway generates a PKCE `verifier` and `challenge`, seals `StatePayload` (`target_url`, `nonce`, `ts`, `vd`) using AES-256-GCM into `state`, and sets the host-only `OIDC_AUTH_STATE` binding cookie.
 
 #### 2. Send an Authentication Request to Google
 * **Google Documentation Rule**: Redirect the user's browser to `https://accounts.google.com/o/oauth2/v2/auth` with `client_id`, `response_type=code`, `scope=openid email profile`, `redirect_uri`, and `state`.
 * **Platform Execution**:
   1. **2.1 (`Platform Gateway` $\rightarrow$ `Keycloak`)**: The Gateway redirects the browser to `https://auth.nacfson.cloud/realms/platform/protocol/openid-connect/auth` with `client_id=gateway-client`, `redirect_uri=https://auth.nacfson.cloud/oauth/callback`, `state=<gateway_state>`, `code_challenge=<challenge>`, and `kc_idp_hint=google`.
-  2. **2.2 (`Keycloak` $\rightarrow$ `Google`)**: Because `kc_idp_hint=google` is set, Keycloak ([`deploy/platform/identity/keycloak-realm-config.yaml`](deploy/platform/identity/keycloak-realm-config.yaml)) skips its own login screen, generates its broker `state`, and redirects the browser to `https://accounts.google.com/o/oauth2/v2/auth` with `redirect_uri=https://auth.nacfson.cloud/realms/platform/broker/google/endpoint`.
+  2. **2.2 (`Keycloak` $\rightarrow$ `Google`)**: Because `kc_idp_hint=google` is set, Keycloak ([`deploy/platform/identity/keycloak-realm-config.yaml`](../../deploy/platform/identity/keycloak-realm-config.yaml)) skips its own login screen, generates its broker `state`, and redirects the browser to `https://accounts.google.com/o/oauth2/v2/auth` with `redirect_uri=https://auth.nacfson.cloud/realms/platform/broker/google/endpoint`.
 
 #### 3. Google Prompts User for Consent / Sign-In
 * **Google Documentation Rule**: Google authenticates the user and prompts for account selection / consent.
@@ -343,14 +343,14 @@ In [Google's official OpenID Connect / OAuth 2.0 Web Server documentation](https
 * **Google Documentation Rule**: Google redirects the browser back to the registered `redirect_uri` with `?code=...&state=...`, and the receiving server confirms `state`.
 * **Platform Execution**:
   1. **4.1 (`Google` $\rightarrow$ `Keycloak`)**: Google redirects the browser to `https://auth.nacfson.cloud/realms/platform/broker/google/endpoint?code=<google_code>&state=<kc_state>`.
-  2. **4.2 (`Traefik` $\rightarrow$ `Keycloak`)**: Traefik ([`deploy/platform/ingress/ingress-allowlist.yaml`](deploy/platform/ingress/ingress-allowlist.yaml)) routes `/realms/platform/broker/` to `keycloak-service.identity.svc:8080`, where Keycloak validates `<kc_state>`.
+  2. **4.2 (`Traefik` $\rightarrow$ `Keycloak`)**: Traefik ([`deploy/platform/ingress/ingress-allowlist.yaml`](../../deploy/platform/ingress/ingress-allowlist.yaml)) routes `/realms/platform/broker/` to `keycloak-service.identity.svc:8080`, where Keycloak validates `<kc_state>`.
 
 #### 5. Exchange Code for Access Token and ID Token
 * **Google Documentation Rule**: The confidential server sends a `POST` request to `https://oauth2.googleapis.com/token` to exchange `code` for tokens.
 * **Platform Execution**:
   1. **5.1 (`Keycloak` $\leftrightarrow$ `Google`)**: Keycloak sends `<google_code>` and `${GOOGLE_CLIENT_SECRET}` to `https://oauth2.googleapis.com/token` and receives Google's `id_token` and `access_token`.
   2. **5.2 (`Keycloak` $\rightarrow$ `Platform Gateway`)**: On first Google SSO, Keycloak runs `google jit first broker login` and creates the local user (AUTH-01) before minting `<keycloak_code>`. Subsequent logins reuse `FederatedIdentity(google, sub)`. Keycloak then stores the root user session in PostgreSQL and redirects the browser to `https://auth.nacfson.cloud/oauth/callback?code=<keycloak_code>&state=<gateway_state>`.
-  3. **5.3 (`Platform Gateway` $\leftrightarrow$ `Keycloak`)**: The Gateway verifies `<gateway_state>` and the PKCE `verifier`, then calls `POST http://keycloak-service.identity.svc:8080/realms/platform/protocol/openid-connect/token` ([`gateway/internal/keycloak/oidc.go`](gateway/internal/keycloak/oidc.go)) to exchange `<keycloak_code>` for a Keycloak JWT (`access_token`) and `refresh_token`.
+  3. **5.3 (`Platform Gateway` $\leftrightarrow$ `Keycloak`)**: The Gateway verifies `<gateway_state>` and the PKCE `verifier`, then calls `POST http://keycloak-service.identity.svc:8080/realms/platform/protocol/openid-connect/token` ([`gateway/internal/keycloak/oidc.go`](../../gateway/internal/keycloak/oidc.go)) to exchange `<keycloak_code>` for a Keycloak JWT (`access_token`) and `refresh_token`.
 
 #### 6. Obtain User Information from the Token & Authenticate the User
 * **Google Documentation Rule**: Extract the verified user identity claims (`iss`, `sub`, `email`), provision/load the user in the app database, and establish the app session.
@@ -369,7 +369,7 @@ In [Google's official OpenID Connect / OAuth 2.0 Web Server documentation](https
 
 | Failure Mode | Code Location | Exact Condition Triggering the Error |
 | :--- | :--- | :--- |
-| **`gateway rejected session handle with status 401`** | [`gateway/internal/auth/handler.go`](gateway/internal/auth/handler.go) (`HandleForwardAuth`) | 1. **Host/Audience mismatch (`handler.go:150-154`)**: `deriveProjectAudience(targetHost)` does not match `session.Audience` (`"project-pn"`) because `X-Forwarded-Host` was missing or set to an internal service name.<br/>2. **Keycloak Introspection (`handler.go:165-209`)**: `/token/introspect` returned `{"active": false}` and token refresh failed (fixed by setting `KC_HOSTNAME_URL` and `KC_HOSTNAME_STRICT_BACKCHANNEL=false` on Keycloak).<br/>3. **Issuer mismatch (`handler.go:145-148`)**: `session.Issuer` did not match `KEYCLOAK_PUBLIC_URL` or `KEYCLOAK_ISSUER_URL`. |
+| **`gateway rejected session handle with status 401`** | [`gateway/internal/auth/handler.go`](../../gateway/internal/auth/handler.go) (`HandleForwardAuth`) | 1. **Host/Audience mismatch (`handler.go:150-154`)**: `deriveProjectAudience(targetHost)` does not match `session.Audience` (`"project-pn"`) because `X-Forwarded-Host` was missing or set to an internal service name.<br/>2. **Keycloak Introspection (`handler.go:165-209`)**: `/token/introspect` returned `{"active": false}` and token refresh failed (fixed by setting `KC_HOSTNAME_URL` and `KC_HOSTNAME_STRICT_BACKCHANNEL=false` on Keycloak).<br/>3. **Issuer mismatch (`handler.go:145-148`)**: `session.Issuer` did not match `KEYCLOAK_PUBLIC_URL` or `KEYCLOAK_ISSUER_URL`. |
 | **`gateway returned invalid identity claims`** | `Project_PN` `gateway_client.go:198-200` (`parseConfirmedIdentityResponse`) | `GET /auth` returned `200 OK`, but `parseConfirmedIdentityResponse(resp, effectiveHost)` returned `nil` because:<br/>1. **Audience mismatch**: `DeriveProjectAudience(effectiveHost)` derived `"project-pn-backend"` from an internal `r.Host` instead of `"project-pn"` from `pn.nacfson.cloud`.<br/>2. **Missing `X-User-Email`**: Gateway container was pinned to a pre-PR-#42 digest (`sha256:3a9d08b3...`) instead of the post-PR-#42 digest (`sha256:55ae4634...`), or `email` was not present in the access token.<br/>3. **Missing/invalid `Authorization: Bearer <jwt>`, `X-User-Subject`, or `X-User-Issuer`**. |
 
 ### Permanent Prevention Rules
@@ -389,11 +389,11 @@ To guarantee this issue cannot recur when adding new projects or updating servic
 * `POST /auth/exchange` should return the complete verified user identity (`session_handle`, `subject`, `issuer`, `audience`, and `email`) so `/api/auth/callback` does not need a redundant second network hop (`GET /auth`) just to read user claims.
 
 #### Rule 3: Single Shared Verification Contract
-* Hosted Go backends should use the shared verification logic ([`gateway/pkg/projectauth/middleware.go`](gateway/pkg/projectauth/middleware.go)) rather than maintaining custom per-project header parsers that can drift from `gateway/internal/auth/handler.go`.
+* Hosted Go backends should use the shared verification logic ([`gateway/pkg/projectauth/middleware.go`](../../gateway/pkg/projectauth/middleware.go)) rather than maintaining custom per-project header parsers that can drift from `gateway/internal/auth/handler.go`.
 
 #### Rule 4: Explicit Per-Field Error Messages & Post-Merge Image Digest Pinning
 * Never collapse multiple validation checks into `ident == nil` with a generic `"gateway returned invalid identity claims"` message. Log the exact field that failed (`audience mismatch: got X want Y`, `missing X-User-Email`, `issuer mismatch`).
-* When modifying `gateway/` source code, wait for `.github/workflows/build-images.yaml` to publish the new multi-arch image on `main`, then pin the resulting `@sha256:<digest>` in [`deploy/platform/identity/gateway-deployment.yaml`](deploy/platform/identity/gateway-deployment.yaml).
+* When modifying `gateway/` source code, wait for `.github/workflows/build-images.yaml` to publish the new multi-arch image on `main`, then pin the resulting `@sha256:<digest>` in [`deploy/platform/identity/gateway-deployment.yaml`](../../deploy/platform/identity/gateway-deployment.yaml).
 
 ---
 
@@ -401,8 +401,8 @@ To guarantee this issue cannot recur when adding new projects or updating servic
 
 ### Symptoms
 - Clicking Sign In on every `signIn: shared` project (`https://pn.nacfson.cloud` and `https://health.nacfson.cloud`) redirects to `https://accounts.google.com/signin/oauth/error` with `Error 401: deleted_client` ("The OAuth client was deleted"). Meanwhile, `https://blog.nacfson.cloud` (`signIn: "none"`) continues serving normally.
-- Both [`scripts/verify/smoke-auth-chain.sh`](scripts/verify/smoke-auth-chain.sh) and [`scripts/ops/debug-signin.py`](scripts/ops/debug-signin.py) report passing checks, and `kubectl logs -n identity deploy/keycloak` records zero `LOGIN_ERROR` or `CODE_TO_TOKEN_ERROR` events.
-- Restarting `deployment/keycloak` (or `postgres-0` / `gateway`) on `gke` more than 48 hours after a static `token_reviewer_jwt` was written into OpenBao leaves replacement pods stuck in `Init:Error` with `curl: (22) The requested URL returned error: 403` inside `secret-fetcher`. Because [`deploy/platform/identity/keycloak-deployment.yaml`](deploy/platform/identity/keycloak-deployment.yaml) sets `maxSurge: 0` and `maxUnavailable: 1`, `endpoints/keycloak-service` drops to zero ready pods during that stall and Traefik returns `404 page not found` on `https://auth.nacfson.cloud/realms/platform/...` (and on `https://health.nacfson.cloud` / `https://pn.nacfson.cloud` if `postgres-0` also restarts).
+- Both [`scripts/verify/smoke-auth-chain.sh`](scripts/verify/smoke-auth-chain.sh) and [`scripts/ops/debug-signin.py`](../../scripts/ops/debug-signin.py) report passing checks, and `kubectl logs -n identity deploy/keycloak` records zero `LOGIN_ERROR` or `CODE_TO_TOKEN_ERROR` events.
+- Restarting `deployment/keycloak` (or `postgres-0` / `gateway`) on `gke` more than 48 hours after a static `token_reviewer_jwt` was written into OpenBao leaves replacement pods stuck in `Init:Error` with `curl: (22) The requested URL returned error: 403` inside `secret-fetcher`. Because [`deploy/platform/identity/keycloak-deployment.yaml`](../../deploy/platform/identity/keycloak-deployment.yaml) sets `maxSurge: 0` and `maxUnavailable: 1`, `endpoints/keycloak-service` drops to zero ready pods during that stall and Traefik returns `404 page not found` on `https://auth.nacfson.cloud/realms/platform/...` (and on `https://health.nacfson.cloud` / `https://pn.nacfson.cloud` if `postgres-0` also restarts).
 
 ### Root Cause
 1. **Shared Google Identity Provider funnel**
@@ -410,9 +410,9 @@ To guarantee this issue cannot recur when adding new projects or updating servic
 2. **OpenBao and PostgreSQL split-brain after `keycloak.dump.gz` restore**
    OpenBao (`kv/identity/google-oauth`) already held the active `nacfson-pipeline` Google OAuth credential (`<active-project-number>-<hash>.apps.googleusercontent.com`), which `secret-fetcher` mounted into `/opt/keycloak/conf/secrets/google_client_*`. Restoring an older `keycloak.dump.gz` backup into `identity/postgres-0` during [`scripts/ops/cutover-bundle.sh`](scripts/ops/cutover-bundle.sh) step `[6/7]` overwrote `identity_provider_config` with a client ID (`<deleted-project-number>-<hash>.apps.googleusercontent.com`) from an older GCP project in `DELETE_REQUESTED` state. Because `kc.sh start --import-realm` hardcodes `Strategy: IGNORE_EXISTING` and skips `platform-realm.json` whenever the `platform` realm already exists, Keycloak ignored `/opt/keycloak/conf/secrets/google_client_*` and continued serving the deleted `clientId` from PostgreSQL and its Infinispan cache.
 3. **Diagnostic gap in existing scripts**
-   [`scripts/verify/smoke-auth-chain.sh`](scripts/verify/smoke-auth-chain.sh) and [`scripts/ops/debug-signin.py`](scripts/ops/debug-signin.py) stop after the first `302` redirect from `/oauth/start` to Keycloak and never follow the second hop to `accounts.google.com`. Also, `SECRET_MAP` in [`scripts/ops/debug-signin.py`](scripts/ops/debug-signin.py) hashes only internal `client` secrets and skips `identity_provider_config`.
+   [`scripts/verify/smoke-auth-chain.sh`](scripts/verify/smoke-auth-chain.sh) and [`scripts/ops/debug-signin.py`](../../scripts/ops/debug-signin.py) stop after the first `302` redirect from `/oauth/start` to Keycloak and never follow the second hop to `accounts.google.com`. Also, `SECRET_MAP` in [`scripts/ops/debug-signin.py`](../../scripts/ops/debug-signin.py) hashes only internal `client` secrets and skips `identity_provider_config`.
 4. **GKE 48-hour cap on static `token_reviewer_jwt` (historically)**
-   Previously, both the retired shell script and initial [`infra/vault/`](infra/vault/) Terraform requested a 10-year `TokenRequest` (`--duration=87600h` / `315360000s`) for `openbao-token-reviewer` and wrote it as a static `token_reviewer_jwt`, which GKE caps at 48 hours. Once 48 hours passed, OpenBao's `TokenReview` call to the GKE API server failed and `/v1/auth/kubernetes/login` returned `403 permission denied` for `openbao-daily-snapshot` and any restarting pod.
+   Previously, both the retired shell script and initial [`infra/vault/`](../../infra/vault/) Terraform requested a 10-year `TokenRequest` (`--duration=87600h` / `315360000s`) for `openbao-token-reviewer` and wrote it as a static `token_reviewer_jwt`, which GKE caps at 48 hours. Once 48 hours passed, OpenBao's `TokenReview` call to the GKE API server failed and `/v1/auth/kubernetes/login` returned `403 permission denied` for `openbao-daily-snapshot` and any restarting pod.
 
 ### Diagnostic Commands
 Run these read-only checks to catch both the Google OAuth drift and an expired OpenBao reviewer token:
@@ -451,7 +451,7 @@ kubectl logs -n identity -l app.kubernetes.io/name=keycloak -c secret-fetcher --
 
 ### Fix (applied 2026-11-17)
 1. **Sync PostgreSQL `identity_provider_config` from OpenBao in place**
-   Copy `/opt/keycloak/conf/secrets/google_client_id` and `/opt/keycloak/conf/secrets/google_client_secret` into PostgreSQL so existing `user_entity` and `federated_identity` rows remain intact. If rotating to brand-new credentials from Google Cloud Console instead, run [`scripts/vault/vault-set-google-oauth.sh`](scripts/vault/vault-set-google-oauth.sh) and never run [`scripts/vault/vault-rotate.sh`](scripts/vault/vault-rotate.sh) on `google-oauth-broker-secret`:
+   Copy `/opt/keycloak/conf/secrets/google_client_id` and `/opt/keycloak/conf/secrets/google_client_secret` into PostgreSQL so existing `user_entity` and `federated_identity` rows remain intact. If rotating to brand-new credentials from Google Cloud Console instead, run [`scripts/vault/vault-set-google-oauth.sh`](../../scripts/vault/vault-set-google-oauth.sh) and never run [`scripts/vault/vault-rotate.sh`](scripts/vault/vault-rotate.sh) on `google-oauth-broker-secret`:
 
 ```bash
 GID=$(kubectl exec -n identity deploy/keycloak -c keycloak -- cat /opt/keycloak/conf/secrets/google_client_id)
@@ -470,7 +470,7 @@ unset GID GSEC
 ```
 
 2. **Clear any legacy static `token_reviewer_jwt` and use OpenBao's kubelet-rotated pod JWT (`disable_local_ca_jwt = false`)**
-   [`deploy/platform/governance/openbao-rbac.yaml`](deploy/platform/governance/openbao-rbac.yaml) binds `system:auth-delegator` directly to `vault/openbao`, and [`infra/vault/auth.tf`](infra/vault/auth.tf) omits `token_reviewer_jwt` with `disable_local_ca_jwt = false`. Once applied, OpenBao reads `/var/run/secrets/kubernetes.io/serviceaccount/token` from disk on every `TokenReview` call and never hits the 48-hour GKE cap:
+   [`deploy/platform/governance/openbao-rbac.yaml`](../../deploy/platform/governance/openbao-rbac.yaml) binds `system:auth-delegator` directly to `vault/openbao`, and [`infra/vault/auth.tf`](../../infra/vault/auth.tf) omits `token_reviewer_jwt` with `disable_local_ca_jwt = false`. Once applied, OpenBao reads `/var/run/secrets/kubernetes.io/serviceaccount/token` from disk on every `TokenReview` call and never hits the 48-hour GKE cap:
 
 ```bash
 kubectl -n vault port-forward svc/openbao-service 8200:8200
@@ -488,5 +488,5 @@ kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=keycloak -n ide
 ```
 
 ### Open Follow-up
-- Resolved: `openbao-auth-delegator` ([`deploy/platform/governance/openbao-rbac.yaml`](deploy/platform/governance/openbao-rbac.yaml)) now binds `system:auth-delegator` to `ServiceAccount/openbao`, and [`infra/vault/auth.tf`](infra/vault/auth.tf) omits static `token_reviewer_jwt` with `disable_local_ca_jwt = false` so OpenBao uses Kubelet's auto-rotated pod token.
-- Extend [`scripts/ops/debug-signin.py`](scripts/ops/debug-signin.py) and [`scripts/verify/smoke-auth-chain.sh`](scripts/verify/smoke-auth-chain.sh) to check `identity_provider_config` parity and follow the Keycloak-to-Google redirect hop.
+- Resolved: `openbao-auth-delegator` ([`deploy/platform/governance/openbao-rbac.yaml`](../../deploy/platform/governance/openbao-rbac.yaml)) now binds `system:auth-delegator` to `ServiceAccount/openbao`, and [`infra/vault/auth.tf`](../../infra/vault/auth.tf) omits static `token_reviewer_jwt` with `disable_local_ca_jwt = false` so OpenBao uses Kubelet's auto-rotated pod token.
+- Extend [`scripts/ops/debug-signin.py`](../../scripts/ops/debug-signin.py) and [`scripts/verify/smoke-auth-chain.sh`](scripts/verify/smoke-auth-chain.sh) to check `identity_provider_config` parity and follow the Keycloak-to-Google redirect hop.

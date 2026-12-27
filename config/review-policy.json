@@ -23,7 +23,7 @@
     ".github/workflows/**",
     "scripts/ci/platform-preflight.py",
     "scripts/ci/render-invariants.py",
-    "CONSTITUTION.md",
+    "docs/governance/CONSTITUTION.md",
     "contracts/**"
   ],
   "one_way_paths": [
@@ -47,7 +47,7 @@
     "tests/**": "low",
     "AGENTS.md": "low",
     "README.md": "low",
-    "INDEX.md": "low"
+    "docs/INDEX.md": "low"
   },
   "complexity_exempt_paths": [
     "tests/**",

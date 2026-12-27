@@ -286,7 +286,7 @@ JSON Schema (`draft-07`) for `PreflightBudgetValidationPayload` (extended in [Sp
 | **PostgreSQL** | CloudNativePG (CNPG) operator | Automated multi-node failover | Consumes `150–300 MiB` RAM for operator pods, introduces CRD coupling, and provides zero benefit on a single VPS; standard `StatefulSet` eases cloud migration to RDS/Cloud SQL. |
 | **DB Isolation** | Per-project PostgreSQL instances | Physical process isolation | Exhausts VPS memory budget as $n$ grows; logical DB + restricted role isolation inside one `StatefulSet` scales cleanly. |
 | **QoS Budgeting** | `Burstable` QoS (`requests < limits`) | Higher theoretical packing density | Risks cascading host OOM kills on constrained VPS hardware (`Clarification Q1`). |
-| **Pod Security** | `Baseline` PSA profile | Fewer container constraints | Permits root execution, retained capabilities, and `hostPath` mounts, violating [Constitution](../../CONSTITUTION.md) Principle II. |
+| **Pod Security** | `Baseline` PSA profile | Fewer container constraints | Permits root execution, retained capabilities, and `hostPath` mounts, violating [Constitution](../governance/CONSTITUTION.md) Principle II. |
 | **Egress Policy** | Allow all external internet egress | Simpler third-party API calls | Leaves compromised pods free to exfiltrate data or scan external networks (`Clarification Q2`). |
 | **GitOps Phase 1** | FluxCD from day one | Immediate automated drift reconciliation | Deferred from Phase 1 to conserve `~250–350 MiB` RAM initially; later adopted in [Spec 004](./spec004-flux-gitops-reconciliation.md). |
 

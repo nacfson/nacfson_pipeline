@@ -57,20 +57,20 @@ flowchart LR
 
 | File | Change |
 |---|---|
-| [deploy/platform/cert-manager/upstream/cert-manager.yaml](../deploy/platform/cert-manager/upstream/cert-manager.yaml) | Unmodified cert-manager **v1.21.2** release manifest (vendored; Flux has no helm-controller). |
-| [deploy/platform/cert-manager/kustomization.yaml](../deploy/platform/cert-manager/kustomization.yaml) | Namespace labels and `prune: disabled`, plus CPU/memory requests and limits (preflight Rule 4). |
-| [deploy/platform/tls/cluster-issuers.yaml](../deploy/platform/tls/cluster-issuers.yaml) | `selfsigned`, `letsencrypt-staging`, `letsencrypt-prod`. ACME HTTP-01 solvers use `serviceType: ClusterIP`. |
-| [deploy/platform/tls/certificates.yaml](../deploy/platform/tls/certificates.yaml) | All edge certificates in `platform` (`auth-tls`, `pn-tls`) with explicit `renewBefore: 720h`. |
-| [deploy/platform/tls/tls-store.yaml](../deploy/platform/tls/tls-store.yaml) | **New.** Central `TLSStore default` listing all platform certificates. `defaultCertificate` stays unset. |
-| [deploy/platform/ingress/http-redirect.yaml](../deploy/platform/ingress/http-redirect.yaml) | Port 80 catch-all → permanent redirect to HTTPS (priority 1). |
-| [deploy/platform/ingress/traefik-middleware.yaml](../deploy/platform/ingress/traefik-middleware.yaml) | Adds Middleware `redirect-to-https`. |
-| [deploy/platform/ingress/ingress-allowlist.yaml](../deploy/platform/ingress/ingress-allowlist.yaml) | `websecure` only, serves sign-in route. |
-| [deploy/projects/pn/workloads/ingress-route.yaml](../deploy/projects/pn/workloads/ingress-route.yaml) | `websecure` only, declares `tls: {}` (certificate selected automatically by SNI). |
+| [deploy/platform/cert-manager/upstream/cert-manager.yaml](../../deploy/platform/cert-manager/upstream/cert-manager.yaml) | Unmodified cert-manager **v1.21.2** release manifest (vendored; Flux has no helm-controller). |
+| [deploy/platform/cert-manager/kustomization.yaml](../../deploy/platform/cert-manager/kustomization.yaml) | Namespace labels and `prune: disabled`, plus CPU/memory requests and limits (preflight Rule 4). |
+| [deploy/platform/tls/cluster-issuers.yaml](../../deploy/platform/tls/cluster-issuers.yaml) | `selfsigned`, `letsencrypt-staging`, `letsencrypt-prod`. ACME HTTP-01 solvers use `serviceType: ClusterIP`. |
+| [deploy/platform/tls/certificates.yaml](../../deploy/platform/tls/certificates.yaml) | All edge certificates in `platform` (`auth-tls`, `pn-tls`) with explicit `renewBefore: 720h`. |
+| [deploy/platform/tls/tls-store.yaml](../../deploy/platform/tls/tls-store.yaml) | **New.** Central `TLSStore default` listing all platform certificates. `defaultCertificate` stays unset. |
+| [deploy/platform/ingress/http-redirect.yaml](../../deploy/platform/ingress/http-redirect.yaml) | Port 80 catch-all → permanent redirect to HTTPS (priority 1). |
+| [deploy/platform/ingress/traefik-middleware.yaml](../../deploy/platform/ingress/traefik-middleware.yaml) | Adds Middleware `redirect-to-https`. |
+| [deploy/platform/ingress/ingress-allowlist.yaml](../../deploy/platform/ingress/ingress-allowlist.yaml) | `websecure` only, serves sign-in route. |
+| [deploy/projects/pn/workloads/ingress-route.yaml](../../deploy/projects/pn/workloads/ingress-route.yaml) | `websecure` only, declares `tls: {}` (certificate selected automatically by SNI). |
 | `deploy/projects/pn/boundary/acme-solver-network-policy.yaml` | **Deleted.** Solver pods run entirely in `platform`, removing project boundary exceptions. |
-| [deploy/platform/governance/manual-change-policy.yaml](../deploy/platform/governance/manual-change-policy.yaml) | Scoped cert-manager exceptions to platform namespaces (`['platform', 'cert-manager']`). |
+| [deploy/platform/governance/manual-change-policy.yaml](../../deploy/platform/governance/manual-change-policy.yaml) | Scoped cert-manager exceptions to platform namespaces (`['platform', 'cert-manager']`). |
 | [clusters/vps-k3s/layers.yaml](../clusters/vps-k3s/layers.yaml) | Flux layers `cert-manager` and `tls`. Patches the real hostnames and `letsencrypt-prod`. |
 | [clusters/local-k3s/layers.yaml](../clusters/local-k3s/layers.yaml) | Flux layers `cert-manager` and `tls`, with base values (self-signed). |
-| [scripts/ci/platform-preflight.py](../scripts/ci/platform-preflight.py) | Edge TLS rules TLS-1 through TLS-6 enforcing platform-owned certificates and `tls: {}`. |
+| [scripts/ci/platform-preflight.py](../../scripts/ci/platform-preflight.py) | Edge TLS rules TLS-1 through TLS-6 enforcing platform-owned certificates and `tls: {}`. |
 | [scripts/verify/verify-tls.sh](../scripts/verify/verify-tls.sh) | **New.** Automated operator tool verifying certificate readiness, expiry, and external HTTPS. |
 
 ### Flux layer order
@@ -215,7 +215,7 @@ Automated verification is provided by `scripts/verify/verify-tls.sh` (read-only)
 
 ## 10. Add a hostname
 
-To add a new hostname, follow the contract in [spec008-platform-tls-termination.md](designs/spec008-platform-tls-termination.md):
+To add a new hostname, follow the contract in [spec008-platform-tls-termination.md](../designs/spec008-platform-tls-termination.md):
 
 1. Append a `Certificate` (`<label>-tls`) to `deploy/platform/tls/certificates.yaml` with base values (`<label>.example.com`, `selfsigned`).
 2. Append `- secretName: <label>-tls` to `deploy/platform/tls/tls-store.yaml`.

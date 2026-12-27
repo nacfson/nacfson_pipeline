@@ -830,7 +830,7 @@ def summary():
 
 
 def build_parser():
-    p = argparse.ArgumentParser(description="Diagnose the /oauth/callback 'Sign-in service unreachable' failure. See docs/debug-signin.md.")
+    p = argparse.ArgumentParser(description="Diagnose the /oauth/callback 'Sign-in service unreachable' failure. See docs/runbooks/debug-signin.md.")
     p.add_argument("--auth-host", default=os.environ.get("AUTH_HOST", "auth.nacfson.cloud"))
     p.add_argument("--return-url", default=os.environ.get("RETURN_URL", "https://pn.nacfson.cloud/"))
     p.add_argument("--traefik-ns", default=os.environ.get("TRAEFIK_NS", ""))

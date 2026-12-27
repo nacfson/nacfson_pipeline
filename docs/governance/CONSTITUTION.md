@@ -2,16 +2,16 @@
 
 **Version**: 4.1.0 | **Updated**: 2026-12-17
 
-Architecture definitions and platform exceptions live in [`docs/designs/SITEMAP.md`](docs/designs/SITEMAP.md); enforced schemas live in [`contracts/README.md`](contracts/README.md).
+Architecture definitions and platform exceptions live in [`docs/designs/SITEMAP.md`](../designs/SITEMAP.md); enforced schemas live in [`contracts/README.md`](../../contracts/README.md).
 
 ## Dependencies
 
-- **Architecture Designs**: [`docs/designs/SITEMAP.md`](docs/designs/SITEMAP.md) (`Spec 001`–`Spec 015`, `Spec 017`, `Spec 018`)
-- **Isolation & 1/n Budgets**: [`contracts/CONTRACT_ISOLATION_BUDGET.md`](contracts/CONTRACT_ISOLATION_BUDGET.md) (`Spec 001`, `004`, `012`, `017`)
-- **Auth Door & Private LAN Dashboards**: [`contracts/CONTRACT_AUTH_DOOR.md`](contracts/CONTRACT_AUTH_DOOR.md) (`Spec 001`, `006`, `009`)
-- **Edge TLS & Public Ingress**: [`contracts/CONTRACT_TLS_INGRESS.md`](contracts/CONTRACT_TLS_INGRESS.md) (`Spec 008`, `015`, `018`)
-- **Database & OpenBao Vault**: [`contracts/CONTRACT_DATABASE.md`](contracts/CONTRACT_DATABASE.md) (`Spec 002`, `005`, `012`)
-- **Probes, Logs & OCI Telemetry**: [`contracts/CONTRACT_PROBES_READINESS.md`](contracts/CONTRACT_PROBES_READINESS.md), [`contracts/CONTRACT_LOG_SCHEMA.md`](contracts/CONTRACT_LOG_SCHEMA.md), [`contracts/CONTRACT_OPS_EVENTS.md`](contracts/CONTRACT_OPS_EVENTS.md) (`Spec 007`, `011`, `013`, `014`)
+- **Architecture Designs**: [`docs/designs/SITEMAP.md`](../designs/SITEMAP.md) (`Spec 001`–`Spec 015`, `Spec 017`, `Spec 018`)
+- **Isolation & 1/n Budgets**: [`contracts/CONTRACT_ISOLATION_BUDGET.md`](../../contracts/CONTRACT_ISOLATION_BUDGET.md) (`Spec 001`, `004`, `012`, `017`)
+- **Auth Door & Private LAN Dashboards**: [`contracts/CONTRACT_AUTH_DOOR.md`](../../contracts/CONTRACT_AUTH_DOOR.md) (`Spec 001`, `006`, `009`)
+- **Edge TLS & Public Ingress**: [`contracts/CONTRACT_TLS_INGRESS.md`](../../contracts/CONTRACT_TLS_INGRESS.md) (`Spec 008`, `015`, `018`)
+- **Database & OpenBao Vault**: [`contracts/CONTRACT_DATABASE.md`](../../contracts/CONTRACT_DATABASE.md) (`Spec 002`, `005`, `012`)
+- **Probes, Logs & OCI Telemetry**: [`contracts/CONTRACT_PROBES_READINESS.md`](../../contracts/CONTRACT_PROBES_READINESS.md), [`contracts/CONTRACT_LOG_SCHEMA.md`](../../contracts/CONTRACT_LOG_SCHEMA.md), [`contracts/CONTRACT_OPS_EVENTS.md`](../../contracts/CONTRACT_OPS_EVENTS.md) (`Spec 007`, `011`, `013`, `014`)
 - **Code Review & Comment Ban**: [`REVIEW.md`](REVIEW.md)
 
 ## Core Rules
