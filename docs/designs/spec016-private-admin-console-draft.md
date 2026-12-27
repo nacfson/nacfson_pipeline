@@ -24,7 +24,7 @@ Replace per-pod loopback port-forwarding (`vault-notify-proxy` `:18082`, `vault-
 
 ## 2. Non-Negotiable Security Invariants
 
-1. **Private Network Only ([Constitution Principle III](../../CONSTITUTION.md))**:
+1. **Private Network Only ([Constitution Principle III](../governance/CONSTITUTION.md))**:
    - No public `IngressRoute`, no `LoadBalancer`, no `NodePort`. Primary operator access is locked to **Private WireGuard (`10.201.1.0/28`)**.
    - Note: Today the operator WireGuard subnet (`10.201.1.0/28`) terminates on OCI `A1-1`, while GKE connects outbound to OCI via `wg-slot-agent`. The full specification (`docs/designs/spec016-...md`) will define the exact private WireGuard hop into `admin-console` (plus any narrow Constitution amendment if needed). `kubectl port-forward` remains strictly a break-glass fallback (Item 4).
 2. **Write / Replace / Delete / Test-in-Place ONLY — Zero Secret Export**:

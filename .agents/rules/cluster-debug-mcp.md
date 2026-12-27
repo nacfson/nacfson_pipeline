@@ -1,6 +1,6 @@
 # Cluster Debugging: `nacfson-debug` MCP Server First
 
-For any Kubernetes, FluxCD, pod, workload, event, or container log inspection, **always use the registered `nacfson-debug` MCP server first** (configured in [`.mcp.json`](../../.mcp.json) and [`opencode.json`](../../opencode.json)):
+For any Kubernetes, FluxCD, pod, workload, event, or container log inspection, **always use the registered `nacfson-debug` MCP server first** (configured in [`.mcp.json`](../../.mcp.json)):
 
 - `cluster_overview`
 - `list_workloads`

@@ -248,16 +248,16 @@ Any hosted project backend (Go via `gateway/pkg/projectauth`, or Python/Node/Rus
   - Zero Gateway pod memory/CPU increase (`64Mi` limit preserved).
 - **Portability & Rollout/Rollback:**
   - Canonical issuer resolves portably across `local-k3s`, `vps-k3s`, and `gke` via `KEYCLOAK_PUBLIC_URL` / `KEYCLOAK_ISSUER_URL`.
-  - Live Keycloak realm lifetime/JIT updates require applying changes via [`../../docs/operations-runbook.md`](../../docs/operations-runbook.md) §7 because `kc.sh start --import-realm` skips existing realms.
+  - Live Keycloak realm lifetime/JIT updates require applying changes via [`../../docs/operations-runbook.md`](../runbooks/operations-runbook.md) §7 because `kc.sh start --import-realm` skips existing realms.
 
 ---
 
 ## Implementation & Verification Reference
 
 - **Live Contracts & Docs:**
-  - [`../../CONSTITUTION.md`](../../CONSTITUTION.md) (Principle III & Amendment `2.0.0`)
+  - [`../../CONSTITUTION.md`](../governance/CONSTITUTION.md) (Principle III & Amendment `2.0.0`)
   - [`../../contracts/CONTRACT_AUTH_DOOR.md`](../../contracts/CONTRACT_AUTH_DOOR.md) (authoritative live door, `AUTH-01` JIT, session lifetime, and logout failure rules)
-  - [`../../docs/architecture-auth-routing.md`](../../docs/architecture-auth-routing.md) & [`../../docs/project-auth-verification.md`](../../docs/project-auth-verification.md)
+  - [`../../docs/architecture-auth-routing.md`](../explanation/architecture-auth-routing.md) & [`../../docs/project-auth-verification.md`](../runbooks/project-auth-verification.md)
 - **Gateway & Shared Verification Package:**
   - [`../../gateway/cmd/gateway/main.go`](../../gateway/cmd/gateway/main.go) (routes `/oauth/start`, `/oauth/callback`, `/auth/exchange`, `/auth`, `/auth/logout`)
   - [`../../gateway/internal/auth/crypto.go`](../../gateway/internal/auth/crypto.go) (AES-256-GCM + HMAC seal/unseal & `HandoffTicket` store)

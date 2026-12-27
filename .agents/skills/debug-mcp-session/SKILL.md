@@ -1,7 +1,7 @@
 ---
 name: debug-mcp-session
 description: Start, verify, use, and stop a temporary OS-isolated read-only Kubernetes Debug MCP daemon session without keeping nacfson-mcp.service running 24/7.
-compatibility: Works on Linux workstations with systemd, Go 1.22+, and T3 Code / Antigravity / Claude Code / Codex / OpenCode.
+compatibility: Works on Linux workstations with systemd, Go 1.22+, and Antigravity / OMP.
 ---
 
 ## User Input
@@ -10,7 +10,7 @@ $ARGUMENTS
 ```
 
 ## Purpose
-Operate the `1B` OS-isolated read-only Kubernetes Debug MCP broker ([`services/debug-mcp/`](services/debug-mcp/)) as an **ephemeral, auto-expiring session** via [`scripts/mcp/mcp-session.sh`](scripts/mcp/mcp-session.sh). Always use the `nacfson-debug` MCP server tools first ([`.mcp.json`](.mcp.json), [`opencode.json`](opencode.json)) — never fall back to `kubectl` or cloud-console CLIs. The systemd daemon defaults to **disabled at boot**, shuts down automatically when `RuntimeMaxSec` expires (default `2h`, max `24h`), and deletes `/etc/nacfson-mcp/kubeconfig` via `ExecStopPost` whenever stopped.
+Operate the `1B` OS-isolated read-only Kubernetes Debug MCP broker ([`services/debug-mcp/`](../../../services/debug-mcp/)) as an **ephemeral, auto-expiring session** via [`scripts/mcp/mcp-session.sh`](../../../scripts/mcp/mcp-session.sh). Always use the `nacfson-debug` MCP server tools first ([`.mcp.json`](../../../.mcp.json)) — never fall back to `kubectl` or cloud-console CLIs. The systemd daemon defaults to **disabled at boot**, shuts down automatically when `RuntimeMaxSec` expires (default `2h`, max `24h`), and deletes `/etc/nacfson-mcp/kubeconfig` via `ExecStopPost` whenever stopped.
 
 ## Workflow
 
@@ -27,7 +27,7 @@ Operate the `1B` OS-isolated read-only Kubernetes Debug MCP broker ([`services/d
    ```bash
    sudo ./scripts/mcp/install-daemon.sh
    ```
-   - Builds `/usr/local/bin/nacfson-mcp`, creates `_nacfson-mcp` / `nacfson-mcp`, adds the operator user to `nacfson-mcp`, installs [`infra/workstation/nacfson-mcp.service`](infra/workstation/nacfson-mcp.service), and leaves the service **disabled** on boot (never pass `--enable` unless the user explicitly asks for 24/7 persistence).
+   - Builds `/usr/local/bin/nacfson-mcp`, creates `_nacfson-mcp` / `nacfson-mcp`, adds the operator user to `nacfson-mcp`, installs [`infra/workstation/nacfson-mcp.service`](../../../infra/workstation/nacfson-mcp.service), and leaves the service **disabled** on boot (never pass `--enable` unless the user explicitly asks for 24/7 persistence).
 
 4. **Start a Temporary Session When Prompted by Stopped Daemon**:
    ```bash

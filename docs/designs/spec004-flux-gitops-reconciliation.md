@@ -275,7 +275,7 @@ All CI gates (`10/10` preflight fixtures, `render-validate.sh`, `render-invarian
   - [`../../.github/workflows/gitops.yaml`](../../.github/workflows/gitops.yaml), [`../../.github/workflows/secret-scan.yaml`](../../.github/workflows/secret-scan.yaml), [`../../.github/workflows/lint.yaml`](../../.github/workflows/lint.yaml)
   - [`../../scripts/ci/platform-preflight.py`](../../scripts/ci/platform-preflight.py), [`../../scripts/ci/render-invariants.py`](../../scripts/ci/render-invariants.py), [`../../scripts/ci/render-validate.sh`](../../scripts/ci/render-validate.sh), [`../../scripts/ci/requirements-preflight.txt`](../../scripts/ci/requirements-preflight.txt), [`../../scripts/ops/operator-kubeconfig.sh`](../../scripts/ops/operator-kubeconfig.sh)
   - [`../../tests/preflight/test_platform_preflight.py`](../../tests/preflight/test_platform_preflight.py) and [`../../tests/preflight/fixtures/`](../../tests/preflight/fixtures/)
-  - [`../../docs/operations-runbook.md`](../../docs/operations-runbook.md)
+  - [`../../docs/operations-runbook.md`](../runbooks/operations-runbook.md)
 
 ---
 

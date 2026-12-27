@@ -2,7 +2,9 @@
 
 This directory is the canonical home for all Elephant-Goldfish Model (EGM) architecture definitions, subsystem boundaries, and platform security/transport exceptions in `nacfson_pipeline`. New specifications drafted with `/egm:egm-draft` are registered in the table below.
 
-Live, preflight-enforced operational schemas sit in [`contracts/README.md`](../../contracts/README.md), while [`CONSTITUTION.md`](../../CONSTITUTION.md) (`<= 50` lines) holds only the single active governance version, its design/contract dependencies, and top-level non-negotiable rules.
+Live, preflight-enforced operational schemas sit in [`contracts/README.md`](../../contracts/README.md), while [`docs/governance/CONSTITUTION.md`](../governance/CONSTITUTION.md) (`<= 50` lines) holds only the single active governance version, its design/contract dependencies, and top-level non-negotiable rules.
+
+## Active Specifications
 
 | Document | Date | Author | Status | Primary Components | Description |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -22,4 +24,14 @@ Live, preflight-enforced operational schemas sit in [`contracts/README.md`](../.
 | [spec014-observability-and-ai-proxy.md](spec014-observability-and-ai-proxy.md) | 2026-11-20 | nacfson | Proposed (Headless Scope Implemented) | `infra/oci/`, `services/error-pipeline/`, `services/vault-proxies/` | Self-hosted Vector + Loki (`A1-2`) + Kafka `error-detector` -> `alerts.errors` -> GKE `ops-relay` -> Discord, plus private WireGuard Grafana UI (`A1-1`). |
 | [spec015-gke-terraform-infra.md](spec015-gke-terraform-infra.md) | 2026-11-14 | nacfson | Implemented | `infra/gcp/`, `docs/runbooks/gke-deploy.md` | Declarative Terraform for GKE cluster, pools, L4 static pass-through LB, firewall, Cloud KMS key, Workload Identity, and GCS state. |
 | [spec017-gke-single-node-consolidation.md](spec017-gke-single-node-consolidation.md) | 2026-12-20 | nacfson | Implemented | `clusters/gke/`, `infra/gcp/shared-values.json`, `infra/gcp/project/budget.tf`, `scripts/ci/platform-preflight.py` | Retires `spot-controllers`, consolidates GKE onto 1-node `ondemand-core` (`1415m / 3656Mi` platform, `171m / 714Mi` `1/3` slice), retains L4 LB, and lowers budget alert to `$89/mo`. |
-| [spec018-public-status-page.md](spec018-public-status-page.md) | 2026-12-17 | nacfson | Implemented | `services/status-page/`, `deploy/platform/status-page/`, `deploy/projects/*/boundary/`, `deploy/platform/tls/`, `CONSTITUTION.md` | Zero-dependency Go `1.22` public status page (`status.nacfson.cloud`) polling kubelet `Pod.status` across `proj-*` with 90-day PVC JSON uptime/incident history (`Spec 018`, Constitution `v4.1.0`). |
+| [spec018-public-status-page.md](spec018-public-status-page.md) | 2026-12-17 | nacfson | Implemented | `services/status-page/`, `deploy/platform/status-page/`, `deploy/projects/*/boundary/`, `deploy/platform/tls/`, `docs/governance/CONSTITUTION.md` | Zero-dependency Go `1.22` public status page (`status.nacfson.cloud`) polling kubelet `Pod.status` across `proj-*` with 90-day PVC JSON uptime/incident history (`Spec 018`, Constitution `v4.1.0`). |
+
+## Draft & Reserved Specifications
+
+Draft files use the `specNNN-<slug>-draft.md` suffix. They reserve their `specNNN` number immediately (enforced against duplicates by `scripts/hooks/check-arch-doc-sync.py`) and are excluded from `docs/platform-architecture.html` sync until promoted to `specNNN-<slug>.md`.
+
+| Document | Date | Author | Status | Primary Components | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| [spec016-private-admin-console-draft.md](spec016-private-admin-console-draft.md) | 2026-12-17 | nacfson | Draft Lite (Decisions Locked) | `deploy/platform/admin-console/`, `gateway/`, `deploy/platform/identity/` | Private Keycloak-authenticated admin console on restricted LAN/WireGuard network. |
+| [spec019-declarative-ci-lint-draft.md](spec019-declarative-ci-lint-draft.md) | 2026-12-23 | nacfson | Draft Lite (Decisions Locked) | `mise.toml`, `pyproject.toml`, `config/gitops-policy.yaml`, `scripts/ci/gitops-check.py`, `.github/workflows/` | Declarative lint, toolchain (`mise` + `uv`), thin hardened GitHub Actions, and render-once unified GitOps validator. |
+| [spec020-spike-capacity-metrics-grafana-draft.md](spec020-spike-capacity-metrics-grafana-draft.md) | 2026-12-25 | nacfson | Draft | `deploy/platform/traefik/`, `clusters/gke/observability/`, `infra/oci/ansible/`, `grafana/dashboards/` | Spike capacity and server egress metrics in Grafana. |

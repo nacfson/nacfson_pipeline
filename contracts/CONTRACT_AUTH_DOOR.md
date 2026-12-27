@@ -1,7 +1,7 @@
 # CONTRACT_AUTH_DOOR: Project Door Separation, Sign-In Choice & Session Verification
 
 **Status**: Enforced (`platform-preflight.py`, `gateway/`)  
-**Governing Principles**: [Constitution v4.0.0](../CONSTITUTION.md)  
+**Governing Principles**: [Constitution v4.0.0](../docs/governance/CONSTITUTION.md)  
 **Related Specs**: [`spec001-project-platform.md`](../docs/designs/spec001-project-platform.md), [`spec006-separate-project-auth.md`](../docs/designs/spec006-separate-project-auth.md), [`spec009-host-scoped-shared-auth.md`](../docs/designs/spec009-host-scoped-shared-auth.md)
 
 ---
@@ -92,7 +92,7 @@ How long a sign-in lasts. These are the only contracted values. The realm import
    - **Refresh leeway**: the gateway refreshes a token with less than 30 seconds left before confirming it. Keycloak reports a token active while `now <= exp`, and a project may reject it at `now >= exp` or a moment after confirmation. Handing out a token in its last second signed visitors out mid-use (2026-11-02, pn.nacfson.cloud). If the early refresh fails, the gateway checks the current token with Keycloak once, confirms it as-is if still active, and makes no second refresh attempt. Only in that fallback can a project still receive a token close to expiry.
 2. **What does not renew a session**: static page loads, `/api/auth/*`, unprotected endpoints, and frontend-only actions (navigation over cached data, scrolling, typing before save).
 3. **Resulting behavior**: a visitor who makes a protected API call at least once in each window between 5 and 30 minutes after the last refresh stays signed in up to 8 hours. With no such call for 30 minutes, the next call gets `REFRESH_TOKEN_ERROR` `Token is not active` in Keycloak, a `401` from the gateway, and a new Google sign-in.
-4. **Applying a change**: `kc.sh start --import-realm` skips a realm that already exists, so editing the realm import does not change a running cluster. After merging, apply the values to the live realm with the procedure in [`docs/operations-runbook.md`](../docs/operations-runbook.md) §7, then confirm them with the read-only query there.
+4. **Applying a change**: `kc.sh start --import-realm` skips a realm that already exists, so editing the realm import does not change a running cluster. After merging, apply the values to the live realm with the procedure in [`docs/operations-runbook.md`](../docs/runbooks/operations-runbook.md) §7, then confirm them with the read-only query there.
 5. Client-level overrides (`client.session.idle.timeout`, `client.session.max.lifespan`, realm `clientSessionIdleTimeout`) MUST NOT be set. They would silently shorten this table.
 
 Source of truth: [`deploy/platform/identity/keycloak-realm-config.yaml`](../deploy/platform/identity/keycloak-realm-config.yaml). Background: [`docs/issues/FIX_GithubIssue93.md`](../docs/issues/FIX_GithubIssue93.md).

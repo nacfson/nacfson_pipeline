@@ -8,7 +8,7 @@
 
 ## Overview
 
-[Spec 001](./spec001-project-platform.md) initially relied on operator-provisioned Kubernetes `Secret` objects and environment variables to deliver backend credentials to pods and nodes. Under [Constitution](../../CONSTITUTION.md) Principle V (ratified v1.3.0), backend credentials (database passwords, OAuth client secrets, HMAC signing keys, GHCR tokens) MUST NEVER be stored in plaintext in Git, Kubernetes `Secret` objects, pod environment variables, persistent pod filesystems, or caller memory.
+[Spec 001](./spec001-project-platform.md) initially relied on operator-provisioned Kubernetes `Secret` objects and environment variables to deliver backend credentials to pods and nodes. Under [Constitution](../governance/CONSTITUTION.md) Principle V (ratified v1.3.0), backend credentials (database passwords, OAuth client secrets, HMAC signing keys, GHCR tokens) MUST NEVER be stored in plaintext in Git, Kubernetes `Secret` objects, pod environment variables, persistent pod filesystems, or caller memory.
 
 This specification defines a self-hosted **OpenBao** cluster vault (`namespace: vault`, Integrated Raft storage) paired with dedicated trusted execution intermediaries so that applications and nodes request **complete authorized operations** and receive only non-credential results:
 
@@ -252,7 +252,7 @@ Legacy Secrets decommissioned on cutover: `ghcr-creds` (`image-pull-secret.yaml`
   - [`../../deploy/platform/identity/keycloak-deployment.yaml`](../../deploy/platform/identity/keycloak-deployment.yaml), [`../../deploy/platform/identity/keycloak-realm-config.yaml`](../../deploy/platform/identity/keycloak-realm-config.yaml), [`../../deploy/platform/identity/gateway-deployment.yaml`](../../deploy/platform/identity/gateway-deployment.yaml)
   - [`../../gateway/internal/config/config.go`](../../gateway/internal/config/config.go), [`../../gateway/internal/auth/crypto.go`](../../gateway/internal/auth/crypto.go)
 - **Operational Scripts & Tests:**
-  - [`../../docs/spec002-vault-guide.md`](../../docs/spec002-vault-guide.md)
+  - [`../../docs/spec002-vault-guide.md`](../explanation/spec002-vault-guide.md)
   - [`../../scripts/vault/vault-init.sh`](../../scripts/vault/vault-init.sh), [`../../scripts/vault/vault-rotate.sh`](../../scripts/vault/vault-rotate.sh), [`../../scripts/vault/vault-reconcile.sh`](../../scripts/vault/vault-reconcile.sh), [`../../scripts/vault/vault-seed-inventory.sh`](../../scripts/vault/vault-seed-inventory.sh)
   - [`../../tests/vault/test_secret_versioning.sh`](../../tests/vault/test_secret_versioning.sh), [`../../tests/vault/test_db_proxy.sh`](../../tests/vault/test_db_proxy.sh), [`../../tests/vault/test_db_provisioning_backup.sh`](../../tests/vault/test_db_provisioning_backup.sh), [`../../tests/vault/test_keycloak_broker.sh`](../../tests/vault/test_keycloak_broker.sh), [`../../tests/vault/test_rotation_drill.sh`](../../tests/vault/test_rotation_drill.sh), [`../../tests/vault/test_disaster_recovery.sh`](../../tests/vault/test_disaster_recovery.sh), [`../../tests/vault/test_matrix_verification.sh`](../../tests/vault/test_matrix_verification.sh) *(legacy `test_registry_proxy.sh` remains in `tests/vault/` for historical reference)*
 

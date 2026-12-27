@@ -18,7 +18,7 @@ Once an operator performs the one-time manual OpenBao Vault unseal ceremony, the
 
 ## The Problem
 
-1. **Manual Bootstrapping Bottleneck:** After OpenBao was unsealed, stateful and identity workloads (`postgres-0`, `postgres-init-job`, `keycloak`, `gateway`) failed or stalled waiting for runtime passwords that could not be delivered via Kubernetes `Secret` objects or committed to Git under [Constitution Principle V](../../CONSTITUTION.md).
+1. **Manual Bootstrapping Bottleneck:** After OpenBao was unsealed, stateful and identity workloads (`postgres-0`, `postgres-init-job`, `keycloak`, `gateway`) failed or stalled waiting for runtime passwords that could not be delivered via Kubernetes `Secret` objects or committed to Git under [Constitution Principle V](../governance/CONSTITUTION.md).
 2. **Missing Multi-Arch Proxy Images (`ErrImagePull`):** Custom Go services (`vault-db-proxy`, `vault-registry-proxy` at the time of Spec 005, and `platform-auth-gateway`) lacked an automated multi-arch CI pipeline (`linux/amd64` for local K3s and `linux/arm64` for Oracle Cloud ARM64 VMs), blocking downstream Flux layers.
 3. **Manual Backup & Rotation Overhead:** Raft snapshots, PostgreSQL dumps, and credential/HMAC rotations required manual operator execution without automated retention pruning.
 
@@ -143,7 +143,7 @@ Every consuming pod conforms to the following declarative contract:
   - **Platforms:** `linux/amd64`, `linux/arm64` (using QEMU + Docker Buildx).
   - **Base Images:** Minimal distroless non-root runtime (`gcr.io/distroless/static:nonroot`).
   - **Authentication:** Native `secrets.GITHUB_TOKEN` with `packages: write` and `contents: read`.
-- **Tagging & Digest Contract:** Tags `latest` and `${{ github.sha }}`; manifest digest (`@sha256:...`) is emitted and logged for immutable pinning in deployment manifests per [Constitution Principle I](../../CONSTITUTION.md).
+- **Tagging & Digest Contract:** Tags `latest` and `${{ github.sha }}`; manifest digest (`@sha256:...`) is emitted and logged for immutable pinning in deployment manifests per [Constitution Principle I](../governance/CONSTITUTION.md).
 - **Spec 005 Image Scope vs. Current `main` Scope:**
   - Spec 005 originally defined `ghcr.io/nacfson/vault-db-proxy`, `ghcr.io/nacfson/vault-registry-proxy`, and `ghcr.io/nacfson/platform-auth-gateway`.
   - On current `main`, `vault-registry-proxy` has been retired and `.github/workflows/build-images.yaml` builds `vault-db-proxy`, `vault-ai-proxy`, `vault-notify-proxy`, `error-detector`, `ops-relay`, `logcheck`, `wg-slot-agent`, and `platform-auth-gateway`.
@@ -214,7 +214,7 @@ Once `StatefulSet/vault/openbao` becomes healthy (`1/1 Running`), Flux Kustomiza
 ### 1. Workload Credential Delivery Mechanism
 
 - **Vault Agent Mutating Webhook Injector:** Runs a cluster-wide daemon mutating pod specs on admission. **Rejected:** Violates the minimal resource footprint and $1/n$ budget, and adds complex webhook failure modes on constrained nodes.
-- **Static Secret Sync Controller (External Secrets Operator):** Syncs Vault secrets into Kubernetes `v1/Secret` objects. **Rejected:** Violates [Constitution Principle V](../../CONSTITUTION.md) (backend credentials must never be delivered through Kubernetes `Secret` objects).
+- **Static Secret Sync Controller (External Secrets Operator):** Syncs Vault secrets into Kubernetes `v1/Secret` objects. **Rejected:** Violates [Constitution Principle V](../governance/CONSTITUTION.md) (backend credentials must never be delivered through Kubernetes `Secret` objects).
 - **Selected — Native InitContainer via Vault `auth/kubernetes`:** Zero steady-state sidecar memory overhead, `0400` in-memory `tmpfs` only, full Restricted PSA compliance.
 
 ### 2. Multi-Architecture Container Image Delivery
@@ -259,7 +259,7 @@ Once `StatefulSet/vault/openbao` becomes healthy (`1/1 Running`), Flux Kustomiza
   - [`deploy/platform/vault-proxies/db-proxy.yaml`](../../deploy/platform/vault-proxies/db-proxy.yaml)
 - **Related Contracts & Verification Suites:**
   - [`contracts/CONTRACT_DATABASE.md`](../../contracts/CONTRACT_DATABASE.md)
-  - [`docs/spec002-vault-guide.md`](../spec002-vault-guide.md)
+  - [`docs/spec002-vault-guide.md`](../explanation/spec002-vault-guide.md)
   - [`scripts/verify/verify-platform.sh`](../../scripts/verify/verify-platform.sh), [`scripts/verify/verify-backup.sh`](../../scripts/verify/verify-backup.sh), [`scripts/verify/verify-identity.sh`](../../scripts/verify/verify-identity.sh)
   - [`tests/vault/test_vault_configure_k8s_auth.py`](../../tests/vault/test_vault_configure_k8s_auth.py), [`tests/vault/test_rotation_drill.sh`](../../tests/vault/test_rotation_drill.sh), [`tests/vault/test_db_provisioning_backup.sh`](../../tests/vault/test_db_provisioning_backup.sh)
 

@@ -232,8 +232,8 @@ Entities: `PublicHostname` (lowercase FQDN, single owner, max 1 inventory cert),
 
 - **Canonical Contract & Guides:**
   - [`contracts/CONTRACT_TLS_INGRESS.md`](../../contracts/CONTRACT_TLS_INGRESS.md)
-  - [`CONSTITUTION.md`](../../CONSTITUTION.md) (Principle V & Amendment `2.2.0`)
-  - [`docs/tls-certificates.md`](../tls-certificates.md)
+  - [`CONSTITUTION.md`](../governance/CONSTITUTION.md) (Principle V & Amendment `2.2.0`)
+  - [`docs/tls-certificates.md`](../explanation/tls-certificates.md)
 - **Platform & Project Manifests:**
   - [`deploy/platform/tls/cluster-issuers.yaml`](../../deploy/platform/tls/cluster-issuers.yaml), [`certificates.yaml`](../../deploy/platform/tls/certificates.yaml), [`tls-store.yaml`](../../deploy/platform/tls/tls-store.yaml), [`kustomization.yaml`](../../deploy/platform/tls/kustomization.yaml)
   - [`deploy/platform/ingress/ingress-allowlist.yaml`](../../deploy/platform/ingress/ingress-allowlist.yaml)

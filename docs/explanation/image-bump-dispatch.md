@@ -56,7 +56,7 @@ with a warning while `PIPELINE_DISPATCH_TOKEN` is unset.
 ## Decision session (Claude)
 
 A Claude scheduled task decides each issue in a cloud session, following
-[`.agents/skills/image-bump-decision/SKILL.md`](../.agents/skills/image-bump-decision/SKILL.md).
+[`.agents/skills/image-bump-decision/SKILL.md`](../../.agents/skills/image-bump-decision/SKILL.md).
 Create it once at [claude.ai/code/routines](https://claude.ai/code/routines)
 (GitHub triggers cannot be created from a session):
 

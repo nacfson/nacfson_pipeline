@@ -165,7 +165,7 @@ Sign-in needs all three. Fixing only routing moves the failure from 404 to 400.
 
 **Q: Google sign-in succeeded, but there is still no Keycloak user until an admin creates or links one. Why?**
 
-The platform realm is imported from [`deploy/platform/identity/keycloak-realm-config.yaml`](../deploy/platform/identity/keycloak-realm-config.yaml). AUTH-01 requires Keycloak to create an ordinary user the first time Google SSO succeeds.
+The platform realm is imported from [`deploy/platform/identity/keycloak-realm-config.yaml`](../../deploy/platform/identity/keycloak-realm-config.yaml). AUTH-01 requires Keycloak to create an ordinary user the first time Google SSO succeeds.
 
 Before the JIT flow landed, the Google IdP pointed at the built-in `first broker login` flow and set `updateProfileFirstLoginMode: "off"`. In Keycloak 24.0.5 that IdP field is ignored. The built-in flow still:
 
@@ -175,7 +175,7 @@ Before the JIT flow landed, the Google IdP pointed at the built-in `first broker
 
 This realm also has `registrationAllowed: false`, `resetPasswordAllowed: false`, and no SMTP, so those interactive steps cannot be completed by the visitor. An operator then created or linked the account by hand.
 
-The import now declares a dedicated flow `google jit first broker login`: Review Profile **off**, Create User If Unique **REQUIRED**, no email auto-link, Google `trustEmail: true`, `syncMode: IMPORT`, `VERIFY_PROFILE` disabled. Config tests live in [`tests/preflight/test_keycloak_jit_provisioning.py`](../tests/preflight/test_keycloak_jit_provisioning.py).
+The import now declares a dedicated flow `google jit first broker login`: Review Profile **off**, Create User If Unique **REQUIRED**, no email auto-link, Google `trustEmail: true`, `syncMode: IMPORT`, `VERIFY_PROFILE` disabled. Config tests live in [`tests/preflight/test_keycloak_jit_provisioning.py`](../../tests/preflight/test_keycloak_jit_provisioning.py).
 
 Email is still not used as the platform identity (that remains `(issuer, subject)`). Duplicate emails fail closed instead of taking over an existing account.
 
@@ -183,11 +183,11 @@ Email is still not used as the platform identity (that remains `(issuer, subject
 
 Only a fresh database picks it up. `kc.sh start --import-realm` imports `platform-realm.json` when the `platform` realm does not exist yet, and skips it when it does (`Realm 'platform' already exists. Import skipped`). The `-Dkeycloak.migration.strategy=OVERWRITE_EXISTING` flag on the Deployment does not change that, and bumping `platform.nacfson.io/realm-scope-sync` only restarts the pod.
 
-So on a running cluster, a realm change in Git must also be applied to the live realm. Session lifetimes have a written procedure in [`operations-runbook.md`](operations-runbook.md) §7 (**Applying realm session lifetimes**). Users and federated identities stay in the database across restarts. The first Google login for a given Google `sub` creates the user; the next login reuses that federated identity. Do not create users in the admin console as the source of truth.
+So on a running cluster, a realm change in Git must also be applied to the live realm. Session lifetimes have a written procedure in [`operations-runbook.md`](../runbooks/operations-runbook.md) §7 (**Applying realm session lifetimes**). Users and federated identities stay in the database across restarts. The first Google login for a given Google `sub` creates the user; the next login reuses that federated identity. Do not create users in the admin console as the source of truth.
 
 **Q: How long does a sign-in last?**
 
-See [`contracts/CONTRACT_AUTH_DOOR.md`](../contracts/CONTRACT_AUTH_DOOR.md) §5. In short: the access token lasts 5 minutes, and the session lasts 30 minutes without a refresh, up to 8 hours in total. Only a protected project API call made when the access token has expired or has less than 30 seconds left renews the session. Frontend-only activity does not.
+See [`contracts/CONTRACT_AUTH_DOOR.md`](../../contracts/CONTRACT_AUTH_DOOR.md) §5. In short: the access token lasts 5 minutes, and the session lasts 30 minutes without a refresh, up to 8 hours in total. Only a protected project API call made when the access token has expired or has less than 30 seconds left renews the session. Frontend-only activity does not.
 
 ## 7. How a change reaches the cluster
 

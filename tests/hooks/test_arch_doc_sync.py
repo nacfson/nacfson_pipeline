@@ -32,9 +32,36 @@ class TestArchDocSync(unittest.TestCase):
                 self.assertEqual(MODULE.get_spec_numbers(), ["099"])
 
     def test_arch_affecting_paths_ignore_drafts(self) -> None:
-        self.assertTrue(MODULE.is_arch_affecting("CONSTITUTION.md"))
+        self.assertTrue(MODULE.is_arch_affecting("docs/governance/CONSTITUTION.md"))
+        self.assertTrue(MODULE.is_arch_affecting("docs/reference/ARCHITECTURE.md"))
+        self.assertTrue(MODULE.is_arch_affecting("docs/reference/DEPENDENCIES.md"))
         self.assertTrue(MODULE.is_arch_affecting("docs/designs/spec014-observability-and-ai-proxy.md"))
         self.assertFalse(MODULE.is_arch_affecting("docs/designs/spec016-private-admin-console-draft.md"))
+
+    def test_spec_registry_invariants_detect_duplicates_and_unregistered(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            designs = Path(tmp) / "docs" / "designs"
+            designs.mkdir(parents=True)
+            (designs / "spec099-alpha.md").write_text("# Spec 099 Alpha\n", encoding="utf-8")
+            (designs / "spec099-beta-draft.md").write_text("# Spec 099 Beta\n", encoding="utf-8")
+            (designs / "SITEMAP.md").write_text("| [spec099-alpha.md](spec099-alpha.md) |\n", encoding="utf-8")
+            with mock.patch.object(MODULE, "REPO_ROOT", Path(tmp)):
+                errs = MODULE.check_spec_registry_invariants()
+                self.assertTrue(any("Duplicate spec number 'spec099'" in e for e in errs), errs)
+                self.assertTrue(any("spec099-beta-draft.md is not registered" in e for e in errs), errs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            designs = Path(tmp) / "docs" / "designs"
+            designs.mkdir(parents=True)
+            (designs / "spec099-alpha.md").write_text("# Spec 099 Alpha\n", encoding="utf-8")
+            (designs / "spec100-beta-draft.md").write_text("# Spec 100 Beta\n", encoding="utf-8")
+            (designs / "SITEMAP.md").write_text(
+                "| [spec099-alpha.md](spec099-alpha.md) |\n"
+                "| [spec100-beta-draft.md](spec100-beta-draft.md) |\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(MODULE, "REPO_ROOT", Path(tmp)):
+                self.assertEqual(MODULE.check_spec_registry_invariants(), [])
 
     def test_static_invariants_pass(self) -> None:
         self.assertEqual(MODULE.check_static_invariants(), [])

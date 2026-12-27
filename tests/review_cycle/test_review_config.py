@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class TestReviewConfigAndRulebooks(unittest.TestCase):
     def test_review_md_defines_severities_failure_modes_and_caps(self):
-        text = (ROOT / "REVIEW.md").read_text(encoding="utf-8")
+        text = (ROOT / "docs/governance/REVIEW.md").read_text(encoding="utf-8")
         for required in (
             "Important",
             "Security",

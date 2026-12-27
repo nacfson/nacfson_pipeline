@@ -3,7 +3,7 @@
 **Feature**: `004-flux-gitops-reconciliation`, `012-gke-platform-migration`  
 **System**: Personal Project Platform GitOps Operations  
 **Target Environments**: `local-k3s`, `gke` (primary cloud target in `nacfson-pipeline` / `asia-northeast3-a`), `vps-k3s` (transitional until Gate 4 cutover)  
-**Governing Specs**: [`spec004-flux-gitops-reconciliation.md`](designs/spec004-flux-gitops-reconciliation.md), [`spec012-gke-platform-migration.md`](designs/spec012-gke-platform-migration.md), [`CONTRACT_ISOLATION_BUDGET.md`](../contracts/CONTRACT_ISOLATION_BUDGET.md)
+**Governing Specs**: [`spec004-flux-gitops-reconciliation.md`](../designs/spec004-flux-gitops-reconciliation.md), [`spec012-gke-platform-migration.md`](../designs/spec012-gke-platform-migration.md), [`CONTRACT_ISOLATION_BUDGET.md`](../../contracts/CONTRACT_ISOLATION_BUDGET.md)
 
 ---
 
@@ -174,11 +174,11 @@ All infrastructure and application changes are made declaratively:
    - `platform-preflight`: validates QoS (`requests == limits`), memory freeze, multi-node pool placement, and $1/n$ capacity budgeting.
 5. Review and merge the Pull Request.
 6. Flux detects the merge within 1 minute and reconciles changes without human intervention.
-7. **Keycloak realm JSON** (`deploy/platform/identity/keycloak-realm-config.yaml`) is imported only on a fresh database. `kc.sh start --import-realm` skips a realm that already exists (`Realm 'platform' already exists. Import skipped`), and the `-Dkeycloak.migration.strategy=OVERWRITE_EXISTING` flag on the Deployment has no effect on that import. Bumping `platform.nacfson.io/realm-scope-sync` restarts Keycloak but does not re-import the realm. A realm setting changed in Git must also be applied to the live realm (see **Applying realm session lifetimes** below). First-time Google SSO creates the Keycloak user via `google jit first broker login` (AUTH-01); see [`contracts/CONTRACT_AUTH_DOOR.md`](../contracts/CONTRACT_AUTH_DOOR.md) §4. Do not create users in the Keycloak admin console as the source of truth.
+7. **Keycloak realm JSON** (`deploy/platform/identity/keycloak-realm-config.yaml`) is imported only on a fresh database. `kc.sh start --import-realm` skips a realm that already exists (`Realm 'platform' already exists. Import skipped`), and the `-Dkeycloak.migration.strategy=OVERWRITE_EXISTING` flag on the Deployment has no effect on that import. Bumping `platform.nacfson.io/realm-scope-sync` restarts Keycloak but does not re-import the realm. A realm setting changed in Git must also be applied to the live realm (see **Applying realm session lifetimes** below). First-time Google SSO creates the Keycloak user via `google jit first broker login` (AUTH-01); see [`contracts/CONTRACT_AUTH_DOOR.md`](../../contracts/CONTRACT_AUTH_DOOR.md) §4. Do not create users in the Keycloak admin console as the source of truth.
 
 ### Applying realm session lifetimes
 
-The contracted values live in [`contracts/CONTRACT_AUTH_DOOR.md`](../contracts/CONTRACT_AUTH_DOOR.md) §5. After the realm JSON change is merged, an operator applies them to the live realm:
+The contracted values live in [`contracts/CONTRACT_AUTH_DOOR.md`](../../contracts/CONTRACT_AUTH_DOOR.md) §5. After the realm JSON change is merged, an operator applies them to the live realm:
 
 1. Read the current values (read-only):
    ```bash
@@ -349,7 +349,7 @@ On `gke`, `DaemonSet/fluent-bit` replaces the retired single-node `fluent-bit-st
 
 ## 16. GKE Platform Cutover & Recovery Drills (Spec 012 Gates 2–4)
 
-Cloud provisioning and production cutover follow strict sequential gates after Gate 1 offline verification passes ([`spec012-gke-platform-migration.md`](designs/spec012-gke-platform-migration.md)).
+Cloud provisioning and production cutover follow strict sequential gates after Gate 1 offline verification passes ([`spec012-gke-platform-migration.md`](../designs/spec012-gke-platform-migration.md)).
 
 ### 16.1 Gate 2 — Local Fluent Bit Outage & Crash Recovery Drill (`local-k3s`)
 
@@ -392,9 +392,9 @@ Rehearse the complete production backup and identity-preserving restore locally 
 Execute only after Gate 2 and Gate 3 pass:
 
 1. **Provision GCP prerequisites (`nacfson-pipeline`, `asia-northeast3-a`) with Terraform (Spec 015)**:
-   - Follow [`docs/runbooks/gke-terraform.md`](runbooks/gke-terraform.md) Part 1 from Cloud Shell: `infra/gcp/bootstrap` → `project` → `gke`, each with `plan -out` and `apply <saved plan>`.
+   - Follow [`docs/runbooks/gke-terraform.md`](gke-terraform.md) Part 1 from Cloud Shell: `infra/gcp/bootstrap` → `project` → `gke`, each with `plan -out` and `apply <saved plan>`.
    - It creates the dedicated VPC (Private Google Access), the zonal cluster and `ondemand-core` pool, the Artifact Registry `nacfson-public` with `deploy/gcp/gar-cleanup-policy.json`, the Cloud KMS key `nacfson-vault/openbao-unseal` with `openbao-kms@nacfson-pipeline.iam.gserviceaccount.com` and its Workload Identity binding, and the reserved web address `gke-ingress-ip`.
-   - No node static IP or manual firewall rule: web traffic enters through the single L4 pass-through load balancer that GKE builds from `Service/platform/traefik` ([`spec015-gke-terraform-infra.md`](designs/spec015-gke-terraform-infra.md)).
+   - No node static IP or manual firewall rule: web traffic enters through the single L4 pass-through load balancer that GKE builds from `Service/platform/traefik` ([`spec015-gke-terraform-infra.md`](../designs/spec015-gke-terraform-infra.md)).
    - Run `deploy/gcp/cloudbuild.yaml` to publish pinned `@sha256` multi-arch images.
 2. **Measure live GKE node pools & bootstrap Flux**:
    - Verify `kubectl get nodes -o jsonpath` allocatable values match `clusters/gke/capacity.yaml` (`1930m / 5800Mi`).
@@ -412,7 +412,7 @@ Execute only after Gate 2 and Gate 3 pass:
    - Re-applies the live `seal "gcpckms"` config and runs `bao operator unseal -migrate`, so GKE node upgrades auto-unseal `openbao-0` via Workload Identity.
    - Runs `terraform -chdir=infra/vault apply` + `scripts/vault/vault-reconcile.sh --confirm` to replace K3s's CA/JWT with GKE's `ConfigMap/kube-root-ca.crt`.
    - Resumes `vault`, waits for the `database` layer and `postgres-0`, then restores `keycloak.dump.gz`, `proj_pn.dump.gz` and `proj_health.dump.gz`.
-   - Resumes `identity`, so Keycloak starts on the restored database. Full order: [Spec 012 cutover restore](designs/spec012-gke-platform-migration.md).
+   - Resumes `identity`, so Keycloak starts on the restored database. Full order: [Spec 012 cutover restore](../designs/spec012-gke-platform-migration.md).
 4. **Pre-DNS `--resolve` verification & Cloudflare/DNS cutover**:
    - Run `./scripts/verify/smoke-auth-chain.sh` using `curl --resolve <host>:443:<NODE1_STATIC_IP>` across `auth.nacfson.cloud`, `pn.nacfson.cloud`, `health.nacfson.cloud`, and `blog.nacfson.cloud`; verify zero TLS warnings and intact OIDC sessions (`SC-004`).
    - Update DNS `A` records to `<NODE1_STATIC_IP>` and re-run `./scripts/verify/smoke-auth-chain.sh` against live public DNS.
