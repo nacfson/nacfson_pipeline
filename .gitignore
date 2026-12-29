@@ -87,3 +87,6 @@ build/strimzi/
 tests/kafka/rehearsal/.run/
 infra/workstation/windmill/.state/
 infra/workstation/windmill/*.tfplan
+
+.omp/
+
